@@ -74,6 +74,8 @@ describe("MCP server", () => {
       "update_linked_database_view",
       "add_database_row",
       "update_database_row",
+      "add_database_rows",
+      "update_database_rows",
       "upload_attachment",
     ];
     expect(names.sort()).toEqual([...readTools].sort());
@@ -274,6 +276,57 @@ describe("MCP server", () => {
     expect(page.text).toContain('"Statut": "À faire"');
     expect(page.text).toContain("Réf. F-12");
     expect((await call(client, "get_database", { databaseId: db.id })).json()).toMatchObject({ rowCount: 2 });
+  });
+
+  it("bulk writes preserve identity, order, partial success, revision guards and concurrent deduplication", async () => {
+    const bearer = await token([personal], false);
+    const client = await connect(bearer);
+    const other = await connect(bearer);
+    const invoke = async (name: string, args: Record<string, unknown>, c = client) => {
+      const result = await call(c, name, args);
+      expect(result.error, result.text).toBe(false);
+      return result.json();
+    };
+    try {
+      const db = await invoke("create_database", { spaceId: personal, title: "Synthetic bulk", columns: [{ name: "Score", type: "number" }] });
+      const first = { operationId: randomUUID(), values: { Score: 1 }, markdown: "Synthetic note" };
+      const invalid = { operationId: randomUUID(), values: { Score: "invalid" } };
+      const second = { operationId: randomUUID(), values: { Score: 2 } };
+      const args = { databaseId: db.id, items: [first, invalid, second] };
+      const result = await invoke("add_database_rows", args);
+      expect(result.results.map((r: { status: string }) => r.status)).toEqual(["committed", "rejected", "committed"]);
+      expect(result.results.map((r: { index: number }) => r.index)).toEqual([0, 1, 2]);
+      const rowId = result.results[0].rowId;
+      const repeated = await invoke("add_database_rows", { databaseId: db.id, items: [first] });
+      expect(repeated.results[0]).toMatchObject({ status: "replayed", rowId });
+      const changed = await invoke("add_database_rows", { databaseId: db.id, items: [{ ...first, values: { Score: 9 } }] });
+      expect(changed.results[0].status).toBe("conflict");
+      const simultaneous = { databaseId: db.id, items: [{ operationId: randomUUID(), values: { Score: 3 } }] };
+      const attempts = await Promise.all([invoke("add_database_rows", simultaneous), invoke("add_database_rows", simultaneous, other)]);
+      expect(attempts.map(r => r.results[0].status)).toContain("committed");
+      expect(attempts.filter(r => r.results[0].status === "committed")).toHaveLength(1);
+      const query = () => invoke("query_database", { databaseId: db.id, includeRowRevision: true });
+      const before = await query();
+      expect(before.total).toBe(3);
+      const revision = before.rows.find((r: { id: string }) => r.id === rowId).revision;
+      expect(typeof revision).toBe("string");
+      const patch = { operationId: randomUUID(), rowId, values: { Score: 7 }, expectedRevision: revision };
+      const update = await invoke("update_database_rows", { databaseId: db.id, items: [patch] });
+      expect(update.results[0].status).toBe("committed");
+      const stale = await invoke("update_database_rows", { databaseId: db.id, items: [{ ...patch, operationId: randomUUID(), values: { Score: 8 } }] });
+      expect(stale.results[0].status).toBe("conflict");
+      const replay = await invoke("update_database_rows", { databaseId: db.id, items: [patch] });
+      expect(replay.results[0].status).toBe("replayed");
+      expect((await query()).rows.find((r: { id: string }) => r.id === rowId).values.Score).toBe(7);
+      expect((await invoke("query_database", { databaseId: db.id })).rows[0]).not.toHaveProperty("revision");
+      expect((await call(client, "read_page", { pageId: rowId })).text).toContain("Synthetic note");
+      const duplicate = await call(client, "add_database_rows", { databaseId: db.id, items: [second, second] });
+      expect(duplicate.error).toBe(true);
+      expect((await query()).total).toBe(3);
+    } finally {
+      await other.close();
+      await client.close();
+    }
   });
 
   it("creates and updates typed properties, reciprocal relations, formulas and rollups", async () => {
