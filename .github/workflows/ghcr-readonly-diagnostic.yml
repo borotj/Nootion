@@ -11,28 +11,29 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Compare old and complete media negotiation
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: node --test scripts/downstream/registry-manifest.test.mjs
+      - name: Verify published index and a truly absent tag using the corrected verifier
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           node --input-type=module <<'JS'
-          const registry = "https://ghcr.io";
-          const repository = "borotj/nootion";
-          const leaf = "application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json";
-          const all = leaf + ", application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json";
-          const refs = ["sha-0e744b81d9cc458e25c1abda274f6292313b238e", "sha256:eada7bccce7f5f8a463b7c4aa253ec0d832a4b4b987d6690f50750c4ee112ff2", "sha-9cf71c1ace7f7ada1c271bab6ee28db955f7eeba", "sha256:bea113a28b95719c4a0598ad909e595d6c5b7440b1acc40d7c612df62aae4a4b"];
-          for (const mode of ["anonymous", "repository-read-token"]) {
-            const headers = mode === "anonymous" ? {} : {Authorization:"Basic "+Buffer.from(process.env.GITHUB_ACTOR+":"+process.env.GH_TOKEN).toString("base64")};
-            const auth = await fetch(registry + "/token?service=ghcr.io&scope="+encodeURIComponent("repository:"+repository+":pull"), {headers,redirect:"error",signal:AbortSignal.timeout(15000)});
-            console.log(JSON.stringify({mode,tokenStatus:auth.status}));
-            if (!auth.ok) continue;
-            const body = await auth.json();
-            if (typeof body.token !== "string" || !body.token) continue;
-            for (const ref of refs) for (const [accept, types] of [["leaf",leaf],["all",all]]) {
-              const res = await fetch(registry+"/v2/"+repository+"/manifests/"+ref,{headers:{Authorization:"Bearer "+body.token,Accept:types},redirect:"error",signal:AbortSignal.timeout(15000)});
-              const data = await res.json().catch(()=>({}));
-              const errors = Array.isArray(data.errors) ? data.errors.map(e=>({code:e.code,negotiation:/accept|media type|index|manifest list/i.test(e.message??"")})) : [];
-              console.log(JSON.stringify({mode,ref,accept,status:res.status,contentType:res.headers.get("content-type"),digest:res.headers.get("docker-content-digest"),mediaType:data.mediaType,config:data.config?.digest,descriptors:data.manifests?.map(d=>({mediaType:d.mediaType,digest:d.digest,platform:d.platform})),errors}));
+          import assert from "node:assert/strict";
+          import {inspectManifest} from "./scripts/downstream/registry-manifest.mjs";
+          const refs = [
+            ["0e744b81d9cc458e25c1abda274f6292313b238e","sha256:eada7bccce7f5f8a463b7c4aa253ec0d832a4b4b987d6690f50750c4ee112ff2"],
+            ["9cf71c1ace7f7ada1c271bab6ee28db955f7eeba","sha256:bea113a28b95719c4a0598ad909e595d6c5b7440b1acc40d7c612df62aae4a4b"],
+          ];
+          const auth = {actor:process.env.GITHUB_ACTOR,token:process.env.GH_TOKEN};
+          for (const [revision,imageId] of refs) {
+            for (const mode of ["repository-read-token","anonymous"]) {
+              const request = (url,options) => fetch(url,mode==="anonymous"&&url.includes("/token?")?{...options,headers:{}}:options);
+              assert.equal(await inspectManifest({revision,imageId,...auth},request),imageId);
+              console.log(JSON.stringify({revision,mode,verifiedDigest:imageId}));
             }
           }
+          assert.equal(await inspectManifest({revision:"0".repeat(40),imageId:refs[1][1],...auth}),null);
+          console.log("Explicit absence distinguished from existing index.");
           JS
