@@ -54,17 +54,25 @@ Agents that only know OAuth connect as Claude does above.
 | `list_spaces`, `list_pages` | The spaces it can reach, and the tree of pages and databases of one. |
 | `read_page` | A page as Markdown, with its place in the tree; for a database row, its cell values too. |
 | `list_databases`, `get_database` | Databases, and a database's columns, select options and views. |
+| `download_attachment` | Reads an authorized attachment as bounded base64 chunks with SHA-256 (downstream). |
 | `query_database` | Rows filtered and sorted, with their values by column name. |
 | `create_page` | A new page, with its content in Markdown. |
 | `capture_to_inbox` | Drops a quick note in your inbox, to file later. |
 | `append_to_page`, `replace_page_content` | Adds to a page, or rewrites it (the previous content stays in its history). |
 | `update_page`, `move_page`, `trash_page` | Renames, moves, or moves to the trash (from which you can restore it). |
 | `create_database` | A new database with the columns asked for. |
+| `upload_attachment` | Uploads bounded base64 file bytes to a page or row (downstream). |
 | `add_database_row`, `update_database_row` | Adds a row (with its page content), or changes cells. |
 
 With read-only access, an agent only gets the reading tools. It acts as you: it can't reach what you can't, and its
 changes show at once to people who have the page open. It can't delete anything for good, change sharing, public
 links, your account or the administration.
+
+### Downstream attachment transfer
+
+`upload_attachment` accepts a page/row ID, filename, MIME type (PNG, JPEG, GIF, WebP, PDF or plain text) and canonical base64 bytes, up to 1 MiB and the server's configured limit. It returns the native attachment ID, filename, size and SHA-256. To associate it with a row's file property, use `update_database_row` with a value such as `[{ "id": "<attachment-id>", "name": "image.png" }]`. This replaces that cell's value; preserve any existing files. Upload and association are separate operations; do not blindly retry after partial failure.
+
+`download_attachment` takes an attachment ID, optional byte offset and length (at most 256 KiB). It returns base64 data, chunk SHA-256, total length and nextOffset (null when complete). Empty files and storage redirects are not supported by this MCP transfer; use the authorized REST API for those or larger uploads. No arbitrary URL or host path is accepted. The file type check is a basic signature check, not malware detection. Clients need actual byte access and base64 support; SDK compatibility does not imply that every chat client can access uploaded files.
 
 ## Keeping an eye on agents
 
