@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canonicalHash, envelopePayloadHash, checkControl, checkDeliveryEvidence, checkVendorEvidence, checkActivationTransition, checkRevocationHistory } from './candidate-v2-gate.mjs';
+import { canonicalHash, envelopePayloadHash, checkControl, checkDeliveryEvidence, checkVendorEvidence, checkActivationTransition, checkRevocationHistory, checkActivationCi } from './candidate-v2-gate.mjs';
 const sha = n => n.repeat(40), hash = n => n.repeat(64);
 const expiry = '2026-12-14T00:00:00Z';
 const owner = {id: 42, login: 'owner'};
@@ -64,4 +64,16 @@ test('vendor drift, missing data and stale watch fail closed',()=>{
   assert.doesNotThrow(()=>checkVendorEvidence(input));
   for(const e of [{...evidence,complete:false},{...evidence,checked_at:now-600001},{...evidence,tesseract_latest:'5.5.6'},
     {...evidence,recipes:evidence.recipes.slice(1)},{...evidence,upstream:anchor}]) assert.throws(()=>checkVendorEvidence({...input,evidence:e}));
+});
+
+test('activation must have exact complete PR validation before owner decision',()=>{
+  const a={...approval,evidence_run:88};
+  const run={id:88,event:'pull_request',head_sha:pr.head.sha,path:'.github/workflows/ci.yml',
+    repository:{full_name:'borotj/Nootion'},status:'completed',conclusion:'success',run_attempt:1,updated_at:'2026-11-30T11:57:00Z'};
+  const jobs=['test','container','pr-fast-shadow','pr-gate'].map(name=>({name,conclusion:'success'}));
+  const input={run,jobs,approval:a,pr};
+  assert.doesNotThrow(()=>checkActivationCi(input));
+  assert.throws(()=>checkActivationCi({...input,run:{...run,head_sha:sha('0')}}));
+  assert.throws(()=>checkActivationCi({...input,jobs:jobs.filter(j=>j.name!=='container')}));
+  assert.throws(()=>checkActivationCi({...input,run:{...run,updated_at:'2026-11-30T11:59:30Z'}}));
 });

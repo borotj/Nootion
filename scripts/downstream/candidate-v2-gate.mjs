@@ -59,6 +59,17 @@ export function checkActivationTransition({change,pr,approval,envelope,owner}){
     approval.pr===pr.number&&approval.base===envelope.anchor&&approval.head===change.parents[1]&&approval.tree===change.tree&&
     Number.isFinite(Date.parse(approval.created_at))&&Date.parse(approval.created_at)<=Date.parse(pr.merged_at),'Invalid activation decision');
 }
+export function checkActivationCi({run,jobs,approval,pr}){
+  need(id(approval.evidence_run)&&run?.id===approval.evidence_run&&run.event==='pull_request'&&
+    run.head_sha===pr.head.sha&&run.path==='.github/workflows/ci.yml'&&run.repository?.full_name==='borotj/Nootion'&&
+    run.status==='completed'&&run.conclusion==='success'&&id(run.run_attempt)&&
+    Date.parse(run.updated_at)<=Date.parse(approval.created_at)&&Date.parse(approval.created_at)<=Date.parse(pr.merged_at),
+    'Activation CI/decision chronology mismatch');
+  for(const name of ['test','container','pr-fast-shadow','pr-gate']){
+    const found=jobs.filter(j=>j.name===name);
+    need(found.length===1&&found[0].conclusion==='success','Activation requires full CI: '+name);
+  }
+}
 export function checkDeliveryEvidence({run,jobs,revision,owner,runId,phase}){
   need(['publish','announce','consumer'].includes(phase)&&id(runId)&&sha(revision)&&run?.id===runId&&
     run.head_sha===revision&&run.head_branch==='develop'&&['push','workflow_dispatch'].includes(run.event)&&

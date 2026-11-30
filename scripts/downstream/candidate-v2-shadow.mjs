@@ -2,10 +2,12 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync, existsSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { canonicalHash, envelopePayloadHash, checkControl, evaluatePreparedGate } from './candidate-v2-gate.mjs';
+import { canonicalHash, envelopePayloadHash, checkControl, evaluatePreparedGate, checkActivationCi, checkRevocationHistory } from './candidate-v2-gate.mjs';
 import { githubEvidenceAdapter, readGitTree, protectedTreeFingerprint, readMergeChain, readDecisions, readRevocations, verifyIntegrationHistory } from './restricted-live-evidence.mjs';
 import { gitSemanticEvidence } from './semantic-classifier.mjs';
 import { normalizeRuntimeEvidence } from './runtime-evidence.mjs';
+import { downloadSecurityArtifact, checkAnchorReference } from './candidate-artifact-evidence.mjs';
+import { evaluateEnvelope } from './restricted-envelope.mjs';
 const repository='borotj/Nootion';
 const prefix='docs/downstream/';
 const controlPath=prefix+'candidate-delivery.json', envelopePath=prefix+'restricted-envelope.json';
@@ -80,7 +82,7 @@ export function inspectReference({revision,dir}){
     protected_hash:protectedTreeFingerprint(entries),policy_hash:policyFingerprint(entries),
     risk_hash:riskFingerprint(review),runtime_hash:evidence.runtime_sha256,image_id:evidence.image_id};
 }
-export function evaluateLiveV2({revision,dir,token,runId,phase,imageDigest,manifest,now=Date.now()}){
+export async function evaluateLiveV2({revision,dir,token,runId,phase,imageDigest,manifest,now=Date.now()}){
   need(sha(revision)&&git('rev-parse','HEAD').trim()===revision,'Wrong checked out revision');
   const control=json(controlPath),record=existsSync(envelopePath)?json(envelopePath):null;
   if(checkControl(control,record)==='v1')return {eligible:false,reason:'v2 is not active'};
@@ -95,8 +97,29 @@ export function evaluateLiveV2({revision,dir,token,runId,phase,imageDigest,manif
   const matches=api.mergedPrs(activation.change.sha).filter(p=>p.merge_commit_sha===activation.change.sha);
   need(matches.length===1,'Ambiguous activation PR');
   const pr=api.pr(matches[0].number);
+  const activationRun=api.run(approval.evidence_run);
+  checkActivationCi({run:activationRun,jobs:api.jobs(activationRun.id,activationRun.run_attempt),approval,pr});
+  // Start at the original control-record introduction, not a replaceable envelope anchor.
+  const ledgerStart='9ae58cd8b1e4f5b0d76c653b92672f80c2ceed22';
+  git('merge-base','--is-ancestor',ledgerStart,revision);
+  const ledgerChain=git('rev-list','--first-parent','--reverse',ledgerStart+'..'+revision).trim().split('\n').filter(Boolean);
+  need(ledgerChain.length<=200&&ledgerChain.every(sha),'Protected ledger history exceeds bound');
+  const controls=[ledgerStart,...ledgerChain].map(s=>at(s,controlPath));
+  checkRevocationHistory(controls,envelope.id);
   const chain=readMergeChain(activation.change.sha,revision);
-  const controls=activation.chain.map(s=>at(s,controlPath));
+  // Independently retrieve and check the full anchor artifact against the committed reference.
+  const anchorRun=api.run(envelope.evidence_run);
+  const anchorDownload=await downloadSecurityArtifact({token,runId:envelope.evidence_run,source:envelope.anchor,
+    artifactId:envelope.anchor_artifact_id,archiveDigest:envelope.anchor_archive_digest});
+  try{
+    const anchorReference=json(anchorDownload.dir+'/v2-reference.json');
+    const anchorNormalized=readRuntime(anchorDownload.dir,envelope.anchor,envelope.upstream);
+    checkAnchorReference({envelope,reference:anchorReference,normalized:anchorNormalized,run:anchorRun,
+      jobs:api.jobs(anchorRun.id,anchorRun.run_attempt),artifact:anchorDownload.artifact,owner});
+    const anchorEntries=readGitTree(envelope.anchor);
+    need(protectedTreeFingerprint(anchorEntries)===envelope.protected_hash&&policyFingerprint(anchorEntries)===envelope.policy_hash&&
+      riskFingerprint(at(envelope.anchor,prefix+'security-review.json'))===envelope.risk_hash,'Anchor Git evidence differs');
+  }finally{anchorDownload.cleanup();}
   // Control changes after activation are not ordinary; revocation history is still inspected first.
   const baseline=json(prefix+'baseline.json'),entries=readGitTree(revision), review=json(prefix+'security-review.json');
   const evidence=readRuntime(dir,revision,baseline.stable_revision);
@@ -110,7 +133,11 @@ export function evaluateLiveV2({revision,dir,token,runId,phase,imageDigest,manif
   const result=evaluatePreparedGate({control,envelope,current,owner,approval,revocations:readRevocations(comments,owner),
     controls,activation:{change:activation.change,pr},run,jobs,phase,watch,vendor,now,decision:decisions.at(-1),
     integrated:chain.at(-1),imageDigest,runId,manifest});
-  need(api.head()===revision&&ownerMatch(api.owner(),owner),'Live state changed during verification');
+  const finalComments=api.issueComments(6);
+  const finalApprovals=readDecisions(finalComments,owner).filter(d=>d.id===approval.id);
+  need(finalApprovals.length===1&&api.head()===revision&&ownerMatch(api.owner(),owner),'Live state changed during verification');
+  evaluateEnvelope({current:{...current,current_head:api.head()},envelope,owner,approval:finalApprovals[0],
+    revocations:readRevocations(finalComments,owner),complete:true,now:Date.now()});
   return result;
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
