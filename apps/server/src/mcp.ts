@@ -8,6 +8,7 @@ import { OPTION_COLORS, SEARCH_KINDS, VIEW_TYPES, propertyConfigSchema, type Dat
 import { findTokenUser, type TokenScope } from "./api-tokens.js";
 import { viewSettings, viewSettingsError } from "./view-settings.js";
 import { linkedCreate, linkedAdd, linkedUpdate } from "./linked-view-contract.js";
+import { widgetCreate, widgetUpdate } from "./dashboard-widget-contract.js";
 
 const VERSION = "1.2.0";
 
@@ -451,7 +452,8 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
       const charts = [];
       for (const node of content.content ?? []) {
         if (node.type !== "chart") continue;
-        const parsed = chartSettings.safeParse(node.attrs);
+        const attrs = node.attrs && typeof node.attrs === "object" ? node.attrs as Record<string, unknown> : {};
+        const parsed = chartSettings.safeParse(Object.fromEntries(Object.keys(chartSettings.shape).map(key => [key, attrs[key]])));
         if (!parsed.success) continue;
         try {
           await readSchema(call, parsed.data.databaseId);
@@ -475,7 +477,40 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     async ({ pageId }) => json(await call("GET", "/pages/" + encodeURIComponent(pageId) + "/linked-database-views")),
   );
 
+  tool(
+    "list_dashboard_widgets",
+    {
+      title: "List database-backed dashboard widgets",
+      description: "Discovers authorized native database-backed widgets, including nested blocks, stable IDs, legacy paths, configuration and page revision. No row data or read-side writes.",
+      inputSchema: { pageId: id("host page") },
+      annotations: read,
+    },
+    async ({ pageId }) => json(await call("GET", "/pages/" + encodeURIComponent(pageId) + "/dashboard-widgets")),
+  );
+
   if (scope.readOnly) return server;
+
+  tool(
+    "create_dashboard_widget",
+    {
+      title: "Create a database-backed dashboard widget",
+      description: "Inserts one of six native widget kinds, using a fresh listed revision and a client-generated UUID. Uses ordinary saved views, not local linked views. Omit placement to append.",
+      inputSchema: { pageId: id("host page"), ...widgetCreate.shape },
+      annotations: write,
+    },
+    async ({ pageId, ...body }) => json(await call("POST", "/pages/" + encodeURIComponent(pageId) + "/dashboard-widgets", body)),
+  );
+
+  tool(
+    "update_dashboard_widget",
+    {
+      title: "Update one database-backed dashboard widget",
+      description: "Patches supported configuration on one native widget at a fresh revision. Omitted settings are retained. For legacy widgets only, explicitly supply the listed path and a new UUID. No kind change or arbitrary attributes.",
+      inputSchema: { pageId: id("host page"), ...widgetUpdate.shape },
+      annotations: write,
+    },
+    async ({ pageId, ...body }) => json(await call("PATCH", "/pages/" + encodeURIComponent(pageId) + "/dashboard-widgets", body)),
+  );
 
   tool(
     "create_linked_database_view",
@@ -563,7 +598,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
       if (attrs.viewId && !database.views.some(v => v.id === attrs.viewId)) throw new ApiError("Chart view not found.");
       if (attrs.groupBy && !database.properties.some(p => p.id === attrs.groupBy && chartGroupTypes.includes(p.type))) throw new ApiError("Unsupported chart grouping property.");
       if (attrs.measure !== "count" && !database.properties.some(p => p.id === attrs.measure && ["number", "currency", "percent"].includes(p.type))) throw new ApiError("Chart measure must be count or a numeric property.");
-      await call("POST", "/pages/" + encodeURIComponent(pageId) + "/content", { content: { type: "doc", content: [{ type: "chart", attrs }] } });
+      await call("POST", "/pages/" + encodeURIComponent(pageId) + "/content", { content: { type: "doc", content: [{ type: "chart", attrs: { ...attrs, blockId: randomUUID() } }] } });
       return json({ pageId, ...attrs });
     },
   );
