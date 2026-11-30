@@ -74,6 +74,75 @@ describe("MCP server", () => {
     expect((await full.listTools()).tools.map((t) => t.name).sort()).toEqual([...readTools, ...writeTools].sort());
   });
 
+  it("advertises portable input schemas for both token scopes", async () => {
+    // Some catalog consumers do not support ECMAScript Unicode property escapes.
+    // Inspect the actual tools/list payload, including nested schemas.
+    function checkPatterns(value: unknown, path: string) {
+      if (!value || typeof value !== "object") return;
+      for (const [key, child] of Object.entries(value)) {
+        const location = path + "." + key;
+        if (key === "pattern" && typeof child === "string") {
+          expect(child, location).not.toMatch(/\\[pP]\{/);
+        }
+        checkPatterns(child, location);
+      }
+    }
+    for (const readOnly of [true, false]) {
+      const client = await connect(await token([personal], readOnly));
+      try {
+        const { tools } = await client.listTools();
+        expect(tools).toHaveLength(readOnly ? 11 : 27);
+        for (const tool of tools) checkPatterns(tool.inputSchema, tool.name);
+        if (!readOnly) {
+          for (const name of ["create_database_property", "update_database_property"]) {
+            const tool = tools.find((t) => t.name === name)!;
+            const config = tool.inputSchema.properties?.config as { properties?: Record<string, unknown> };
+            expect(config.properties?.prefix).toMatchObject({ type: "string", description: expect.stringContaining("20") });
+            expect(config.properties?.prefix).not.toHaveProperty("pattern");
+          }
+        }
+      } finally {
+        await client.close();
+      }
+    }
+  });
+
+  it("preserves native Unicode prefix validation on MCP property creation and update", async () => {
+    const client = await connect(await token([personal], false));
+    const db = (await call(client, "create_database", { spaceId: personal, title: "Prefix tests" })).json();
+    const databaseId = db.id;
+    const create = (name: string, prefix: unknown) =>
+      call(client, "create_database_property", { databaseId, name, type: "unique_id", config: { prefix } });
+    const update = (propertyId: string, prefix: unknown) =>
+      call(client, "update_database_property", { databaseId, propertyId, config: { prefix } });
+    const valid = ["", "TASK_123", "É漢字_١", "𐐀".repeat(20), "  É_1  "];
+    for (const [index, prefix] of valid.entries()) {
+      const result = await create("ID " + index, prefix);
+      expect(result.error, result.text).toBe(false);
+      expect(result.json().config.prefix).toBe(prefix.trim());
+    }
+    const created = await create("Editable ID", "INITIAL");
+    expect(created.error, created.text).toBe(false);
+    const propertyId = created.json().id;
+    for (const prefix of valid) {
+      const result = await update(propertyId, prefix);
+      expect(result.error, result.text).toBe(false);
+      expect(result.json().config.prefix).toBe(prefix.trim());
+    }
+    const invalid = ["A-B", "A B", "A!", "😀", "e\u0301", "A".repeat(21), "𐐀".repeat(21), 123, null];
+    for (const [index, prefix] of invalid.entries()) {
+      expect((await create("Invalid " + index, prefix)).error).toBe(true);
+      expect((await update(propertyId, prefix)).error).toBe(true);
+    }
+    const omitted = await call(client, "create_database_property", { databaseId, name: "No prefix", type: "unique_id", config: {} });
+    expect(omitted.error, omitted.text).toBe(false);
+    const renamed = await call(client, "update_database_property", { databaseId, propertyId, name: "Renamed ID" });
+    expect(renamed.error, renamed.text).toBe(false);
+    const schema = (await call(client, "get_database_schema", { databaseId })).json();
+    expect(schema.properties.find((p: { id: string }) => p.id === propertyId)).toMatchObject({ name: "Renamed ID", config: { prefix: "É_1" } });
+    expect(schema.properties.some((p: { name: string }) => p.name.startsWith("Invalid "))).toBe(false);
+  });
+
   it("lists, creates, reads and writes pages within the token's spaces", async () => {
     await boris.createPage(team, "Hors de portée");
     const client = await connect(await token([personal], false));
