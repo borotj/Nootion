@@ -448,6 +448,7 @@ jobs:
           REVISION: ${{ needs.test.outputs.revision }}
           EXPECTED_ID: ${{ needs.container.outputs.image_id }}
           TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          GATE_PHASE: registry
         run: node scripts/downstream/candidate-v2-shadow.mjs gate "$REVISION"
       - name: Push only a previously absent SHA tag
         if: steps.existing.outputs.digest == ''
@@ -484,6 +485,7 @@ jobs:
           REVISION: ${{ needs.test.outputs.revision }}
           EXPECTED_ID: ${{ needs.container.outputs.image_id }}
           TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          GATE_PHASE: registry
         run: node scripts/downstream/candidate-v2-shadow.mjs gate "$REVISION"
       - name: Attest published image
         uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3

@@ -3,7 +3,6 @@
 // qualify for the machine side of ordinary review. The owner's independent review is still required.
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
-import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { protectedTreeFingerprint, readGitTree } from './restricted-live-evidence.mjs';
 const sha = v => typeof v === 'string' && /^[0-9a-f]{40}$/.test(v);
@@ -53,7 +52,7 @@ export function classifySemanticDiff({ paths, before, after, protectedUnchanged,
 }
 export function gitSemanticEvidence(base, head) {
   if (!sha(base) || !sha(head)) throw Error('Invalid diff revision');
-  const ts = createRequire(resolve('apps/web/package.json'))('typescript');
+  const ts = createRequire(new URL('../../apps/web/package.json',import.meta.url))('typescript');
   const paths = git('diff','--name-only','--no-renames','-z',base,head).split('\0').filter(Boolean);
   const protectedUnchanged = protectedTreeFingerprint(readGitTree(base)) === protectedTreeFingerprint(readGitTree(head));
   return classifySemanticDiff({ paths, before: p => git('show',base + ':' + p), after: p => git('show',head + ':' + p), protectedUnchanged, ts });

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canonicalHash, envelopePayloadHash, checkControl, checkDeliveryEvidence, checkVendorEvidence, checkActivationTransition, checkRevocationHistory, checkActivationCi } from './candidate-v2-gate.mjs';
+import { canonicalHash, envelopePayloadHash, checkControl, checkDeliveryEvidence, checkVendorEvidence, checkActivationTransition, checkRevocationHistory, checkActivationCi, checkEnvelopeRecord } from './candidate-v2-gate.mjs';
 const sha = n => n.repeat(40), hash = n => n.repeat(64);
 const expiry = '2026-12-14T00:00:00Z';
 const owner = {id: 42, login: 'owner'};
@@ -47,7 +47,7 @@ test('durable protected revocation is sticky through subsequent history',()=>{
 });
 const run={id:55,head_sha:revision,head_branch:'develop',event:'push',path:'.github/workflows/ci.yml',repository:{full_name:'borotj/Nootion'},
   actor:owner,triggering_actor:owner,status:'completed',conclusion:'success',run_attempt:1};
-const jobs=['test','container','publish','announce'].map(name=>({name,conclusion:'success'}));
+const jobs=['test','container','v2-gate','publish','announce'].map(name=>({name,conclusion:'success'}));
 test('exact integrated delivery evidence rejects stale source, failed checks and unauthorized actors',()=>{
   const input={run,jobs,revision,owner,runId:55,phase:'consumer'};
   assert.doesNotThrow(()=>checkDeliveryEvidence(input));
@@ -70,10 +70,19 @@ test('activation must have exact complete PR validation before owner decision',(
   const a={...approval,evidence_run:88};
   const run={id:88,event:'pull_request',head_sha:pr.head.sha,path:'.github/workflows/ci.yml',
     repository:{full_name:'borotj/Nootion'},status:'completed',conclusion:'success',run_attempt:1,updated_at:'2026-11-30T11:57:00Z'};
-  const jobs=['test','container','pr-fast-shadow','pr-gate'].map(name=>({name,conclusion:'success'}));
+  const jobs=['test','container','pr-classify','pr-fast-shadow','pr-gate'].map(name=>({name,conclusion:'success'}));
   const input={run,jobs,approval:a,pr};
   assert.doesNotThrow(()=>checkActivationCi(input));
   assert.throws(()=>checkActivationCi({...input,run:{...run,head_sha:sha('0')}}));
   assert.throws(()=>checkActivationCi({...input,jobs:jobs.filter(j=>j.name!=='container')}));
   assert.throws(()=>checkActivationCi({...input,run:{...run,updated_at:'2026-11-30T11:59:30Z'}}));
+});
+
+test('strict activation record excludes its own approval ID and binds archive evidence',()=>{
+  const {decision_id:_decisionId,...payload}=envelope;
+  const record={...payload,anchor_artifact_id:12,anchor_archive_digest:'sha256:'+hash('a')};
+  assert.doesNotThrow(()=>checkEnvelopeRecord(record));
+  assert.throws(()=>checkEnvelopeRecord({...record,decision_id:99}));
+  assert.throws(()=>checkEnvelopeRecord({...record,anchor_artifact_id:null}));
+  assert.throws(()=>checkEnvelopeRecord({...record,expires_at:'2026-12-15T00:00:00Z'}));
 });

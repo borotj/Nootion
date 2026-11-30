@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync, existsSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { checkControl } from "./candidate-v2-gate.mjs";
+import { checkControl, checkEnvelopeRecord } from "./candidate-v2-gate.mjs";
 
 const sha = /^[0-9a-f]{40}$/;
 const reviewPaths = new Set([
@@ -49,6 +49,7 @@ function main(env) {
     const mode = checkControl(control, envelope);
     if (git("rev-parse", "HEAD").trim() !== env.GITHUB_SHA) throw new Error("Wrong integrated revision");
     if (mode === "v2") {
+      checkEnvelopeRecord(envelope);
       // Provisional archive preparation only: the separate read-only v2 gate must approve
       // full CI, exact image evidence and the complete live decision history before any write.
       const expires = Date.parse(envelope.expires_at);

@@ -2,7 +2,7 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync, existsSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { canonicalHash, envelopePayloadHash, checkControl, evaluatePreparedGate, checkActivationCi, checkRevocationHistory } from './candidate-v2-gate.mjs';
+import { canonicalHash, envelopePayloadHash, checkControl, evaluatePreparedGate, checkActivationCi, checkRevocationHistory, checkEnvelopeRecord, checkActivationTransition, checkVendorEvidence } from './candidate-v2-gate.mjs';
 import { githubEvidenceAdapter, readGitTree, protectedTreeFingerprint, readMergeChain, readDecisions, readRevocations, verifyIntegrationHistory } from './restricted-live-evidence.mjs';
 import { gitSemanticEvidence } from './semantic-classifier.mjs';
 import { normalizeRuntimeEvidence } from './runtime-evidence.mjs';
@@ -82,12 +82,12 @@ export function inspectReference({revision,dir}){
     protected_hash:protectedTreeFingerprint(entries),policy_hash:policyFingerprint(entries),
     risk_hash:riskFingerprint(review),runtime_hash:evidence.runtime_sha256,image_id:evidence.image_id};
 }
-export async function evaluateLiveV2({revision,dir,token,runId,phase,imageDigest,manifest,expectedImageId,now=Date.now()}){
+export async function loadLivePolicy({revision,token,now=Date.now()}){
   need(sha(revision)&&git('rev-parse','HEAD').trim()===revision,'Wrong checked out revision');
   const control=json(controlPath),record=existsSync(envelopePath)?json(envelopePath):null;
-  if(checkControl(control,record)==='v1')return {eligible:false,reason:'v2 is not active'};
+  if(checkControl(control,record)==='v1')return null;
   // The committed record never includes its own approval comment ID; derive it from a unique exact owner decision.
-  need(!Object.hasOwn(record,'decision_id'),'Activation record must not contain self-referential approval ID');
+  checkEnvelopeRecord(record);
   const api=githubEvidenceAdapter(token), owner=api.owner(), envelopeHash=envelopePayloadHash(record);
   const comments=api.issueComments(6);
   const approvals=readDecisions(comments,owner).filter(d=>d.action==='activate'&&d.envelope_id===record.id&&d.envelope_hash===envelopeHash);
@@ -120,19 +120,30 @@ export async function evaluateLiveV2({revision,dir,token,runId,phase,imageDigest
     need(protectedTreeFingerprint(anchorEntries)===envelope.protected_hash&&policyFingerprint(anchorEntries)===envelope.policy_hash&&
       riskFingerprint(at(envelope.anchor,prefix+'security-review.json'))===envelope.risk_hash,'Anchor Git evidence differs');
   }finally{anchorDownload.cleanup();}
-  // Control changes after activation are not ordinary; revocation history is still inspected first.
+  checkActivationTransition({change:activation.change,pr,approval,envelope,owner});
   const baseline=json(prefix+'baseline.json'),entries=readGitTree(revision), review=json(prefix+'security-review.json');
-  const evidence=readRuntime(dir,revision,baseline.stable_revision);
-  need(expectedImageId===undefined||evidence.image_id===expectedImageId,'Actual scanned image ID differs');
   const current={source:revision,current_head:api.head(),upstream:baseline.stable_revision,
     protected_hash:protectedTreeFingerprint(entries),policy_hash:policyFingerprint(entries),risk_hash:riskFingerprint(review),
-    runtime_hash:evidence.runtime_sha256,envelope_hash:envelopeHash};
-  const decisions=verifyIntegrationHistory({api,chain,owner,envelope,envelopeHash,protectedHash:envelope.protected_hash,
-    semanticEvidence:m=>gitSemanticEvidence(m.parents[0],m.parents[1])});
-  const run=api.run(runId),jobs=api.jobs(runId,run.run_attempt),watch=json(prefix+'security-watch.json');
-  const vendor=collectVendorEvidence(watch,token,now);
-  const result=evaluatePreparedGate({control,envelope,current,owner,approval,revocations:readRevocations(comments,owner),
-    controls,activation:{change:activation.change,pr},run,jobs,phase,watch,vendor,now,decision:decisions.at(-1),
+    runtime_hash:envelope.runtime_hash,envelope_hash:envelopeHash};
+  const revocations=readRevocations(comments,owner);
+  evaluateEnvelope({current,envelope,owner,approval,revocations,complete:true,now});
+  const decisions=chain.length?verifyIntegrationHistory({api,chain,owner,envelope,envelopeHash,protectedHash:envelope.protected_hash,
+    semanticEvidence:m=>gitSemanticEvidence(m.parents[0],m.parents[1])}):[];
+  const watch=json(prefix+'security-watch.json'),vendor=collectVendorEvidence(watch,token,now);
+  checkVendorEvidence({watch,evidence:vendor,upstream:current.upstream,now});
+  return {api,control,envelope,current,owner,approval,revocations,controls,activation:{change:activation.change,pr},chain,decisions,watch,vendor};
+}
+export async function evaluateLiveV2({revision,dir,token,runId,phase,imageDigest,manifest,expectedImageId,now=Date.now()}){
+  const state=await loadLivePolicy({revision,token,now});
+  if(!state)return {eligible:false,reason:'v2 is not active'};
+  const {api,control,envelope,current:baseCurrent,owner,approval,revocations,controls,activation,chain,decisions,watch,vendor}=state;
+  need(chain.length>0&&decisions.length===chain.length,'No eligible ordinary integration after activation');
+  const evidence=readRuntime(dir,revision,baseCurrent.upstream);
+  need(expectedImageId===undefined||evidence.image_id===expectedImageId,'Actual scanned image ID differs');
+  const current={...baseCurrent,runtime_hash:evidence.runtime_sha256};
+  const run=api.run(runId),jobs=api.jobs(runId,run.run_attempt);
+  const result=evaluatePreparedGate({control,envelope,current,owner,approval,revocations,
+    controls,activation,run,jobs,phase,watch,vendor,now,decision:decisions.at(-1),
     integrated:chain.at(-1),imageDigest,runId,manifest});
   const finalComments=api.issueComments(6);
   const finalApprovals=readDecisions(finalComments,owner).filter(d=>d.id===approval.id);
@@ -151,9 +162,10 @@ async function main(){
   if(command==='inspect'){console.log(JSON.stringify(inspectReference({revision,dir}),null,2));return;}
   need(command==='gate'&&process.env.GITHUB_REPOSITORY===repository&&process.env.GITHUB_REF==='refs/heads/develop'&&
     process.env.GITHUB_SHA===revision&&process.env.GITHUB_ACTOR===process.env.GITHUB_REPOSITORY_OWNER&&
-    process.env.TRIGGERING_ACTOR===process.env.GITHUB_REPOSITORY_OWNER&&process.env.GH_TOKEN,'Unauthorized v2 evaluation context');
+    process.env.TRIGGERING_ACTOR===process.env.GITHUB_REPOSITORY_OWNER&&process.env.GH_TOKEN&&
+    /^sha256:[0-9a-f]{64}$/.test(process.env.EXPECTED_ID??'')&&['publish','registry'].includes(process.env.GATE_PHASE??'publish'),'Unauthorized v2 evaluation context');
   const result=await evaluateRunV2({revision,token:process.env.GH_TOKEN,runId:Number(process.env.GITHUB_RUN_ID),
-    phase:'publish',expectedImageId:process.env.EXPECTED_ID});
+    phase:process.env.GATE_PHASE??'publish',expectedImageId:process.env.EXPECTED_ID});
   need(result.eligible===true,'V2 candidate not eligible');
   console.log('Exact v2 publication gate passed (read-only)');
 }
