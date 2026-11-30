@@ -4,7 +4,7 @@ import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
-import { OPTION_COLORS, SEARCH_KINDS, uniqueIdText, type CellValue, type DatabaseProperty, type RelatedRow, type WorkspaceSummary } from "@nootion/shared";
+import { OPTION_COLORS, SEARCH_KINDS, propertyConfigSchema, uniqueIdText, type PropertyConfig, type PropertyType, type CellValue, type DatabaseProperty, type RelatedRow, type WorkspaceSummary } from "@nootion/shared";
 import { findTokenUser, type TokenScope } from "./api-tokens.js";
 
 const VERSION = "1.2.0";
@@ -114,6 +114,51 @@ const filterSchema = z.object({
       "Text, number, option name, a date (2026-11-15, today, tomorrow, one_week_ago…), between: 2026-11-01/2026-11-30; within (relative to today): this:week, this:month, past:7:day, next:2:week…; person: a user id or me.",
     ),
 });
+
+// Only settings for ordinary columns and native calculated properties are exposed here.
+const schemaPropertyTypes = ["text", "number", "currency", "percent", "date", "select", "multi_select", "status", "checkbox", "url", "email", "phone", "person", "file", "created_time", "last_edited_time", "created_by", "last_edited_by", "unique_id", "relation", "rollup", "formula"] as const;
+const schemaConfig = propertyConfigSchema.pick({
+  options: true, currency: true, decimals: true, includeTime: true, showAs: true, prefix: true,
+  databaseId: true, relationPropertyId: true, targetPropertyId: true, rollupFunction: true,
+  expression: true, formulaFormat: true,
+});
+const configKeys: Partial<Record<PropertyType, readonly string[]>> = {
+  number: ["decimals"], currency: ["currency", "decimals"], percent: ["decimals", "showAs"],
+  date: ["includeTime"], unique_id: ["prefix"], select: ["options"], multi_select: ["options"], status: ["options"],
+  relation: ["databaseId"], rollup: ["relationPropertyId", "targetPropertyId", "rollupFunction"],
+  formula: ["expression", "formulaFormat", "currency", "decimals"],
+};
+
+function validateSchemaConfig(type: PropertyType, config: PropertyConfig, existing?: DatabaseProperty) {
+  if (Object.keys(config).some((key) => !(configKeys[type] ?? []).includes(key))) throw new ApiError("Unsupported setting for this property type.");
+  if (existing && type === "relation" && Object.keys(config).length) throw new ApiError("Relation targets and reciprocal columns are fixed at creation.");
+  const merged = { ...existing?.config, ...config };
+  if (type === "relation" && !merged.databaseId) throw new ApiError("A relation requires a target database.");
+  if (type === "rollup" && (!merged.relationPropertyId || !merged.targetPropertyId || !merged.rollupFunction)) throw new ApiError("A rollup requires relationPropertyId, targetPropertyId and rollupFunction.");
+  if (type === "formula" && !merged.expression?.trim()) throw new ApiError("A formula requires an expression.");
+  if (config.options) {
+    const ids = new Set(config.options.map((option) => option.id));
+    if (ids.size !== config.options.length) throw new ApiError("Option IDs must be unique.");
+    if (existing?.config.options?.some((option) => !ids.has(option.id))) throw new ApiError("Removing options is not supported.");
+  }
+  return merged;
+}
+
+async function readSchema(call: Call, databaseId: string) {
+  // Reuse the native authorized read; do not return row data to the client.
+  const { database } = await call<DatabaseAnswer>("GET", `/databases/${encodeURIComponent(databaseId)}`);
+  return database;
+}
+
+async function checkSchemaTarget(call: Call, type: PropertyType, config: PropertyConfig, properties: DatabaseProperty[]) {
+  if (type === "relation" && config.databaseId) await readSchema(call, config.databaseId);
+  if (type === "rollup") {
+    const relation = properties.find((p) => p.id === config.relationPropertyId && p.type === "relation");
+    if (!relation?.config.databaseId) throw new ApiError("Rollup relation not found.");
+    const target = await readSchema(call, relation.config.databaseId);
+    if (!target.properties.some((p) => p.id === config.targetPropertyId)) throw new ApiError("Rollup target property not found.");
+  }
+}
 
 /** The tools a token gets: reading always, writing unless it is read-only. */
 function buildServer(call: Call, scope: TokenScope): McpServer {
@@ -244,6 +289,20 @@ function buildServer(call: Call, scope: TokenScope): McpServer {
         views: database.views.map((v) => ({ id: v.id, name: v.name, type: v.type })),
         rowCount: database.rows.length,
       });
+    },
+  );
+
+  tool(
+    "get_database_schema",
+    {
+      title: "Get database schema",
+      description: "Returns property IDs, types, positions and native configuration, without row values.",
+      inputSchema: { databaseId: id("database") },
+      annotations: read,
+    },
+    async ({ databaseId }) => {
+      const database = await readSchema(call, databaseId);
+      return json({ id: database.id, title: database.title, properties: database.properties });
     },
   );
 
@@ -436,6 +495,46 @@ function buildServer(call: Call, scope: TokenScope): McpServer {
       }
       const { database: done } = await call<DatabaseAnswer>("GET", `/databases/${database.id}`);
       return json({ id: done.id, columns: columns(done.properties) });
+    },
+  );
+
+  tool(
+    "create_database_property",
+    {
+      title: "Create database property",
+      description: "Creates a typed property. Use databaseId in relation config, relationPropertyId/targetPropertyId/rollupFunction for rollups, and expression for formulas. Two-way relations create a reciprocal property. Do not blindly retry creation.",
+      inputSchema: { databaseId: id("database"), name: z.string().trim().min(1).max(100), type: z.enum(schemaPropertyTypes), config: schemaConfig.optional(), twoWay: z.boolean().optional() },
+      annotations: write,
+    },
+    async ({ databaseId, name, type, config, twoWay }) => {
+      const database = await readSchema(call, databaseId);
+      if (database.properties.some((p) => p.name.toLowerCase() === name.toLowerCase())) throw new ApiError("A property with this name already exists; read the schema before retrying.");
+      if (twoWay !== undefined && type !== "relation") throw new ApiError("twoWay is only valid for relations.");
+      const validated = validateSchemaConfig(type, config ?? {});
+      await checkSchemaTarget(call, type, validated, database.properties);
+      const { property } = await call<{ property: DatabaseProperty }>("POST", `/databases/${encodeURIComponent(databaseId)}/properties`, { name, type, config: validated, ...(twoWay !== undefined ? { twoWay } : {}) });
+      return json(property);
+    },
+  );
+
+  tool(
+    "update_database_property",
+    {
+      title: "Update database property",
+      description: "Renames a property or changes supported settings without changing its type, deleting options or retargeting relations. Use property IDs from get_database_schema.",
+      inputSchema: { databaseId: id("database"), propertyId: id("property"), name: z.string().trim().min(1).max(100).optional(), config: schemaConfig.optional() },
+      annotations: write,
+    },
+    async ({ databaseId, propertyId, name, config }) => {
+      const database = await readSchema(call, databaseId);
+      const existing = database.properties.find((p) => p.id === propertyId);
+      if (!existing) throw new ApiError("Property not found.");
+      if (name !== undefined && database.properties.some((p) => p.id !== propertyId && p.name.toLowerCase() === name.toLowerCase())) throw new ApiError("A property with this name already exists.");
+      if (name === undefined && config === undefined) throw new ApiError("Supply a name or configuration.");
+      const validated = config === undefined ? undefined : validateSchemaConfig(existing.type, config, existing);
+      if (validated !== undefined) await checkSchemaTarget(call, existing.type, validated, database.properties);
+      const { property } = await call<{ property: DatabaseProperty }>("PATCH", `/databases/${encodeURIComponent(databaseId)}/properties/${encodeURIComponent(propertyId)}`, { ...(name !== undefined ? { name } : {}), ...(validated !== undefined ? { config: validated } : {}) });
+      return json(property);
     },
   );
 
