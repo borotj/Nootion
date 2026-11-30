@@ -17,8 +17,8 @@ import { pageBlocks, placementIndex, contentRevision, conflict, invalid } from "
 function linkedBlocks(doc: ProseMirrorNode) {
   return pageBlocks(doc).flatMap(({ node, path }) => {
     const a = node.attrs;
-    if (node.type !== "databaseBlock" || a?.linked !== true || typeof a.pageId !== "string" || !a.pageId || typeof a.linkId !== "string" || !a.linkId) return [];
-    return [{ databaseId: a.pageId, linkId: a.linkId, blockId: typeof a.blockId === "string" ? a.blockId : null, path }];
+    if (node.type !== "databaseBlock" || a?.linked !== true || typeof a.linkId !== "string" || !a.linkId) return [];
+    return [{ databaseId: typeof a.pageId === "string" ? a.pageId : null, linkId: a.linkId, blockId: typeof a.blockId === "string" ? a.blockId : null, path }];
   });
 }
 
@@ -104,7 +104,7 @@ export const linkedDatabaseViewRoutes: FastifyPluginAsync = async (app) => {
       revision: contentRevision(doc),
       topLevelBlockCount: doc.content?.length ?? 0,
       blocks: blocks.flatMap(block => {
-        if (blocks.filter(b => b.linkId === block.linkId).length !== 1) return [];
+        if (!block.databaseId || blocks.filter(b => b.linkId === block.linkId).length !== 1) return [];
         const role = getPageRole(db, user.id, block.databaseId);
         if (!atLeast(role, "viewer")) return [];
         const access = requirePageRole(db, user.id, block.databaseId, "viewer");
@@ -120,6 +120,7 @@ export const linkedDatabaseViewRoutes: FastifyPluginAsync = async (app) => {
     const input = parseBody(linkedCreate, req.body);
     const pageId = req.params.id;
     const { databaseId, linkId } = input;
+    if (!/^[A-Za-z0-9_-]+$/.test(linkId)) throw invalid("Use letters, digits, hyphens or underscores for a new linked block ID.");
     const owner = { pageId, blockId: linkId };
     const prepare = () => {
       assertUnlocked(host(user.id, pageId, true).page);
@@ -130,22 +131,25 @@ export const linkedDatabaseViewRoutes: FastifyPluginAsync = async (app) => {
       checkConfig(data, config);
       return { id: viewId(databaseId, owner, "", true), name: input.name ?? first?.name ?? t("view.defaultTable"), type: input.type ?? first?.type ?? "table", config, position: 0 };
     };
-    prepare();
+    assertUnlocked(host(user.id, pageId, true).page);
+    source(user.id, databaseId);
     const blockId = randomUUID();
     let inserted = false;
     await insertPageBlock(app.collab, db, pageId, { type: "databaseBlock", attrs: { pageId: databaseId, linked: true, linkId, blockId } }, doc => {
       // Recheck access and current content at the mutation boundary, including in an open editor.
-      const first = prepare();
+      assertUnlocked(host(user.id, pageId, true).page);
+      source(user.id, databaseId);
       const existing = verifiedBlock(doc, databaseId, linkId);
       const rows = checkOwner(databaseId, owner);
       const views = owned(databaseId, owner);
       if (existing) {
         if (views.length) {
           if (!sameRequest(views[0]!, input)) throw conflict("Block already exists with different settings; list and update it explicitly.");
-        } else insertView(databaseId, owner, first);
+        } else insertView(databaseId, owner, prepare());
         return null;
       }
       const index = placementIndex(doc, input.placement);
+      const first = prepare();
       // Persist the first view before making the block visible to a live editor. A retry can recover a pending
       // matching first view, but never resurrect a removed block or overwrite a view.
       if (rows.length) {

@@ -4,6 +4,7 @@ import type { FastifyInstance } from "fastify";
 import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { Client, makeApp, setupAdmin } from "./helpers.js";
+import { writeContent } from "../src/collab.js";
 
 let app: FastifyInstance;
 let boris: Client;
@@ -373,6 +374,40 @@ describe("MCP server", () => {
     expect((await call(client, "update_linked_database_view", { ...common, linkId: "calendar-block", viewId: calendar.views[0].id, name: "Locked" })).error).toBe(true);
     await read.close();
     await client.close();
+  });
+
+  it("discovers nested native linked blocks without initializing views or leaking out-of-scope sources", async () => {
+    const local = (await boris.post("/api/databases", { workspaceId: personal, title: "Local publications" })).json().database;
+    const remote = (await boris.post("/api/databases", { workspaceId: team, title: "Other publications" })).json().database;
+    const pageId = await boris.createPage(personal, "Dashboard");
+    const remotePageId = await boris.createPage(team, "Other dashboard");
+    await writeContent(app.collab, app.db, pageId, { type: "doc", content: [
+      { type: "callout", content: [{ type: "databaseBlock", attrs: { pageId: local.id, linked: true, linkId: "nested" } }] },
+      { type: "databaseBlock", attrs: { pageId: remote.id, linked: true, linkId: "outside" } },
+      { type: "databaseBlock", attrs: { linked: true, linkId: "unconfigured" } },
+    ] });
+    const bearer = await token([personal], true);
+    const client = await connect(bearer);
+    const before = app.db.$client.prepare("SELECT count(*) AS n FROM database_views").get();
+    const listed = await call(client, "list_linked_database_views", { pageId });
+    expect(listed.error).toBe(false);
+    expect(listed.json().blocks).toEqual([expect.objectContaining({ databaseId: local.id, linkId: "nested", path: [0, 0], initialized: false, views: [], canEditViews: false })]);
+    expect(app.db.$client.prepare("SELECT count(*) AS n FROM database_views").get()).toEqual(before);
+    expect((await call(client, "list_linked_database_views", { pageId: remotePageId })).error).toBe(true);
+    const refused = await app.inject({ method: "POST", url: "/api/pages/" + pageId + "/linked-database-views", headers: { authorization: "Bearer " + bearer }, payload: { databaseId: local.id, linkId: "no-write" } });
+    expect(refused.statusCode).toBe(403);
+    const write = await connect(await token([personal], false));
+    for (const args of [
+      { pageId, databaseId: remote.id, linkId: "inaccessible" },
+      { pageId: remotePageId, databaseId: local.id, linkId: "inaccessible" },
+      { pageId, databaseId: local.id, linkId: "unconfigured" },
+    ]) expect((await call(write, "create_linked_database_view", args)).error).toBe(true);
+    expect((await call(write, "add_linked_database_view", { pageId, databaseId: local.id, linkId: "missing", requestId: "tab", name: "Missing", type: "table" })).error).toBe(true);
+    const initialized = await call(write, "add_linked_database_view", { pageId, databaseId: local.id, linkId: "nested", requestId: "tab", name: "Local list", type: "list" });
+    expect(initialized.error, initialized.text).toBe(false);
+    expect((await call(client, "list_linked_database_views", { pageId })).json().blocks[0].views).toEqual([initialized.json()]);
+    await client.close();
+    await write.close();
   });
 
   it("rejects invalid view and chart references and preserves token boundaries", async () => {

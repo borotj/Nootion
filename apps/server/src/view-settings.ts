@@ -17,15 +17,15 @@ export function viewSettingsError(database: { properties: DatabaseProperty[]; ro
     ...(settings.groupBy ? [settings.groupBy] : []),
     ...(settings.dateProperty ? [settings.dateProperty] : []),
   ];
-  if (referenced.some(id => !ids.has(id))) return ("A view setting refers to an unknown property.");
+  if (referenced.some(id => !ids.has(id))) return "A view setting refers to an unknown property.";
   for (const filter of [...(settings.filters ?? []), ...(settings.simpleFilters ?? [])]) {
     const prop = database.properties.find(p => p.id === filter.propertyId)!;
     // A computed column without a value has no inferred filter kind yet.
     if ((prop.type === "formula" || prop.type === "rollup") && !database.rows.length) continue;
-    if (!isActiveFilter(filter, database)) return ("Invalid or incomplete view filter.");
+    if (!isActiveFilter(filter, database)) return "Invalid or incomplete view filter.";
   }
   if (settings.dateProperty && !database.properties.some(p => p.id === settings.dateProperty && ["date", "created_time", "last_edited_time"].includes(p.type))) {
-    return ("The date property must contain dates.");
+    return "The date property must contain dates.";
   }
   return null;
 }
