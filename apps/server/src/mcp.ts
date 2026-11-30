@@ -4,8 +4,10 @@ import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
-import { OPTION_COLORS, SEARCH_KINDS, VIEW_TYPES, isActiveFilter, viewConfigSchema, propertyConfigSchema, type DatabaseRow, type DatabaseViewInfo, uniqueIdText, type PropertyConfig, type PropertyType, type CellValue, type DatabaseProperty, type RelatedRow, type WorkspaceSummary } from "@nootion/shared";
+import { OPTION_COLORS, SEARCH_KINDS, VIEW_TYPES, propertyConfigSchema, type DatabaseRow, type DatabaseViewInfo, uniqueIdText, type PropertyConfig, type PropertyType, type CellValue, type DatabaseProperty, type RelatedRow, type WorkspaceSummary } from "@nootion/shared";
 import { findTokenUser, type TokenScope } from "./api-tokens.js";
+import { viewSettings, viewSettingsError } from "./view-settings.js";
+import { linkedCreate, linkedAdd, linkedUpdate } from "./linked-view-contract.js";
 
 const VERSION = "1.2.0";
 
@@ -218,32 +220,9 @@ function attachmentTransfer(app: FastifyInstance, req: FastifyRequest) {
   return { upload, download };
 }
 
-const viewSettings = viewConfigSchema.pick({
-  columns: true, calculations: true, filters: true, filterMode: true, simpleFilters: true, sorts: true,
-  groupBy: true, dateProperty: true, calendarMode: true, timelineScale: true, showPreview: true, cardSize: true,
-}).strict();
-
 function validateViewSettings(database: DatabaseAnswer["database"], settings: z.infer<typeof viewSettings>) {
-  const ids = new Set(database.properties.map(p => p.id));
-  const referenced = [
-    ...(settings.columns ?? []).map(c => c.propertyId),
-    ...Object.keys(settings.calculations ?? {}),
-    ...(settings.filters ?? []).map(f => f.propertyId),
-    ...(settings.simpleFilters ?? []).map(f => f.propertyId),
-    ...(settings.sorts ?? []).map(s => s.propertyId),
-    ...(settings.groupBy ? [settings.groupBy] : []),
-    ...(settings.dateProperty ? [settings.dateProperty] : []),
-  ];
-  if (referenced.some(id => !ids.has(id))) throw new ApiError("A view setting refers to an unknown property.");
-  for (const filter of [...(settings.filters ?? []), ...(settings.simpleFilters ?? [])]) {
-    const prop = database.properties.find(p => p.id === filter.propertyId)!;
-    // A computed column without a value has no inferred filter kind yet.
-    if ((prop.type === "formula" || prop.type === "rollup") && !database.rows.length) continue;
-    if (!isActiveFilter(filter, database)) throw new ApiError("Invalid or incomplete view filter.");
-  }
-  if (settings.dateProperty && !database.properties.some(p => p.id === settings.dateProperty && ["date", "created_time", "last_edited_time"].includes(p.type))) {
-    throw new ApiError("The date property must contain dates.");
-  }
+  const error = viewSettingsError(database, settings);
+  if (error) throw new ApiError(error);
 }
 
 const chartSettings = z.object({
@@ -485,7 +464,51 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     },
   );
 
+  tool(
+    "list_linked_database_views",
+    {
+      title: "List linked database views",
+      description: "Discovers authorized native linked database blocks, saved local views, top-level block count and placement revision. Does not initialize views or return rows.",
+      inputSchema: { pageId: id("host page") },
+      annotations: read,
+    },
+    async ({ pageId }) => json(await call("GET", "/pages/" + encodeURIComponent(pageId) + "/linked-database-views")),
+  );
+
   if (scope.readOnly) return server;
+
+  tool(
+    "create_linked_database_view",
+    {
+      title: "Create a linked database block",
+      description: "Inserts a native linked block and its first view without copying rows or replacing the page. Omit placement to append. Reuse linkId only for an identical retry; read before retrying or updating.",
+      inputSchema: { pageId: id("host page"), ...linkedCreate.shape },
+      annotations: write,
+    },
+    async ({ pageId, ...body }) => json(await call("POST", "/pages/" + encodeURIComponent(pageId) + "/linked-database-views", body)),
+  );
+
+  tool(
+    "add_linked_database_view",
+    {
+      title: "Add a local linked view tab",
+      description: "Adds a named independent view to an existing linked block. Reuse requestId for the same creation; source database views are unchanged.",
+      inputSchema: { pageId: id("host page"), ...linkedAdd.shape },
+      annotations: write,
+    },
+    async ({ pageId, ...body }) => json(await call("POST", "/pages/" + encodeURIComponent(pageId) + "/linked-database-views/tabs", body)),
+  );
+
+  tool(
+    "update_linked_database_view",
+    {
+      title: "Update a local linked view",
+      description: "Updates one verified local view by ID. Omitted settings are preserved, supplied arrays replace existing ones. Does not change the source database's views.",
+      inputSchema: { pageId: id("host page"), ...linkedUpdate.shape },
+      annotations: write,
+    },
+    async ({ pageId, ...body }) => json(await call("PATCH", "/pages/" + encodeURIComponent(pageId) + "/linked-database-views/tabs", body)),
+  );
 
   tool(
     "create_database_view",

@@ -306,3 +306,14 @@ res = requests.post(f"{API}/databases/{db}/query", headers=headers, json={
 for row in res.json()["rows"]:
     print(row["title"])
 ```
+
+## Downstream linked dashboard block API
+
+| Route | Contract |
+| --- | --- |
+| `GET /api/pages/:id/linked-database-views` | Read authorized linked blocks, local views and content revision without initializing views. |
+| `POST /api/pages/:id/linked-database-views` | Insert a linked database block and initial tab: databaseId, linkId, optional name/type/config/placement. |
+| `POST /api/pages/:id/linked-database-views/tabs` | Add a tab: databaseId, linkId, requestId, name, type, optional config. |
+| `PATCH /api/pages/:id/linked-database-views/tabs` | Patch one tab: databaseId, linkId, viewId, optional name/type/config. |
+
+Use the [MCP reference](MCP.md#downstream-linked-database-views) for identity, placement, retry and permission rules. These narrow routes use native token/space authorization and preserve source ownership. Conflicting or stale placement and identity return 409; invalid settings return 400, insufficient access 404, read-only writes 403 and a locked host 423. Responses contain configuration, not row data.

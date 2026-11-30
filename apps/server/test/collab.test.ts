@@ -90,6 +90,34 @@ describe("real-time editing", { timeout: 15000 }, () => {
     expect(JSON.parse(row.content_json).content[0]).toEqual({ type: "paragraph", content: [{ type: "text", text: "Bonjour Alice" }] });
   });
 
+  it("inserts a linked block into a live page without replacing editor content", async () => {
+    const ws = await boris.personalWorkspace();
+    const pageId = await boris.createPage(ws, "Dashboard");
+    const databaseId = (await boris.post("/api/databases", { workspaceId: ws, title: "Publications" })).json().database.id;
+    const endpoint = "/api/pages/" + pageId + "/linked-database-views";
+    const live = connect(boris, pageId);
+    expect(await live.synced).toBe(true);
+    write(live.doc, "Editorial introduction");
+    await wait(300);
+    const before = (await boris.get(endpoint)).json();
+    write(live.doc, "Concurrent paragraph");
+    await wait(300);
+    const stale = await boris.post(endpoint, { databaseId, linkId: "stale", placement: { index: 0, expectedRevision: before.revision } });
+    expect(stale.statusCode, stale.body).toBe(409);
+    const current = (await boris.get(endpoint)).json();
+    const args = { databaseId, linkId: "live-block", name: "Linked table", type: "table", placement: { index: 1, expectedRevision: current.revision } };
+    const created = await boris.post(endpoint, args);
+    expect(created.statusCode, created.body).toBe(200);
+    const retry = await boris.post(endpoint, args);
+    expect(retry.statusCode, retry.body).toBe(200);
+    expect(retry.json().views[0].id).toBe(created.json().views[0].id);
+    await wait(400);
+    const fragment = live.doc.getXmlFragment("default");
+    expect(fragment.toArray().map(n => n instanceof Y.XmlElement ? n.nodeName : "text")).toEqual(["paragraph", "databaseBlock", "paragraph"]);
+    expect(textOf(live.doc)).toContain("Editorial introduction");
+    expect(textOf(live.doc)).toContain("Concurrent paragraph");
+  });
+
   it("a viewer receives changes but can't change anything", async () => {
     const ws = await boris.personalWorkspace();
     const page = await boris.createPage(ws, "Notes");

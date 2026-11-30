@@ -68,6 +68,30 @@ try {
   await call("update_database_view", { databaseId: database.id, viewId: gallery.id, config: { cardSize: "large", showPreview: true } });
   const dashboard = await call("create_page", { spaceId: workspaceId, title: "Synthetic dashboard" });
   await call("append_database_chart", { pageId: dashboard.id, databaseId: database.id, viewId: filtered.id, kind: "bar", groupBy: group, measure: score });
+  const publications = await call("create_database", { spaceId: workspaceId, title: "Synthetic publications", columns: [{ name: "Published", type: "date" }, { name: "Score", type: "number" }, { name: "Category", type: "text" }] });
+  const pubTitle = publications.columns.find((p: { type: string }) => p.type === "title").name;
+  const property = (name: string) => publications.columns.find((p: { name: string }) => p.name === name).id;
+  const date = property("Published");
+  const pubScore = property("Score");
+  const category = property("Category");
+  const today = new Date();
+  const day = (d: Date) => [d.getFullYear(), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0")].join("-");
+  const yesterday = new Date(today);
+  yesterday.setDate(yesterday.getDate() - 1);
+  const recent = await call("add_database_row", { databaseId: publications.id, values: { [pubTitle]: "Recent article", Published: { start: day(today) }, Score: 9, Category: "A" } });
+  const earlier = await call("add_database_row", { databaseId: publications.id, values: { [pubTitle]: "Earlier article", Published: { start: day(yesterday) }, Score: 7, Category: "B" } });
+  const omitted = await call("add_database_row", { databaseId: publications.id, values: { [pubTitle]: "Omitted article", Published: { start: day(today) }, Score: 1, Category: "B" } });
+  const pubDashboard = await call("create_page", { spaceId: workspaceId, title: "Linked dashboard", markdown: "Editorial introduction.\n\nEditorial conclusion." });
+  const linkedArgs = { pageId: pubDashboard.id, databaseId: publications.id };
+  const pubOriginal = await call("list_database_views", { databaseId: publications.id });
+  const empty = await call("list_linked_database_views", { pageId: pubDashboard.id });
+  const table = await call("create_linked_database_view", { ...linkedArgs, linkId: "publications-table", name: "Latest", type: "table", placement: { index: 1, expectedRevision: empty.revision }, config: { filters: [{ propertyId: pubScore, operator: "gt", value: 5 }], sorts: [{ propertyId: date, direction: "desc" }], columns: [{ propertyId: pubScore, hidden: true }] } });
+  await call("create_linked_database_view", { ...linkedArgs, linkId: "publications-calendar", name: "Publication dates", type: "calendar", config: { dateProperty: date, filters: [{ propertyId: pubScore, operator: "gt", value: 5 }] } });
+  for (const [type, name, config] of [["board", "By category", { groupBy: category }], ["list", "Publication list", {}], ["gallery", "Publication gallery", { cardSize: "large" }], ["timeline", "Publication timeline", { dateProperty: date }]] as const) {
+    await call("add_linked_database_view", { ...linkedArgs, linkId: "publications-table", requestId: type, type, name, config });
+  }
+  await call("update_linked_database_view", { ...linkedArgs, linkId: "publications-table", viewId: table.views[0].id, name: "Latest articles" });
+  const expectedLinked = (await call("list_linked_database_views", { pageId: pubDashboard.id })).blocks;
   const cookie = admin.cookie;
   await client.close();
   client = undefined;
@@ -84,6 +108,9 @@ try {
   const rows = await call("query_database", { databaseId: database.id });
   assert.deepEqual(rows.rows.find((r: { id: string }) => r.id === row.id).values.Image, ["invoice.png"]);
   console.log("MCP attachment and row association survived database/server restart.");
+  assert.deepEqual((await call("list_linked_database_views", { pageId: pubDashboard.id })).blocks, expectedLinked);
+  assert.deepEqual(await call("list_database_views", { databaseId: publications.id }), pubOriginal);
+  console.log("Linked block identities and independent local tabs survived database/server restart.");
 
   browser = spawn(process.env.CHROME_BIN ?? "google-chrome", ["--headless", "--window-size=1280,900", "--no-sandbox", "--disable-dev-shm-usage", "--disable-background-networking", "--remote-debugging-port=0", "--user-data-dir=" + profile, "about:blank"], { stdio: "ignore" });
   browser.on("error", () => {});
@@ -147,15 +174,48 @@ try {
   await cdp("Page.reload");
   await visible("(() => { const c = document.querySelector('[data-chart=bar]'); return !!c && /A/.test(c.textContent) && /13/.test(c.textContent); })()");
   console.log("Chromium verified filtered table, gallery layout and recalculated native chart.");
+  await cdp("Page.navigate", { url: base + "/page/" + pubDashboard.id });
+  await visible("(() => { const blocks = document.querySelectorAll('[data-linked-view]'); return blocks.length === 2 && document.body.textContent.includes('Editorial introduction.') && document.body.textContent.includes('Editorial conclusion.'); })()");
+  const firstLinked = "document.querySelectorAll('[data-linked-view]')[0]";
+  const secondLinked = "document.querySelectorAll('[data-linked-view]')[1]";
+  await visible("(() => { const b = " + firstLinked + "; const ids = [...b.querySelectorAll('[data-row-id]')].map(e => e.getAttribute('data-row-id')); return ids.indexOf(" + JSON.stringify(recent.id) + ") >= 0 && ids.indexOf(" + JSON.stringify(earlier.id) + ") > ids.indexOf(" + JSON.stringify(recent.id) + ") && !ids.includes(" + JSON.stringify(omitted.id) + "); })()");
+  await visible("(() => { const b = " + secondLinked + "; const ids = [...b.querySelectorAll('[role=grid] [data-row]')].map(e => e.getAttribute('data-row')); return ids.includes(" + JSON.stringify(recent.id) + ") && !ids.includes(" + JSON.stringify(omitted.id) + "); })()");
+  async function linkedTab(name: string) {
+    await visible("(() => { const b = " + firstLinked + "; const t = Array.from(b.querySelectorAll('[role=tab]')).find(t => t.textContent.trim() === " + JSON.stringify(name) + "); if (!t) return false; if (t.getAttribute('aria-selected') !== 'true') { t.click(); return false; } return true; })()");
+  }
+  async function linkedHas(selector: string) {
+    await visible("!!(" + firstLinked + ").querySelector(" + JSON.stringify(selector) + ")");
+    console.log("Verified linked view selector: " + selector);
+  }
+  await linkedTab("By category");
+  await linkedHas('section article[aria-label="Recent article"]');
+  await linkedTab("Publication list");
+  await linkedHas('ul li[aria-label="Recent article"]');
+  await linkedTab("Publication gallery");
+  await linkedHas('[data-card-size=large] article[aria-label="Recent article"]');
+  await linkedTab("Publication timeline");
+  await linkedHas('[data-timeline] [data-row="' + recent.id + '"]');
+  console.log("Chromium verified all six native linked view types, source sharing, local filters, date configuration and editorial preservation.");
 
 } finally {
   socket?.close();
-  if (browser && browser.exitCode === null) {
+  if (browser && browser.exitCode === null && browser.signalCode === null) {
+    const exited = once(browser, "exit");
     browser.kill("SIGTERM");
-    await Promise.race([once(browser, "exit"), sleep(3000)]).catch(() => {});
+    await Promise.race([exited, sleep(3000)]);
+    if (browser.exitCode === null && browser.signalCode === null) {
+      browser.kill("SIGKILL");
+      await exited;
+    }
   }
   await client?.close();
+  // Chromium's last collaborative session may still be flushing its document after the
+  // process exits. Keep SQLite and the server alive until Hocuspocus has finished storing
+  // and unloading every document, including its final history snapshot.
+  await eventually(async () => app.collab.documents.size === 0 && app.collab.sockets.size === 0 ? true : undefined,
+    "Collaborative documents did not unload before database shutdown");
   await app.close();
   app.db.$client.close();
   await fs.rm(root, { recursive: true, force: true });
+  console.log("Browser, collaborative documents and database shut down cleanly.");
 }

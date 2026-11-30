@@ -58,6 +58,8 @@ Agents that only know OAuth connect as Claude does above.
 | `download_attachment` | Reads an authorized attachment as bounded base64 chunks with SHA-256 (downstream). |
 | `upload_attachment` | Uploads bounded base64 file bytes to a page or row (downstream). |
 | `list_database_views`, `list_database_charts` | Reads native view configuration and top-level charts on a page (downstream). |
+| `list_linked_database_views` | Discovers accessible linked database blocks, saved local views and placement revision (downstream). |
+| `create_linked_database_view`, `add_linked_database_view`, `update_linked_database_view` | Inserts a linked block, adds local tabs or updates one local view (downstream). |
 | `create_database_view`, `update_database_view` | Creates and configures ordinary database views (downstream). |
 | `append_database_chart` | Appends a native dynamic chart to an authorized page (downstream). |
 | `query_database` | Rows filtered and sorted, with their values by column name. |
@@ -89,9 +91,19 @@ For `unique_id`, `config.prefix` accepts up to 20 Unicode letters, numbers or un
 
 ### Downstream views and charts
 
-Use `list_database_views` to read saved configuration. `create_database_view` creates a named table, board, list, gallery, calendar or timeline; configure it separately with `update_database_view` using its ID and a partial `config` (filters, sorts, grouping, columns, calculations, layout). Supplied arrays replace the previous array; omitted settings are preserved. Use stable property IDs from `get_database_schema`. Creation and update are separate native writes. Linked-view creation and view deletion are not exposed.
+Use `list_database_views` to read saved configuration. `create_database_view` creates a named table, board, list, gallery, calendar or timeline; configure it separately with `update_database_view` using its ID and a partial `config` (filters, sorts, grouping, columns, calculations, layout). Supplied arrays replace the previous array; omitted settings are preserved. Use stable property IDs from `get_database_schema`. Creation and update are separate native writes. View deletion is not exposed.
 
-`append_database_chart` adds a dynamic native chart to a page without replacing its existing content: `pageId`, `databaseId`, optional `viewId`, `kind` (bar, column, line, donut), optional `groupBy` property ID, and `measure` (count or numeric property ID). `list_database_charts` reads accessible top-level chart configurations. Editing existing charts, other widget types and linked dashboard views are not exposed.
+`append_database_chart` adds a dynamic native chart to a page without replacing its existing content: `pageId`, `databaseId`, optional `viewId`, `kind` (bar, column, line, donut), optional `groupBy` property ID, and `measure` (count or numeric property ID). `list_database_charts` reads accessible top-level chart configurations. Editing existing charts and other widget types is not exposed.
+
+### Downstream linked database views
+
+Use `list_linked_database_views(pageId)` to read `revision`, `topLevelBlockCount`, and `blocks` containing the source `databaseId`, page-local `linkId`, optional global `blockId`, ordered `path`, saved `views`, `initialized` and `canEditViews`. Paths use zero-based child indices. Discovery follows physical nested blocks only, omits inaccessible or ambiguous sources and does not create missing views.
+
+Use `create_linked_database_view` with `pageId`, `databaseId`, a new unique `linkId` (letters, digits, hyphens or underscores), optional `name`, `type`, `config` and `placement`. The six native types are table, board, list, gallery, calendar and timeline. Omit placement to append. For an explicit top-level index, supply `placement: { index: 1, expectedRevision: "..." }` using a fresh discovery revision. Alternatively use `beforeBlockId` or `afterBlockId` for a known unique top-level native block ID. Do not mix placement modes. Nested insertion belongs to a later layout capability.
+
+The initial tab inherits the source's first-view defaults, with explicit name/type/settings overriding those defaults. The operation returns the actual block and saved local views. Use `add_linked_database_view` with the same host/source/link IDs, a unique `requestId`, name, type and optional config to add a tab. Use `update_linked_database_view` with those three IDs and the local `viewId`, plus name/type/partial config. All property references are stable source property IDs; use `get_database_schema`. Supplied arrays replace old arrays; omitted settings and unknown native settings remain intact. Explicit null clears grouping/date selection and lets the native UI choose its default.
+
+For retry, reuse the same creation key and settings. Existing matching state is returned without creating another block/tab or overwriting settings; after intervening changes, list and reconcile instead of blindly retrying. Creation spans the view store and collaborative document. If an initial view exists without its block, normal retry refuses to recreate it silently. Only after listing and reconciling, use the same creation key/settings with `recoverPending: true` and a fresh guarded placement including `expectedRevision`. Conflicting or orphan-marked state is refused. This is not a general transactional or indefinite idempotency guarantee. The block's source, original database views, rows and unrelated page content remain untouched. Host editor permission is required for insertion; local tab editing follows native linked-view roles (host editor with source read, or source editor with host read), with host lock enforced. Read-only tokens get discovery only. No deletion, arbitrary block writes or cross-page relocation.
 
 ## Keeping an eye on agents
 

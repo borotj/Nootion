@@ -235,8 +235,11 @@ export async function registerCollabRoute(app: FastifyInstance, collab: Collab) 
 export async function editContent(collab: Collab, db: Db, pageId: string, change: (doc: Y.Doc) => void) {
   if (collab.documents.has(pageId)) {
     const connection = await collab.openDirectConnection(pageId);
-    await connection.transact(change);
-    await connection.disconnect();
+    try {
+      await connection.transact(change);
+    } finally {
+      await connection.disconnect();
+    }
     return;
   }
   const y = new Y.Doc();
@@ -250,6 +253,21 @@ export async function editContent(collab: Collab, db: Db, pageId: string, change
     .run();
   syncReminders(db, pageId, json);
   collab.storeHooks.onStored?.(pageId, json);
+}
+
+/** Inserts one validated top-level block at a position resolved inside the current Yjs transaction.
+ * A null result is a no-op (e.g. a verified retry). The caller owns validation and authorization.
+ */
+export async function insertPageBlock(collab: Collab, db: Db, pageId: string, node: ProseMirrorNode, resolve: (doc: ProseMirrorNode) => number | null) {
+  await editContent(collab, db, pageId, (d) => d.transact(() => {
+    const fragment = d.getXmlFragment(CONTENT_FIELD);
+    const doc = yDocToProsemirrorJSON(d);
+    if (doc.content?.length !== fragment.length) throw new Error("Invalid top-level block structure.");
+    const index = resolve(doc);
+    if (index === null) return;
+    if (index < 0 || index > fragment.length) throw new Error("Invalid top-level block position.");
+    fillY(fragment, [node], index);
+  }));
 }
 
 /** Replaces a page's content. */
