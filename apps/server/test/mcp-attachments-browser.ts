@@ -267,16 +267,34 @@ try {
   await visible("(() => { const c = document.querySelector('[data-chart=bar]'); return !!c && /11/.test(c.textContent); })()");
   console.log("Chromium verified all six database-backed native widgets, two calendar sources, filtered rendering, targeted live edit and recalculation.");
   await cdp("Page.navigate", { url: base + "/page/" + layoutPage.id });
-  const layoutGeometry = "(() => { const group = document.querySelector('.columns'); if (!group || group.children.length !== 2) return false; const [a,b] = [...group.children].map(c=>c.getBoundingClientRect()); return a.width > b.width && b.x > a.x && Math.abs(a.y-b.y)<3 && Math.abs(a.width/(a.width+b.width)-0.6)<0.05; })()";
-  await visible(layoutGeometry);
+  const layoutSelector = ".nootion-content [data-columns]";
+  const layoutMetrics = `(() => {
+    const group = document.querySelector(${JSON.stringify(layoutSelector)});
+    if (!group) return { viewport: innerWidth, groups: document.querySelectorAll('[data-columns]').length, editors: document.querySelectorAll('.nootion-content').length };
+    const children = [...group.querySelectorAll(':scope > [data-column]')];
+    const style = getComputedStyle(group);
+    return { viewport: innerWidth, display: style.display, tracks: style.gridTemplateColumns, flow: style.gridAutoFlow,
+      widths: children.map(c => c.getAttribute('data-width')),
+      rects: children.map(c => { const r = c.getBoundingClientRect(); return { x:r.x,y:r.y,width:r.width,bottom:r.bottom }; }) };
+  })()`;
+  const layoutGeometry = `(() => { const m = ${layoutMetrics}; if (m.display !== 'grid' || m.rects?.length !== 2) return false; const [a,b] = m.rects; return a.width > b.width && b.x > a.x && Math.abs(a.y-b.y)<3 && Math.abs(a.width/(a.width+b.width)-0.6)<0.05 && m.widths[0] === '0.6' && m.widths[1] === '0.4'; })()`;
+  async function checkLayout(expression: string) {
+    try { await visible(expression); }
+    catch (error) {
+      const diagnostic = await cdp("Runtime.evaluate", { expression: layoutMetrics, returnByValue: true });
+      console.log("Synthetic native column geometry:", JSON.stringify(diagnostic.result.value));
+      throw error;
+    }
+  }
+  await checkLayout(layoutGeometry);
   await visible("!!document.querySelector('.columns > .column [data-linked-view]') && !!document.querySelector('.columns > .column [data-widget=rows]') && !!document.querySelector('.columns > .column [data-widget=progress]') && !!document.querySelector('.columns > .column [data-chart=donut]') && !!document.querySelector('.columns > .column [data-calendar-block]') && !!document.querySelector('.columns > .column [data-widget=upcoming]') && !!document.querySelector('.columns > .column [data-widget=quote]') && document.body.textContent.includes('Keep layout introduction.') && document.body.textContent.includes('Keep layout conclusion.')");
   const liveRevision = (await layoutList()).revision;
   await call("create_linked_database_view", { pageId: layoutPage.id, databaseId: publications.id, linkId: "layout-live-insertion", name: "Live layout insertion", type: "list", placement: { parentColumnId: layoutIds[0], index: 2, expectedRevision: liveRevision } });
   await visible("document.querySelectorAll('.columns > .column [data-linked-view]').length === 2");
   await cdp("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
-  await visible("(() => { const group = document.querySelector('.columns'); if (!group || group.children.length !== 2) return false; const [a,b] = [...group.children].map(c=>c.getBoundingClientRect()); return window.innerWidth < 640 && Math.abs(a.x-b.x)<3 && b.y>=a.bottom; })()");
+  await checkLayout(`(() => { const m = ${layoutMetrics}; if (m.display !== 'grid' || m.rects?.length !== 2) return false; const [a,b] = m.rects; return m.viewport < 640 && Math.abs(a.x-b.x)<3 && b.y>=a.bottom; })()`);
   await cdp("Emulation.clearDeviceMetricsOverride");
-  await visible(layoutGeometry);
+  await checkLayout(layoutGeometry);
   console.log("Chromium verified native column shares, mobile stacking, all nested dashboard blocks and live insertion.");
   await cdp("Page.navigate", { url: base + "/page/" + widgetsPage.id });
   // A later deletion must not silently switch a configured widget to the default view.
