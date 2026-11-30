@@ -266,11 +266,21 @@ try {
   await visible("!!document.querySelector('[data-widget=progress] [data-progress=\"100\"]')");
   await visible("(() => { const c = document.querySelector('[data-chart=bar]'); return !!c && /11/.test(c.textContent); })()");
   console.log("Chromium verified all six database-backed native widgets, two calendar sources, filtered rendering, targeted live edit and recalculation.");
-  await cdp("Page.navigate", { url: base + "/page/" + layoutPage.id });
+  const layoutExceptions: string[] = [];
+  await cdp("Runtime.enable");
+  socket.on("message", raw => {
+    const event = JSON.parse(raw.toString());
+    if (event.method === "Runtime.exceptionThrown") {
+      const details = event.params.exceptionDetails;
+      layoutExceptions.push(String(details.exception?.description ?? details.text ?? "Unknown client exception").slice(0, 1000));
+    }
+  });
+  const layoutNavigation = await cdp("Page.navigate", { url: base + "/page/" + layoutPage.id });
+  assert(!layoutNavigation.errorText, "Native layout page navigation failed: " + layoutNavigation.errorText);
   const layoutSelector = ".nootion-content [data-columns]";
   const layoutMetrics = `(() => {
     const group = document.querySelector(${JSON.stringify(layoutSelector)});
-    if (!group) return { viewport: innerWidth, groups: document.querySelectorAll('[data-columns]').length, editors: document.querySelectorAll('.nootion-content').length };
+    if (!group) return { viewport: innerWidth, groups: document.querySelectorAll('[data-columns]').length, editors: document.querySelectorAll('.nootion-content').length, readyState: document.readyState, title: document.title, syntheticPageText: document.body?.innerText.slice(0, 500) };
     const children = [...group.querySelectorAll(':scope > [data-column]')];
     const style = getComputedStyle(group);
     return { viewport: innerWidth, display: style.display, tracks: style.gridTemplateColumns, flow: style.gridAutoFlow,
@@ -283,6 +293,7 @@ try {
     catch (error) {
       const diagnostic = await cdp("Runtime.evaluate", { expression: layoutMetrics, returnByValue: true });
       console.log("Synthetic native column geometry:", JSON.stringify(diagnostic.result.value));
+      console.log("Synthetic layout client exceptions:", JSON.stringify(layoutExceptions.slice(-5)));
       throw error;
     }
   }
