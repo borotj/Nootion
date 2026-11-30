@@ -31,3 +31,19 @@ test('partial publication, wrong tag, unknown manifest, invalid digest or proven
     f=>f.adapter.verifyLivePolicy=async()=>({eligible:false}),f=>f.adapter.currentHead=async()=>sha('0')
   ]){const f=fixture();change(f);await assert.rejects(verifyIndependentCandidate({adapter:f.adapter,tag}));}
 });
+
+test('consumer rejects durable retirement, unavailable or ambiguous live policy after immutable image verification',async()=>{
+  for (const verifyLivePolicy of [
+    async()=>({eligible:false,reason:'v2 is not active'}),
+    async()=>({eligible:false,reason:'Envelope durably revoked'}),
+    async()=>null,
+    async()=>{throw Error('Live history unavailable');},
+    async()=>{throw Error('Missing or ambiguous activation approval');},
+    async()=>({eligible:true,manifest:{...manifest,workflow_run:999}}),
+  ]) {
+    const f=fixture();
+    f.adapter.verifyLivePolicy=verifyLivePolicy;
+    await assert.rejects(verifyIndependentCandidate({adapter:f.adapter,tag}));
+    assert.deepEqual(f.calls,['pull']);
+  }
+});

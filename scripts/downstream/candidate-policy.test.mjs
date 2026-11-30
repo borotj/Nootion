@@ -39,3 +39,10 @@ test("only approved unexpired source and explicitly allowed documentation change
     { scope: "stable" }, { expires_at: "invalid" }, { expires_at: "2026-11-30T12:00:00Z" },
     { apk_inventory_sha256: "" }, { evidence_run: null }]) assert.throws(() => checkReview({ ...review, ...changes }, baseline, now, [], true));
 });
+
+test('retiring v2 cannot reuse a historical v1 exact-source review', () => {
+  const controlPaths = ['docs/downstream/candidate-delivery.json','docs/downstream/restricted-envelope.json'];
+  assert.throws(()=>checkReview(review,baseline,now,controlPaths,true),/source changed/);
+  assert.throws(()=>checkReview(review,baseline,now,[...controlPaths,'docs/downstream/security-review.json'],true),/source changed/);
+  assert.throws(()=>checkReview(review,baseline,now,[],false),/source changed/);
+});

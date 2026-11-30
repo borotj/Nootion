@@ -10,8 +10,11 @@ import { requirePageRole } from "../permissions.js";
 import { assertUnlocked } from "../locks.js";
 import { HttpError, notFound, parseBody, requireUser } from "../http.js";
 import { recordAgentVersion } from "../history.js";
-import { widgetConfig, widgetCreate, widgetUpdate, widgetKinds, type WidgetConfig, type WidgetKind } from "../dashboard-widget-contract.js";
-import { pageBlocks, placementIndex, contentRevision, conflict, invalid, type BlockAddress } from "../dashboard-blocks.js";
+import { widgetConfig, widgetCreate, widgetUpdate, type WidgetConfig, type WidgetKind } from "../dashboard-widget-contract.js";
+import { pageBlocks, placementTarget, checkNestedRetry, contentRevision, conflict, invalid, type BlockAddress } from "../dashboard-blocks.js";
+
+import { multi, sourceRecords, widgetKind, sourceIds, checkIdentity, nativeId } from "../dashboard-widget-address.js";
+import { visibleLayoutBlock } from "../dashboard-layout-access.js";
 
 const groupTypes = ["title", "status", "select", "multi_select", "checkbox", "person", "created_by", "last_edited_by", "date", "created_time", "last_edited_time", "text", "url", "email", "number"];
 const numberTypes = ["number", "currency", "percent"];
@@ -25,30 +28,6 @@ const fields: Record<WidgetKind, string[]> = {
   quoteOfDay: ["databaseId", "viewId", "authorProp"],
 };
 const nativeKey = (key: string) => key === "chartType" ? "kind" : key;
-const multi = (kind: string) => kind === "calendarBlock" || kind === "upcomingEvents";
-const plainRecord = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
-
-function sourceRecords(node: ProseMirrorNode): Record<string, unknown>[] {
-  const sources = node.attrs?.sources;
-  if (!Array.isArray(sources) || !sources.length || sources.length > 20 || !sources.every(plainRecord)) throw invalid("Invalid or unconfigured widget sources.");
-  return sources;
-}
-
-/** Never follow synced references or interpret non-database modes as database widgets. */
-function widgetKind(node: ProseMirrorNode): WidgetKind | undefined {
-  if (!(widgetKinds as readonly string[]).includes(node.type)) return undefined;
-  if (node.type === "progressBar" && node.attrs?.mode !== "database") return undefined;
-  if (multi(node.type) ? !Array.isArray(node.attrs?.sources) || node.attrs.sources.length === 0 : !node.attrs?.databaseId) return undefined;
-  return node.type as WidgetKind;
-}
-
-function sourceIds(node: ProseMirrorNode): string[] {
-  const ids = multi(node.type) ? sourceRecords(node).map(s => s.databaseId) : [node.attrs?.databaseId];
-  if (!ids.every((id): id is string => typeof id === "string" && id.length > 0 && id.length <= 64)) throw invalid("Invalid widget source.");
-  if (new Set(ids).size !== ids.length) throw conflict("Duplicate widget sources.");
-  return ids;
-}
-
 /** Project only supported fields. Stored native attributes outside the contract are not exposed or overwritten. */
 function storedConfig(node: ProseMirrorNode): WidgetConfig {
   const kind = widgetKind(node);
@@ -65,22 +44,6 @@ function nativeAttrs(config: WidgetConfig): Record<string, unknown> {
   const attrs = Object.fromEntries(Object.entries(config).filter(([k]) => k !== "kind").map(([k, v]) => [nativeKey(k), v]));
   if (config.kind === "progressBar") attrs.mode = "database";
   return attrs;
-}
-
-function nativeId(node: ProseMirrorNode): string | null {
-  const id = node.attrs?.blockId;
-  if (id === undefined || id === null || id === "") return null;
-  if (typeof id !== "string" || id.length > 100) throw conflict("Invalid native block identity.");
-  return id;
-}
-
-function checkIdentity(blocks: BlockAddress[], node: ProseMirrorNode) {
-  const id = nativeId(node);
-  if (id !== null && blocks.filter(b => b.node.attrs?.blockId === id).length !== 1) throw conflict("Ambiguous native block identity.");
-  // A calendar feed has its own identity, unrelated to the widget address.
-  const feedId = node.type === "calendarBlock" ? node.attrs?.id : null;
-  if (feedId && blocks.filter(b => b.node.type === "calendarBlock" && b.node.attrs?.id === feedId).length !== 1) throw conflict("Ambiguous calendar identity.");
-  return id;
 }
 
 export const dashboardWidgetRoutes: FastifyPluginAsync = async (app) => {
@@ -191,23 +154,27 @@ export const dashboardWidgetRoutes: FastifyPluginAsync = async (app) => {
       attrs: { ...nativeAttrs(input.config), blockId: input.blockId, ...(input.config.kind === "calendarBlock" ? { id: randomUUID() } : {}) },
     };
     let inserted = false;
-    await insertPageBlock(app.collab, db, pageId, node, doc => {
+    await insertPageBlock(app.collab, db, pageId, node, (doc, verify) => {
       host(user.id, pageId, true);
       validate(user.id, input.config);
       const blocks = pageBlocks(doc);
+      const canAnchor = (block: BlockAddress) => visibleLayoutBlock(db, user.id, blocks, block);
+      if (input.placement?.parentColumnId !== undefined && input.placement.expectedRevision !== undefined && input.placement.expectedRevision !== input.expectedRevision) throw invalid("Placement and page revisions differ.");
       const matches = blocks.filter(b => b.node.attrs?.blockId === input.blockId);
       if (matches.length) {
         if (matches.length !== 1 || !widgetKind(matches[0]!.node)) throw conflict("Native block identity already in use.");
         authorizeExisting(user.id, matches[0]!.node);
         checkIdentity(blocks, matches[0]!.node);
         if (!isDeepStrictEqual(storedConfig(matches[0]!.node), input.config)) throw conflict("Widget identity already used with different configuration; list and reconcile.");
+        checkNestedRetry(doc, matches[0]!.path, input.placement ? { ...input.placement, expectedRevision: input.expectedRevision } : undefined, canAnchor);
         return null;
       }
       if (input.expectedRevision !== contentRevision(doc)) throw conflict("Page content changed; list again before creating.");
       if (input.placement?.expectedRevision !== undefined && input.placement.expectedRevision !== input.expectedRevision) throw invalid("Placement and page revisions differ.");
-      const index = placementIndex(doc, input.placement ? { ...input.placement, expectedRevision: input.expectedRevision } : undefined);
+      const target = placementTarget(doc, input.placement ? { ...input.placement, expectedRevision: input.expectedRevision } : undefined, canAnchor);
+      verify(target);
       inserted = true;
-      return index;
+      return target;
     });
     if (inserted) record(user.id, pageId);
     return result(user.id, pageId, input.blockId);

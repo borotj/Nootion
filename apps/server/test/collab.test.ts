@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import WebSocket from "ws";
@@ -116,6 +117,75 @@ describe("real-time editing", { timeout: 15000 }, () => {
     expect(fragment.toArray().map(n => n instanceof Y.XmlElement ? n.nodeName : "text")).toEqual(["paragraph", "databaseBlock", "paragraph"]);
     expect(textOf(live.doc)).toContain("Editorial introduction");
     expect(textOf(live.doc)).toContain("Concurrent paragraph");
+  });
+
+  it("preserves native column identity and concurrent edits across two live editors", async () => {
+    const ws = await boris.personalWorkspace();
+    const pageId = await boris.createPage(ws, "Synthetic layout");
+    const databaseId = (await boris.post("/api/databases", { workspaceId: ws, title: "Synthetic publications" })).json().database.id;
+    await boris.put(`/api/pages/${pageId}/shares`, { userId: await alice.id(), role: "editor" });
+    const endpoint = "/api/pages/" + pageId + "/dashboard-layout";
+    const linked = "/api/pages/" + pageId + "/linked-database-views";
+    const a = connect(boris, pageId), b = connect(alice, pageId);
+    expect(await a.synced).toBe(true);
+    expect(await b.synced).toBe(true);
+    write(a.doc, "Keep root text");
+    await wait(300);
+    const groupId = randomUUID(), columnIds = [randomUUID(), randomUUID()];
+    const created = await boris.post(endpoint, { blockId: groupId, columnIds, expectedRevision: (await boris.get(endpoint)).json().revision, widths: [0.6, 0.4] });
+    expect(created.statusCode, created.body).toBe(200);
+    await wait(400);
+    const getGroup = (doc: Y.Doc) => doc.getXmlFragment("default").toArray().find(n => n instanceof Y.XmlElement && n.getAttribute("blockId") === groupId) as Y.XmlElement;
+    const aGroup = getGroup(a.doc), bGroup = getGroup(b.doc);
+    expect(aGroup).toBeDefined();
+    expect(bGroup).toBeDefined();
+    const aColumn = aGroup.get(0) as Y.XmlElement, bColumn = bGroup.get(1) as Y.XmlElement;
+    // Capture a second replica before insertion, then replay an independently authored late update.
+    const offline = new Y.Doc();
+    Y.applyUpdate(offline, Y.encodeStateAsUpdate(a.doc));
+    const offlineState = Y.encodeStateVector(offline);
+    const offlineColumn = getGroup(offline).get(1) as Y.XmlElement;
+    const offlineParagraph = new Y.XmlElement("paragraph");
+    offlineParagraph.insert(0, [new Y.XmlText("Keep offline column text")]);
+    offlineColumn.insert(offlineColumn.length, [offlineParagraph]);
+    const before = (await boris.get(endpoint)).json();
+    const p = new Y.XmlElement("paragraph");
+    p.insert(0, [new Y.XmlText("Keep concurrent column text")]);
+    bColumn.insert(bColumn.length, [p]);
+    await wait(400);
+    const stale = await boris.post(linked, { databaseId, linkId: "stale-layout", placement: { parentColumnId: columnIds[0], index: 1, expectedRevision: before.revision } });
+    expect(stale.statusCode, stale.body).toBe(409);
+    const current = (await boris.get(endpoint)).json();
+    const args = { databaseId, linkId: "live-layout", placement: { parentColumnId: columnIds[0], index: 1, expectedRevision: current.revision } };
+    expect((await alice.post(linked, args)).statusCode).toBe(404);
+    const inserted = await boris.post(linked, args);
+    expect(inserted.statusCode, inserted.body).toBe(200);
+    await wait(400);
+    expect(getGroup(a.doc)).toBe(aGroup);
+    expect(getGroup(b.doc)).toBe(bGroup);
+    expect(aGroup.get(0)).toBe(aColumn);
+    expect(bGroup.get(1)).toBe(bColumn);
+    expect((aColumn.get(1) as Y.XmlElement).getAttribute("linkId")).toBe("live-layout");
+    expect(textOf(a.doc)).toContain("Keep concurrent column text");
+    expect(textOf(b.doc)).toContain("Keep root text");
+    Y.applyUpdate(a.doc, Y.encodeStateAsUpdate(offline, offlineState));
+    offline.destroy();
+    await wait(400);
+    expect(textOf(b.doc)).toContain("Keep offline column text");
+    expect(textOf(b.doc)).toContain("Keep concurrent column text");
+    expect(getGroup(a.doc)).toBe(aGroup);
+    expect(aGroup.get(0)).toBe(aColumn);
+    // A user with host access but not source access cannot discover the linked block or anchor to it.
+    const hidden = (await alice.get(endpoint)).json();
+    expect(hidden.blocks.some((entry: { kind: string }) => entry.kind === "databaseBlock")).toBe(false);
+    const ownDb = (await alice.post("/api/databases", { workspaceId: await alice.personalWorkspace(), title: "Synthetic own source" })).json().database.id;
+    const hiddenAnchor = await alice.post(linked, { databaseId: ownDb, linkId: "hidden-anchor", placement: { parentColumnId: columnIds[0], beforeBlockId: inserted.json().blockId, expectedRevision: hidden.revision } });
+    expect(hiddenAnchor.statusCode, hiddenAnchor.body).toBe(409);
+    const ownerList = (await boris.get(endpoint)).json();
+    expect(ownerList.blocks.some((entry: { kind: string }) => entry.kind === "databaseBlock")).toBe(true);
+    const retry = await boris.post(linked, args);
+    expect(retry.statusCode, retry.body).toBe(200);
+    expect(retry.json().views[0].id).toBe(inserted.json().views[0].id);
   });
 
   it("a viewer receives changes but can't change anything", async () => {

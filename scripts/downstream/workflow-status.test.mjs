@@ -33,3 +33,22 @@ test('ordinary PR still skips full tests only on explicit trusted classification
   assert.match(job('pr-gate'),/test "\$TEST_RESULT" = success/);
   assert.match(job('pr-gate'),/test "\$CONTAINER_RESULT" = success/);
 });
+
+test('only superseded PR runs share a cancellable workflow concurrency group', () => {
+  // Assert the exact event-disjoint expression used by the workflow, then exercise the event matrix.
+  const header = workflow.split(/^jobs:/m)[0];
+  assert.ok(header.includes("group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}-{1}', github.run_id, github.run_attempt) }}"));
+  assert.ok(header.includes("cancel-in-progress: ${{ github.event_name == 'pull_request' }}"));
+  const group = (event, pr, run, attempt) => event === 'pull_request' ? ['ci-pr-' + pr, true] : ['ci-run-' + run + '-' + attempt, false];
+  assert.deepEqual(group('pull_request', 7, 101, 1), group('pull_request', 7, 102, 1));
+  assert.notEqual(group('pull_request', 7, 101, 1)[0], group('pull_request', 8, 102, 1)[0]);
+  const nonPr = ['push', 'schedule', 'workflow_dispatch'].flatMap((event, i) => [group(event, 7, 103 + i, 1), group(event, 7, 103 + i, 2)]);
+  assert.equal(new Set(nonPr.map(x => x[0])).size, nonPr.length);
+  assert.ok(nonPr.every(x => !x[1] && x[0] !== group('pull_request', 7, 101, 1)[0]));
+  for (const name of ['publish', 'announce']) {
+    assert.match(job(name), /cancel-in-progress: false/);
+    assert.match(condition(name), /github\.event_name == 'push'.*github\.event_name == 'workflow_dispatch'/);
+  }
+  assert.match(job('publish'), /group: candidate-\$\{\{ github\.sha \}\}/);
+  assert.match(job('announce'), /group: candidate-announcement-\$\{\{ github\.sha \}\}/);
+});

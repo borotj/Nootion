@@ -51,7 +51,7 @@ describe("MCP server", () => {
   it("gives read-only tokens the reading tools only", async () => {
     const client = await connect(await token([personal], true));
     const names = (await client.listTools()).tools.map((t) => t.name);
-    const readTools = ["search", "list_spaces", "list_pages", "read_page", "list_databases", "get_database", "get_database_schema", "query_database", "download_attachment", "list_database_views", "list_database_charts", "list_linked_database_views", "list_dashboard_widgets"];
+    const readTools = ["search", "list_spaces", "list_pages", "read_page", "list_databases", "get_database", "get_database_schema", "query_database", "download_attachment", "list_database_views", "list_database_charts", "list_linked_database_views", "list_dashboard_widgets", "list_dashboard_layout"];
     const writeTools = [
       "create_page",
       "capture_to_inbox",
@@ -67,6 +67,7 @@ describe("MCP server", () => {
       "update_database_view",
       "append_database_chart",
       "create_dashboard_widget",
+      "create_dashboard_column_group",
       "update_dashboard_widget",
       "create_linked_database_view",
       "add_linked_database_view",
@@ -78,6 +79,79 @@ describe("MCP server", () => {
     expect(names.sort()).toEqual([...readTools].sort());
     const full = await connect(await token([personal], false));
     expect((await full.listTools()).tools.map((t) => t.name).sort()).toEqual([...readTools, ...writeTools].sort());
+  });
+
+  it("creates native column groups and places all supported dashboard blocks without replacing content", async () => {
+    const client = await connect(await token([personal], false));
+    const invoke = async (name: string, args: Record<string, unknown>) => {
+      const result = await call(client, name, args);
+      expect(result.error, result.text).toBe(false);
+      return result.json();
+    };
+    try {
+      const pageId = await boris.createPage(personal, "Synthetic layout");
+      await writeContent(app.collab, app.db, pageId, { type: "doc", content: [
+        { type: "paragraph", content: [{ type: "text", text: "Keep editorial text" }] },
+        { type: "columns", content: [{ type: "column", content: [{ type: "paragraph" }] }, { type: "column", content: [{ type: "paragraph" }] }] },
+      ] });
+      const list = () => invoke("list_dashboard_layout", { pageId });
+      const remotePageId = await boris.createPage(team, "Outside token scope");
+      expect((await call(client, "list_dashboard_layout", { pageId: remotePageId })).error).toBe(true);
+      const initial = await list();
+      expect(initial.blocks).toContainEqual(expect.objectContaining({ kind: "column", blockId: null, path: [1, 0], targetable: false }));
+      expect(await list()).toEqual(initial);
+      const blockId = randomUUID(), columnIds = [randomUUID(), randomUUID()];
+      const args = { pageId, blockId, columnIds, widths: [0.6, 0.4], expectedRevision: initial.revision, placement: { index: 1, expectedRevision: initial.revision } };
+      expect((await call(client, "create_dashboard_column_group", { ...args, widths: [0.6, 0.5] })).error).toBe(true);
+      expect((await call(client, "create_dashboard_column_group", { ...args, columnIds: [blockId, columnIds[0]] })).error).toBe(true);
+      const group = await invoke("create_dashboard_column_group", args);
+      expect(group).toMatchObject({ blockId, columns: [{ blockId: columnIds[0], width: 0.6, path: [1, 0] }, { blockId: columnIds[1], width: 0.4, path: [1, 1] }] });
+      expect(await invoke("create_dashboard_column_group", args)).toEqual(group);
+      expect((await call(client, "create_dashboard_column_group", { ...args, blockId: randomUUID(), columnIds: [randomUUID(), randomUUID()] })).error).toBe(true);
+      const db = await invoke("create_database", { spaceId: personal, title: "Synthetic source", columns: [{ name: "Date", type: "date" }, { name: "Done", type: "checkbox" }] });
+      const originalViews = await invoke("list_database_views", { databaseId: db.id });
+      for (const [i, type] of ["table", "board", "list", "gallery", "calendar", "timeline"].entries()) {
+        const revision = (await list()).revision;
+        const placed = await invoke("create_linked_database_view", { pageId, databaseId: db.id, linkId: "layout-" + i, name: type, type, placement: { parentColumnId: columnIds[0], index: i + 1, expectedRevision: revision } });
+        expect(placed.path).toEqual([1, 0, i + 1]);
+      }
+      const configs = [
+        { kind: "databaseRows", databaseId: db.id },
+        { kind: "progressBar", databaseId: db.id },
+        { kind: "chart", databaseId: db.id },
+        { kind: "calendarBlock", sources: [{ databaseId: db.id, propertyId: null, color: "blue" }] },
+        { kind: "upcomingEvents", sources: [{ databaseId: db.id, propertyId: null, color: "blue" }] },
+        { kind: "quoteOfDay", databaseId: db.id },
+      ];
+      for (const [i, config] of configs.entries()) {
+        const revision = (await list()).revision;
+        const input = { pageId, blockId: randomUUID(), expectedRevision: revision, config, placement: { parentColumnId: columnIds[1], index: i + 1, expectedRevision: revision } };
+        const placed = await invoke("create_dashboard_widget", input);
+        expect(placed.path).toEqual([1, 1, i + 1]);
+        expect(await invoke("create_dashboard_widget", input)).toEqual(placed);
+      }
+      const final = await list();
+      const locked = await boris.patch("/api/pages/" + pageId, { locked: true });
+      expect(locked.statusCode).toBe(200);
+      expect((await list()).canEdit).toBe(false);
+      expect((await call(client, "create_dashboard_column_group", { ...args, expectedRevision: final.revision })).error).toBe(true);
+      expect((await boris.patch("/api/pages/" + pageId, { locked: false })).statusCode).toBe(200);
+      expect(final.blocks.filter((b: { kind: string }) => b.kind === "databaseBlock")).toHaveLength(6);
+      expect((await invoke("list_dashboard_widgets", { pageId })).blocks).toHaveLength(6);
+      expect(await invoke("list_database_views", { databaseId: db.id })).toEqual(originalViews);
+      expect((await call(client, "read_page", { pageId })).text).toContain("Keep editorial text");
+      const stale = { pageId, blockId: randomUUID(), expectedRevision: initial.revision, config: configs[0], placement: { parentColumnId: columnIds[1], index: 0, expectedRevision: initial.revision } };
+      expect((await call(client, "create_dashboard_widget", stale)).error).toBe(true);
+      expect((await call(client, "create_dashboard_widget", { ...stale, expectedRevision: final.revision, placement: { parentColumnId: blockId, index: 0, expectedRevision: final.revision } })).error).toBe(true);
+      expect(await list()).toEqual(final);
+      const readonly = await connect(await token([personal], true));
+      try {
+        const readOnlyLayout = await call(readonly, "list_dashboard_layout", { pageId });
+        expect(readOnlyLayout.error).toBe(false);
+        expect(readOnlyLayout.json().canEdit).toBe(false);
+        expect((await readonly.listTools()).tools.map(t => t.name)).not.toContain("create_dashboard_column_group");
+      } finally { await readonly.close(); }
+    } finally { await client.close(); }
   });
 
   it("advertises portable input schemas for both token scopes", async () => {
@@ -97,7 +171,7 @@ describe("MCP server", () => {
       const client = await connect(await token([personal], readOnly));
       try {
         const { tools } = await client.listTools();
-        expect(tools).toHaveLength(readOnly ? 13 : 34);
+        expect(tools).toHaveLength(readOnly ? 14 : 36);
         for (const tool of tools) checkPatterns(tool.inputSchema, tool.name);
         if (!readOnly) {
           for (const name of ["create_database_property", "update_database_property"]) {
@@ -636,6 +710,39 @@ describe("MCP server", () => {
     expect((await call(client, "list_linked_database_views", { pageId })).error).toBe(true);
     expect((await call(client, "list_dashboard_widgets", { pageId })).error).toBe(true);
     await client.close();
+  });
+
+  it("requires guarded nested recovery of a persisted initial view without its block", async () => {
+    const db = (await boris.post("/api/databases", { workspaceId: personal, title: "Synthetic recovery source" })).json().database;
+    const pageId = await boris.createPage(personal, "Synthetic recovery layout");
+    const endpoint = "/api/pages/" + pageId + "/linked-database-views";
+    const layout = "/api/pages/" + pageId + "/dashboard-layout";
+    const groupId = randomUUID(), columnIds = [randomUUID(), randomUUID()];
+    const initial = (await boris.get(layout)).json();
+    expect((await boris.post(layout, { blockId: groupId, columnIds, expectedRevision: initial.revision })).statusCode).toBe(200);
+    const revision = (await boris.get(layout)).json().revision;
+    const args = { databaseId: db.id, linkId: "nested-recovery", name: "Synthetic first", type: "table", placement: { parentColumnId: columnIds[0], index: 1, expectedRevision: revision } };
+    const made = await boris.post(endpoint, args);
+    expect(made.statusCode, made.body).toBe(200);
+    const saved = made.json().views[0].id;
+    // Simulate the documented distinct interrupted-store state with the same physical layout and local view.
+    await writeContent(app.collab, app.db, pageId, { type: "doc", content: [
+      { type: "columns", attrs: { blockId: groupId }, content: columnIds.map(blockId => ({ type: "column", attrs: { blockId }, content: [{ type: "paragraph" }] })) },
+      { type: "paragraph", content: [{ type: "text", text: "Synthetic concurrent change" }] },
+    ] });
+    const current = (await boris.get(layout)).json().revision;
+    // The existing revision is a canonical content hash, not a monotonic counter.
+    expect(current).not.toBe(revision);
+    const recovery = { ...args, recoverPending: true, placement: { ...args.placement, expectedRevision: current } };
+    expect((await boris.post(endpoint, recovery)).statusCode).toBe(409);
+    app.db.$client.prepare("UPDATE database_views SET orphaned_at = NULL WHERE id = ?").run(saved);
+    expect((await boris.post(endpoint, { ...args, placement: recovery.placement })).statusCode).toBe(409);
+    expect((await boris.post(endpoint, { ...recovery, placement: { ...recovery.placement, expectedRevision: revision } })).statusCode).toBe(409);
+    const repaired = await boris.post(endpoint, recovery);
+    expect(repaired.statusCode, repaired.body).toBe(200);
+    expect(repaired.json().views[0].id).toBe(saved);
+    expect(repaired.json().path).toEqual([0, 0, 1]);
+    expect((await boris.get(endpoint)).json().blocks).toHaveLength(1);
   });
 
   it("deduplicates concurrent creation, anchors insertion and fails closed on removed or pending blocks", async () => {
