@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # Single Nootion image: Fastify API + built web interface. Data in /data.
 
-FROM node:26-trixie-slim AS build
+FROM node:26-alpine AS build
 WORKDIR /src
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json tsconfig.base.json ./
 # Node 25+ no longer ships corepack: pnpm is installed with npm, at the version package.json names.
@@ -18,7 +18,7 @@ RUN pnpm build \
  && cp -r apps/web/dist /out/web \
  && sed 's/\r$//' docker/entrypoint.sh > /out/entrypoint.sh
 
-FROM node:26-trixie-slim
+FROM node:26-alpine
 ARG VERSION=dev
 LABEL org.opencontainers.image.title="Nootion" \
       org.opencontainers.image.description="Open-source, self-hosted Notion-like notes app with databases" \
@@ -31,10 +31,8 @@ ENV NODE_ENV=production \
     WEB_DIR=/app/web
 WORKDIR /app
 # Text of attached PDFs (poppler) and OCR of images and scans (tesseract, French and English), for search.
-RUN apt-get update \
- && apt-get upgrade -y \
- && apt-get install -y --no-install-recommends poppler-utils tesseract-ocr tesseract-ocr-fra tesseract-ocr-eng \
- && rm -rf /var/lib/apt/lists/* \
+RUN apk upgrade --no-cache \
+ && apk add --no-cache poppler-utils tesseract-ocr tesseract-ocr-data-fra tesseract-ocr-data-eng \
  && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 COPY --from=build /out /app
 COPY LICENSE /app/LICENSE
