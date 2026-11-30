@@ -192,6 +192,62 @@ describe("bounded bulk row safety", () => {
     expect((await query()).values.Score).toBe(4);
   });
 
+  it("serializes concurrent update keys and conflicts on distinct guarded writes", async () => {
+    const f = await fixture();
+    const a = await connect(f.base, f.bearer);
+    const b = await connect(f.base, f.bearer);
+    const created = (await invoke(a, "add_database_rows", { databaseId: f.databaseId, items: [item({ [f.score]: 1 })] })).results[0];
+    const query = async () => (await invoke(a, "query_database", { databaseId: f.databaseId, includeRowRevision: true })).rows[0];
+    const patch = { operationId: randomUUID(), rowId: created.rowId, values: { [f.score]: 2 }, expectedRevision: (await query()).revision };
+    const update = (client: McpClient, entry: typeof patch) => invoke(client, "update_database_rows", { databaseId: f.databaseId, items: [entry] });
+    const results = await Promise.all([update(a, patch), update(b, patch)]);
+    expect(results.filter(r => r.results[0].status === "committed")).toHaveLength(1);
+    expect((await update(a, patch)).results[0].status).toBe("replayed");
+    expect((await query()).values.Score).toBe(2);
+    const fresh = (await query()).revision;
+    const competing = await Promise.all([
+      update(a, { ...patch, operationId: randomUUID(), expectedRevision: fresh, values: { [f.score]: 3 } }),
+      update(b, { ...patch, operationId: randomUUID(), expectedRevision: fresh, values: { [f.score]: 4 } }),
+    ]);
+    expect(competing.map(r => r.results[0].status).sort()).toEqual(["committed", "conflict"]);
+    const activity = (await f.admin.get("/api/tokens/activity")).json().activity;
+    expect(activity.filter((x: { action: string }) => x.action === "row.update")).toHaveLength(2);
+  });
+
+  it("retains native generated IDs and file ownership, and never opens a relation outside token scope", async () => {
+    const f = await fixture();
+    const client = await connect(f.base, f.bearer);
+    const endpoint = "/api/databases/" + f.databaseId;
+    const uid = await f.admin.post(endpoint + "/properties", { name: "Identifier", type: "unique_id", config: { prefix: "SYN" } });
+    expect(uid.statusCode).toBe(200);
+    const file = (await f.admin.post(endpoint + "/properties", { name: "Files", type: "file" })).json().property;
+    const team = (await f.admin.post("/api/workspaces", { name: "Synthetic outside" })).json().workspace.id;
+    const remote = (await f.admin.post("/api/databases", { workspaceId: team, title: "Synthetic outside DB" })).json().database;
+    const remoteRow = (await f.admin.post("/api/databases/" + remote.id + "/rows", { title: "Outside" })).json().row.id;
+    const relation = (await f.admin.post(endpoint + "/properties", { name: "Outside", type: "relation", twoWay: true, config: { databaseId: remote.id } })).json().property;
+    const first = item({ [f.title]: "First" });
+    const second = item({ [f.title]: "Second" });
+    const add = (items: ReturnType<typeof item>[]) => invoke(client, "add_database_rows", { databaseId: f.databaseId, items });
+    const results = (await add([first, item({ [relation.id]: [remoteRow] }), second])).results;
+    expect(results.map((r: { status: string }) => r.status)).toEqual(["committed", "rejected", "committed"]);
+    const a = results[0].rowId, b = results[2].rowId;
+    const queried = await invoke(client, "query_database", { databaseId: f.databaseId });
+    expect(queried.rows.map((r: { values: Record<string, unknown> }) => r.values.Identifier)).toEqual(["SYN-1", "SYN-2"]);
+    const upload = await invoke(client, "upload_attachment", { pageId: a, filename: "synthetic.txt", mimeType: "text/plain", data: Buffer.from("synthetic").toString("base64") });
+    const values = { [file.id]: [{ id: upload.id, name: upload.filename }] };
+    const updated = await invoke(client, "update_database_rows", { databaseId: f.databaseId, conflictPolicy: "unconditional_patch", items: [
+      { operationId: randomUUID(), rowId: b, values },
+      { operationId: randomUUID(), rowId: a, values },
+    ] });
+    expect(updated.results.map((r: { status: string }) => r.status)).toEqual(["rejected", "committed"]);
+    expect((await f.admin.get(endpoint + "/rows/" + a)).json().row.values[file.id]).toEqual(values[file.id]);
+    expect((await f.admin.delete("/api/pages/" + a)).statusCode).toBe(200);
+    const hidden = (await add([first])).results[0];
+    expect(hidden.status).toBe("rejected");
+    expect(hidden).not.toHaveProperty("rowId");
+    expect(hidden).not.toHaveProperty("historicalRevision");
+  });
+
   it("preserves row-only sharing, scope boundaries and current permissions on replay", async () => {
     const f = await fixture();
     const team = (await f.admin.post("/api/workspaces", { name: "Synthetic team" })).json().workspace.id;

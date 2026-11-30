@@ -875,7 +875,6 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
   type CreateItem = z.infer<typeof bulkCreateItem>;
   type UpdateItem = z.infer<typeof bulkUpdateItem>;
   async function bulkRows(args: { databaseId: string; items: (CreateItem | UpdateItem)[]; conflictPolicy?: z.infer<typeof conflictPolicy> }, kind: "create" | "update", signal?: AbortSignal) {
-    if (bytes(args) > MAX_BULK_BYTES) throw new ApiError("Bulk payload exceeds 256 KiB.");
     const keys = new Set<string>();
     const rowIds = new Set<string>();
     const policy = args.conflictPolicy ?? "require_revision";
@@ -891,6 +890,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
       const error = itemLimitError(item);
       if (error) throw new ApiError("Bulk item limit exceeded: " + error + "; no rows attempted.");
     }
+    if (bytes(args) > MAX_BULK_BYTES) throw new ApiError("Bulk payload exceeds 256 KiB.");
     const started = performance.now();
     let stop: string | undefined;
     const results: (BulkResult & { index: number; operationId: string })[] = [];
