@@ -1,0 +1,17 @@
+{
+  "schema_version": 2,
+  "id": "restricted-20261130-965342bc",
+  "status": "approved",
+  "anchor": "965342bc16b8f5589ca8697d947e1477f9c68b5b",
+  "upstream": "7776d1127c10c9c2c2d2de1b9f5a5eddba251fa2",
+  "evidence_run": 46510404494,
+  "anchor_artifact_id": 15423246781,
+  "anchor_archive_digest": "sha256:11d1f8cc7df4adb4d3e8541fcad079573a699094b7c663c84cff82b029fa24ff",
+  "protected_hash": "f7cd625671d9bf2cc1eaf9a1e8b1221a7946cae34a7b16dc36b30f5907fcda43",
+  "policy_hash": "2930572ba021635d144439baf3555d4e0051aa273ea8d7400e00ee0ada79f960",
+  "risk_hash": "bb78d241f2fc0b72643fa52a0e106eccc9d24e6af2b23edd4bc04865bfd56328",
+  "runtime_hash": "87541da29321aaa8d27d8d162528e4747085cd6829cb0c49f0368dab28c92ce2",
+  "owner_id": 30624612,
+  "scope": "restricted-test-candidate-only",
+  "expires_at": "2026-12-14T00:00:00Z"
+}
