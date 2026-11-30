@@ -26,7 +26,7 @@ export function sourceIds(node: ProseMirrorNode): string[] {
   return ids;
 }
 
-function nativeId(node: ProseMirrorNode): string | null {
+export function nativeId(node: ProseMirrorNode): string | null {
   const id = node.attrs?.blockId;
   if (id === undefined || id === null || id === "") return null;
   if (typeof id !== "string" || id.length > 100) throw conflict("Invalid native block identity.");

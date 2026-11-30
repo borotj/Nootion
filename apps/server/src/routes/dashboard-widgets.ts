@@ -13,7 +13,7 @@ import { recordAgentVersion } from "../history.js";
 import { widgetConfig, widgetCreate, widgetUpdate, type WidgetConfig, type WidgetKind } from "../dashboard-widget-contract.js";
 import { pageBlocks, placementTarget, checkNestedRetry, contentRevision, conflict, invalid, type BlockAddress } from "../dashboard-blocks.js";
 
-import { multi, sourceRecords, widgetKind, sourceIds, checkIdentity } from "../dashboard-widget-address.js";
+import { multi, sourceRecords, widgetKind, sourceIds, checkIdentity, nativeId } from "../dashboard-widget-address.js";
 import { visibleLayoutBlock } from "../dashboard-layout-access.js";
 
 const groupTypes = ["title", "status", "select", "multi_select", "checkbox", "person", "created_by", "last_edited_by", "date", "created_time", "last_edited_time", "text", "url", "email", "number"];

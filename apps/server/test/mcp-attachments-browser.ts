@@ -123,6 +123,19 @@ try {
   }
   const expectedWidgets = (await widgetList()).blocks;
   assert.equal(expectedWidgets.length, 6);
+  const layoutPage = await call("create_page", { spaceId: workspaceId, title: "Synthetic native layout", markdown: "Keep layout introduction.\n\nKeep layout conclusion." });
+  const layoutList = () => call("list_dashboard_layout", { pageId: layoutPage.id });
+  const layoutIds = [randomUUID(), randomUUID()];
+  const layoutRevision = (await layoutList()).revision;
+  await call("create_dashboard_column_group", { pageId: layoutPage.id, blockId: randomUUID(), columnIds: layoutIds, widths: [0.6, 0.4], expectedRevision: layoutRevision, placement: { index: 1, expectedRevision: layoutRevision } });
+  await call("create_linked_database_view", { pageId: layoutPage.id, databaseId: publications.id, linkId: "native-layout-table", name: "Layout articles", type: "table", placement: { parentColumnId: layoutIds[0], index: 1, expectedRevision: (await layoutList()).revision } });
+  for (const [i, configuration] of configs.entries()) {
+    const expectedRevision = (await layoutList()).revision;
+    await call("create_dashboard_widget", { pageId: layoutPage.id, blockId: randomUUID(), expectedRevision, config: configuration, placement: { parentColumnId: layoutIds[1], index: i + 1, expectedRevision } });
+  }
+  const expectedLayout = await layoutList();
+  const expectedLayoutLinked = await call("list_linked_database_views", { pageId: layoutPage.id });
+  const expectedLayoutWidgets = await call("list_dashboard_widgets", { pageId: layoutPage.id });
   const cookie = admin.cookie;
   await client.close();
   client = undefined;
@@ -145,6 +158,10 @@ try {
   assert.deepEqual((await widgetList()).blocks, expectedWidgets);
   console.log("All six native widget identities and configurations survived database/server restart.");
   console.log("Linked block identities and independent local tabs survived database/server restart.");
+  assert.deepEqual(await layoutList(), expectedLayout);
+  assert.deepEqual(await call("list_linked_database_views", { pageId: layoutPage.id }), expectedLayoutLinked);
+  assert.deepEqual(await call("list_dashboard_widgets", { pageId: layoutPage.id }), expectedLayoutWidgets);
+  console.log("Native layout, nested linked view and all six nested widgets survived restart.");
 
   browser = spawn(process.env.CHROME_BIN ?? "google-chrome", ["--headless", "--window-size=1280,900", "--no-sandbox", "--disable-dev-shm-usage", "--disable-background-networking", "--remote-debugging-port=0", "--user-data-dir=" + profile, "about:blank"], { stdio: "ignore" });
   browser.on("error", () => {});
@@ -249,6 +266,19 @@ try {
   await visible("!!document.querySelector('[data-widget=progress] [data-progress=\"100\"]')");
   await visible("(() => { const c = document.querySelector('[data-chart=bar]'); return !!c && /11/.test(c.textContent); })()");
   console.log("Chromium verified all six database-backed native widgets, two calendar sources, filtered rendering, targeted live edit and recalculation.");
+  await cdp("Page.navigate", { url: base + "/page/" + layoutPage.id });
+  const layoutGeometry = "(() => { const group = document.querySelector('.columns'); if (!group || group.children.length !== 2) return false; const [a,b] = [...group.children].map(c=>c.getBoundingClientRect()); return a.width > b.width && b.x > a.x && Math.abs(a.y-b.y)<3 && Math.abs(a.width/(a.width+b.width)-0.6)<0.05; })()";
+  await visible(layoutGeometry);
+  await visible("!!document.querySelector('.columns > .column [data-linked-view]') && !!document.querySelector('.columns > .column [data-widget=rows]') && !!document.querySelector('.columns > .column [data-widget=progress]') && !!document.querySelector('.columns > .column [data-chart=donut]') && !!document.querySelector('.columns > .column [data-calendar-block]') && !!document.querySelector('.columns > .column [data-widget=upcoming]') && !!document.querySelector('.columns > .column [data-widget=quote]') && document.body.textContent.includes('Keep layout introduction.') && document.body.textContent.includes('Keep layout conclusion.')");
+  const liveRevision = (await layoutList()).revision;
+  await call("create_linked_database_view", { pageId: layoutPage.id, databaseId: publications.id, linkId: "layout-live-insertion", name: "Live layout insertion", type: "list", placement: { parentColumnId: layoutIds[0], index: 2, expectedRevision: liveRevision } });
+  await visible("document.querySelectorAll('.columns > .column [data-linked-view]').length === 2");
+  await cdp("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
+  await visible("(() => { const group = document.querySelector('.columns'); if (!group || group.children.length !== 2) return false; const [a,b] = [...group.children].map(c=>c.getBoundingClientRect()); return window.innerWidth < 640 && Math.abs(a.x-b.x)<3 && b.y>=a.bottom; })()");
+  await cdp("Emulation.clearDeviceMetricsOverride");
+  await visible(layoutGeometry);
+  console.log("Chromium verified native column shares, mobile stacking, all nested dashboard blocks and live insertion.");
+  await cdp("Page.navigate", { url: base + "/page/" + widgetsPage.id });
   // A later deletion must not silently switch a configured widget to the default view.
   const deletedView = await app.inject({ method: "DELETE", url: "/api/databases/" + publications.id + "/views/" + widgetView.id, headers: { cookie } });
   assert.equal(deletedView.statusCode, 200, deletedView.body);

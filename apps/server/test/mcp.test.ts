@@ -132,7 +132,7 @@ describe("MCP server", () => {
       expect(final.blocks.filter((b: { kind: string }) => b.kind === "databaseBlock")).toHaveLength(6);
       expect((await invoke("list_dashboard_widgets", { pageId })).blocks).toHaveLength(6);
       expect(await invoke("list_database_views", { databaseId: db.id })).toEqual(originalViews);
-      expect((await invoke("read_page", { pageId })).markdown).toContain("Keep editorial text");
+      expect((await call(client, "read_page", { pageId })).text).toContain("Keep editorial text");
       const stale = { pageId, blockId: randomUUID(), expectedRevision: initial.revision, config: configs[0], placement: { parentColumnId: columnIds[1], index: 0, expectedRevision: initial.revision } };
       expect((await call(client, "create_dashboard_widget", stale)).error).toBe(true);
       expect((await call(client, "create_dashboard_widget", { ...stale, expectedRevision: final.revision, placement: { parentColumnId: blockId, index: 0, expectedRevision: final.revision } })).error).toBe(true);
