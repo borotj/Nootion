@@ -95,6 +95,8 @@ describe("MCP server", () => {
         { type: "columns", content: [{ type: "column", content: [{ type: "paragraph" }] }, { type: "column", content: [{ type: "paragraph" }] }] },
       ] });
       const list = () => invoke("list_dashboard_layout", { pageId });
+      const remotePageId = await boris.createPage(team, "Outside token scope");
+      expect((await call(client, "list_dashboard_layout", { pageId: remotePageId })).error).toBe(true);
       const initial = await list();
       expect(initial.blocks).toContainEqual(expect.objectContaining({ kind: "column", blockId: null, path: [1, 0], targetable: false }));
       expect(await list()).toEqual(initial);
@@ -708,6 +710,36 @@ describe("MCP server", () => {
     expect((await call(client, "list_linked_database_views", { pageId })).error).toBe(true);
     expect((await call(client, "list_dashboard_widgets", { pageId })).error).toBe(true);
     await client.close();
+  });
+
+  it("requires guarded nested recovery of a persisted initial view without its block", async () => {
+    const db = (await boris.post("/api/databases", { workspaceId: personal, title: "Synthetic recovery source" })).json().database;
+    const pageId = await boris.createPage(personal, "Synthetic recovery layout");
+    const endpoint = "/api/pages/" + pageId + "/linked-database-views";
+    const layout = "/api/pages/" + pageId + "/dashboard-layout";
+    const groupId = randomUUID(), columnIds = [randomUUID(), randomUUID()];
+    const initial = (await boris.get(layout)).json();
+    expect((await boris.post(layout, { blockId: groupId, columnIds, expectedRevision: initial.revision })).statusCode).toBe(200);
+    const revision = (await boris.get(layout)).json().revision;
+    const args = { databaseId: db.id, linkId: "nested-recovery", name: "Synthetic first", type: "table", placement: { parentColumnId: columnIds[0], index: 1, expectedRevision: revision } };
+    const made = await boris.post(endpoint, args);
+    expect(made.statusCode, made.body).toBe(200);
+    const saved = made.json().views[0].id;
+    // Simulate the documented distinct interrupted-store state with the same physical layout and local view.
+    await writeContent(app.collab, app.db, pageId, { type: "doc", content: [
+      { type: "columns", attrs: { blockId: groupId }, content: columnIds.map(blockId => ({ type: "column", attrs: { blockId }, content: [{ type: "paragraph" }] })) },
+    ] });
+    const current = (await boris.get(layout)).json().revision;
+    const recovery = { ...args, recoverPending: true, placement: { ...args.placement, expectedRevision: current } };
+    expect((await boris.post(endpoint, recovery)).statusCode).toBe(409);
+    app.db.$client.prepare("UPDATE database_views SET orphaned_at = NULL WHERE id = ?").run(saved);
+    expect((await boris.post(endpoint, { ...args, placement: recovery.placement })).statusCode).toBe(409);
+    expect((await boris.post(endpoint, { ...recovery, placement: { ...recovery.placement, expectedRevision: revision } })).statusCode).toBe(409);
+    const repaired = await boris.post(endpoint, recovery);
+    expect(repaired.statusCode, repaired.body).toBe(200);
+    expect(repaired.json().views[0].id).toBe(saved);
+    expect(repaired.json().path).toEqual([0, 0, 1]);
+    expect((await boris.get(endpoint)).json().blocks).toHaveLength(1);
   });
 
   it("deduplicates concurrent creation, anchors insertion and fails closed on removed or pending blocks", async () => {

@@ -140,6 +140,14 @@ describe("real-time editing", { timeout: 15000 }, () => {
     expect(aGroup).toBeDefined();
     expect(bGroup).toBeDefined();
     const aColumn = aGroup.get(0) as Y.XmlElement, bColumn = bGroup.get(1) as Y.XmlElement;
+    // Capture a second replica before insertion, then replay an independently authored late update.
+    const offline = new Y.Doc();
+    Y.applyUpdate(offline, Y.encodeStateAsUpdate(a.doc));
+    const offlineState = Y.encodeStateVector(offline);
+    const offlineColumn = getGroup(offline).get(1) as Y.XmlElement;
+    const offlineParagraph = new Y.XmlElement("paragraph");
+    offlineParagraph.insert(0, [new Y.XmlText("Keep offline column text")]);
+    offlineColumn.insert(offlineColumn.length, [offlineParagraph]);
     const before = (await boris.get(endpoint)).json();
     const p = new Y.XmlElement("paragraph");
     p.insert(0, [new Y.XmlText("Keep concurrent column text")]);
@@ -160,9 +168,19 @@ describe("real-time editing", { timeout: 15000 }, () => {
     expect((aColumn.get(1) as Y.XmlElement).getAttribute("linkId")).toBe("live-layout");
     expect(textOf(a.doc)).toContain("Keep concurrent column text");
     expect(textOf(b.doc)).toContain("Keep root text");
+    Y.applyUpdate(a.doc, Y.encodeStateAsUpdate(offline, offlineState));
+    offline.destroy();
+    await wait(400);
+    expect(textOf(b.doc)).toContain("Keep offline column text");
+    expect(textOf(b.doc)).toContain("Keep concurrent column text");
+    expect(getGroup(a.doc)).toBe(aGroup);
+    expect(aGroup.get(0)).toBe(aColumn);
     // A user with host access but not source access cannot discover the linked block or anchor to it.
     const hidden = (await alice.get(endpoint)).json();
     expect(hidden.blocks.some((entry: { kind: string }) => entry.kind === "databaseBlock")).toBe(false);
+    const ownDb = (await alice.post("/api/databases", { workspaceId: await alice.personalWorkspace(), title: "Synthetic own source" })).json().database.id;
+    const hiddenAnchor = await alice.post(linked, { databaseId: ownDb, linkId: "hidden-anchor", placement: { parentColumnId: columnIds[0], beforeBlockId: inserted.json().blockId, expectedRevision: hidden.revision } });
+    expect(hiddenAnchor.statusCode, hiddenAnchor.body).toBe(409);
     const ownerList = (await boris.get(endpoint)).json();
     expect(ownerList.blocks.some((entry: { kind: string }) => entry.kind === "databaseBlock")).toBe(true);
     const retry = await boris.post(linked, args);
