@@ -80,6 +80,66 @@ describe("bounded bulk row safety", () => {
     expect(activity.filter((a: { action: string }) => a.action === "row.create")).toHaveLength(1);
   });
 
+  it("keeps history and actual native automation effects from being dispatched twice", async () => {
+    const f = await fixture();
+    const client = await connect(f.base, f.bearer);
+    const add = (items: ReturnType<typeof item>[]) => invoke(client, "add_database_rows", { databaseId: f.databaseId, items });
+    const query = () => invoke(client, "query_database", { databaseId: f.databaseId });
+    const historyFailure = item({ [f.title]: "Synthetic history failure" }, "Native content");
+    f.app.db.$client.exec("CREATE TRIGGER bulk_test_fail_history BEFORE INSERT ON page_snapshots WHEN NEW.title = 'Synthetic history failure' BEGIN SELECT RAISE(ABORT, 'synthetic'); END");
+    expect((await add([historyFailure])).results[0].status).toBe("indeterminate");
+    f.app.db.$client.exec("DROP TRIGGER bulk_test_fail_history");
+    const historyRetry = (await add([historyFailure])).results[0];
+    expect(historyRetry.status).toBe("indeterminate");
+    expect(typeof historyRetry.rowId).toBe("string");
+    expect((await query()).total).toBe(1);
+
+    const automation = await f.admin.post("/api/databases/" + f.databaseId + "/automations", {
+      trigger: { type: "row_added" }, steps: [{ type: "update_row", values: { [f.score]: 99 } }],
+    });
+    expect(automation.statusCode).toBe(200);
+    const nativeDispatch = f.app.automations.rowChanged.bind(f.app.automations);
+    const spy = vi.spyOn(f.app.automations, "rowChanged").mockImplementationOnce(async (...args) => {
+      await nativeDispatch(...args);
+      await f.app.automations.idle();
+      throw new Error("synthetic response lost after actual automation");
+    });
+    const after = item({ [f.title]: "Synthetic automation failure", [f.score]: 1 });
+    expect((await add([after])).results[0].status).toBe("indeterminate");
+    const retry = (await add([after])).results[0];
+    expect(retry.status).toBe("indeterminate");
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect((await query()).rows.find((r: { id: string }) => r.id === retry.rowId).values.Score).toBe(99);
+    const runs = (await f.admin.get("/api/databases/" + f.databaseId + "/automations")).json().automations[0].runs;
+    expect(runs).toHaveLength(1);
+    spy.mockRestore();
+  });
+
+  it("rejects oversized or ambiguous envelopes before starting any native row mutation", async () => {
+    const f = await fixture();
+    const client = await connect(f.base, f.bearer);
+    const reject = async (name: string, args: Record<string, unknown>) => {
+      const result = await client.callTool({ name, arguments: args }) as { isError?: boolean };
+      expect(result.isError).toBe(true);
+    };
+    const valid = item({ [f.score]: 1 });
+    await reject("add_database_rows", { databaseId: f.databaseId, items: Array.from({ length: 31 }, () => item({})) });
+    await reject("add_database_rows", { databaseId: f.databaseId, items: [valid], unexpected: "ignored field" });
+    await reject("add_database_rows", { databaseId: f.databaseId, items: [valid, { ...valid, operationId: valid.operationId.toUpperCase() }] });
+    await reject("add_database_rows", { databaseId: f.databaseId, items: [item({}, "界".repeat(6000))] });
+    await reject("add_database_rows", { databaseId: f.databaseId, items: Array.from({ length: 20 }, () => item({ [f.title]: "x".repeat(15_000) })) });
+    expect((await invoke(client, "query_database", { databaseId: f.databaseId })).total).toBe(0);
+    const ambiguous = await invoke(client, "add_database_rows", { databaseId: f.databaseId, items: [item({ [f.score]: 1, Score: 2 })] });
+    expect(ambiguous.results[0]).toMatchObject({ status: "rejected", code: "ambiguous_property" });
+    const created = (await invoke(client, "add_database_rows", { databaseId: f.databaseId, items: [valid] })).results[0];
+    const patch = { operationId: randomUUID(), rowId: created.rowId, values: { [f.score]: 4 } };
+    await reject("update_database_rows", { databaseId: f.databaseId, items: [patch] });
+    await reject("update_database_rows", { databaseId: f.databaseId, conflictPolicy: "unconditional_patch", items: [patch, { ...patch, operationId: randomUUID() }] });
+    const native = await f.app.inject({ method: "POST", url: "/api/databases/" + f.databaseId + "/rows", headers: { authorization: "Bearer " + f.bearer }, payload: { values: {}, extra: true, bulkOperation: { operationId: randomUUID() } } });
+    expect(native.statusCode).toBe(400);
+    expect((await invoke(client, "query_database", { databaseId: f.databaseId })).total).toBe(1);
+  });
+
   it("preserves native default templates, and reserves before an interrupted template copy", async () => {
     const f = await fixture();
     const client = await connect(f.base, f.bearer);

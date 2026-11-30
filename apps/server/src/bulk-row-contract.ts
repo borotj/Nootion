@@ -41,6 +41,16 @@ export function bytes(value: unknown): number {
 }
 
 export function itemLimitError(item: { values: Record<string, unknown>; markdown?: string }): string | null {
+  // Native cell schemas accept shallow scalars, arrays and structured dates/files. Bound traversal
+  // before digest canonicalization; deeply nested arbitrary JSON is not a supported cell value.
+  const pending: { value: unknown; depth: number }[] = [{ value: item.values, depth: 0 }];
+  while (pending.length) {
+    const { value, depth } = pending.pop()!;
+    if (depth > 8) return "invalid_cell_shape";
+    if (value !== null && typeof value === "object") {
+      for (const child of Object.values(value)) pending.push({ value: child, depth: depth + 1 });
+    }
+  }
   if (bytes(item) > MAX_ITEM_BYTES) return "item_too_large";
   if (Object.keys(item.values).length > 100) return "too_many_properties";
   if (item.markdown !== undefined && Buffer.byteLength(item.markdown, "utf8") > MAX_MARKDOWN_BYTES) return "markdown_too_large";

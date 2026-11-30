@@ -183,6 +183,8 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
     const body = req.body as { bulkOperation?: unknown; values?: unknown; markdown?: unknown } | null;
     if (body?.bulkOperation === undefined) return undefined;
     if (!req.tokenScope) throw new HttpError(403, "bulk_token_required", "Bulk operations require a write token.");
+    const allowed = kind === "create" ? ["values", "markdown", "bulkOperation"] : ["values", "bulkOperation"];
+    if (Object.keys(body).some(k => !allowed.includes(k))) throw new HttpError(400, "invalid_bulk_input", "Unexpected bulk item field.");
     const operation = parseBody(bulkOperation, body.bulkOperation);
     const values = parseBody(bulkValues, body.values);
     if (kind === "create" && (operation.expectedRevision !== undefined || operation.conflictPolicy !== undefined)) {
@@ -192,7 +194,8 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
       throw new HttpError(400, "invalid_bulk_guard", "Use a revision or explicitly request unconditional_patch.");
     }
     if (body.markdown !== undefined && typeof body.markdown !== "string") throw new HttpError(400, "invalid_input", "Invalid Markdown.");
-    const err = itemLimitError({ values, ...(typeof body.markdown === "string" ? { markdown: body.markdown } : {}) });
+    const bounded = { values, ...operation, ...(typeof body.markdown === "string" ? { markdown: body.markdown } : {}) };
+    const err = itemLimitError(bounded);
     if (err) throw new HttpError(400, err, "Bulk item limit exceeded.");
     return { ...operation, operationId: operation.operationId.toLowerCase() };
   }

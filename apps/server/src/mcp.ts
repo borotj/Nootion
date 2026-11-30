@@ -248,11 +248,12 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
   const tool = <A extends z.ZodRawShape>(
     name: string,
     config: { title: string; description: string; inputSchema: A; annotations: ToolAnnotations },
-    run: (args: z.infer<z.ZodObject<A>>) => Promise<CallToolResult>,
+    run: (args: z.infer<z.ZodObject<A>>, signal?: AbortSignal) => Promise<CallToolResult>,
+    strict = false,
   ) =>
-    server.registerTool(name, config, (async (args: z.infer<z.ZodObject<A>>) => {
+    server.registerTool(name, { ...config, inputSchema: strict ? z.object(config.inputSchema).strict() : config.inputSchema }, (async (args: z.infer<z.ZodObject<A>>, extra?: { signal?: AbortSignal }) => {
       try {
-        return await run(args);
+        return await run(args, extra?.signal);
       } catch (err) {
         if (err instanceof ApiError) return { isError: true, content: [{ type: "text", text: err.message }] };
         throw err;
@@ -873,7 +874,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
 
   type CreateItem = z.infer<typeof bulkCreateItem>;
   type UpdateItem = z.infer<typeof bulkUpdateItem>;
-  async function bulkRows(args: { databaseId: string; items: (CreateItem | UpdateItem)[]; conflictPolicy?: z.infer<typeof conflictPolicy> }, kind: "create" | "update") {
+  async function bulkRows(args: { databaseId: string; items: (CreateItem | UpdateItem)[]; conflictPolicy?: z.infer<typeof conflictPolicy> }, kind: "create" | "update", signal?: AbortSignal) {
     if (bytes(args) > MAX_BULK_BYTES) throw new ApiError("Bulk payload exceeds 256 KiB.");
     const keys = new Set<string>();
     const rowIds = new Set<string>();
@@ -890,11 +891,11 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
       const error = itemLimitError(item);
       if (error) throw new ApiError("Bulk item limit exceeded: " + error + "; no rows attempted.");
     }
-    const started = Date.now();
+    const started = performance.now();
     let stop: string | undefined;
     const results: (BulkResult & { index: number; operationId: string })[] = [];
     for (const [index, item] of args.items.entries()) {
-      if (!stop && (shouldStop() || Date.now() - started >= BULK_BUDGET_MS)) stop = "budget_or_disconnect";
+      if (!stop && (shouldStop() || signal?.aborted || performance.now() - started >= BULK_BUDGET_MS)) stop = "budget_or_disconnect";
       let result: BulkResult;
       if (stop) {
         result = { status: "not_attempted", code: stop, retryable: true };
@@ -937,14 +938,14 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     description: "Create 1–30 rows in one database. Generate a distinct UUID operationId per item and retain it across retries. Sequential partial success; never blindly repeat indeterminate items. Values use native property IDs or names. Optional Markdown; bounded payload.",
     inputSchema: { databaseId: bulkId, items: z.array(bulkCreateItem).min(1).max(MAX_BULK_ROWS) },
     annotations: write,
-  }, async args => bulkRows(args, "create"));
+  }, async (args, signal) => bulkRows(args, "create", signal), true);
 
   tool("update_database_rows", {
     title: "Update database rows (bounded bulk)",
     description: "Patch 1–30 existing rows in one database. Default requires each expectedRevision from query_database(includeRowRevision=true); use unconditional_patch explicitly only when intended. Reuse operation UUIDs for retries, do not overwrite concurrent state blindly.",
     inputSchema: { databaseId: bulkId, items: z.array(bulkUpdateItem).min(1).max(MAX_BULK_ROWS), conflictPolicy: conflictPolicy.optional() },
     annotations: write,
-  }, async args => bulkRows(args, "update"));
+  }, async (args, signal) => bulkRows(args, "update", signal), true);
 
   return server;
 }

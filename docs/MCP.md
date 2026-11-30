@@ -122,7 +122,7 @@ transaction or rollback. The result is a historical receipt, not a current row r
 | committed | The native operation reached its completion boundary. Retain the receipt; no compulsory per-row readback. |
 | replayed | The same operation was already confirmed; no mutation or automation is repeated. Historical revision may be stale. |
 | rejected | This attempt made no row mutation (for example invalid value, inaccessible target); correct the input/authorization before retry. A previously confirmed operation may still exist if current access was revoked. |
-| conflict | A stale guard, changed request for a reserved key, or capacity refusal; reconcile and use a fresh key for a newly intended operation. Never overwrite blindly. |
+| conflict | Reconcile a stale guard or changed request before using a fresh key for a newly intended operation. Capacity refusal requires an explicit maintenance decision, not a new key. Never overwrite blindly. |
 | indeterminate | A reservation exists or the native outcome is unknown. Reuse the same key to check; do not generate a replacement creation key or replay a non-transactional side effect automatically. |
 | not_attempted | No native mutation was started for this entry; retain the same key and retry within the budget/rate limits. |
 
