@@ -12,7 +12,9 @@ ADRs record durable architecture decisions, not routine implementation choices.
 | Scope, status, acceptance and review | GitHub issues and pull requests |
 | Native behavior and validation | apps/server, packages/shared, existing API/MCP docs |
 | Behavioral contracts | Existing Vitest suites, especially apps/server/test/mcp.test.ts |
-| Release and provenance | RELEASE.md, baseline.json, CI runs, image digests and attestations |
+| Release and provenance | RELEASE.md, baseline.json, release manifests, CI runs, image digests and attestations |
+| Security approval and evidence | security-review.json and SECURITY-REVIEW.md |
+| Consumer deployment, backups and rollback | Independent integrator; never this repository |
 | License and upstream policy | LICENSE, upstream CONTRIBUTING.md and SECURITY.md |
 
 ## Lifecycle
@@ -23,7 +25,7 @@ Use Conventional Commits and English for new source comments, docs, tests, issue
 Add behavioral tests first where practical, then implement and run the native checks.
 Review the complete diff and exact tested revision; a green check alone does not authorize merge or publication.
 Preserve history; no force pushes or direct integration/release pushes. The owner approves merges, restricted candidate publication policy and risk acceptance; stable releases require individual approval.
-Record results, exact revisions, limitations and next steps in the issue; close only when all gates are met.
+Record results, exact revisions, limitations and next steps in the issue; close only when all gates are met. Keep issue bodies as concise acceptance/evidence indexes; do not duplicate policy or maintain progress journals. Preserve historical PRs and evidence links. Owner approval is recorded on the issue or PR; repository PR enforcement is not itself proof of human approval.
 
 ## Public-data hygiene
 

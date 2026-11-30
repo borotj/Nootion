@@ -19,7 +19,7 @@ test("only owner integration pushes and exact owner publication retries can publ
   assert.equal(candidateRequest(env), true);
   const retry = { ...env, EVENT: "workflow_dispatch", PURPOSE: "publish", REQUESTED: revision };
   assert.equal(candidateRequest(retry), true);
-  for (const changes of [{ EVENT: "pull_request" }, { EVENT: "pull_request_target" },
+  for (const changes of [{ EVENT: "pull_request" }, { EVENT: "pull_request_target" }, { EVENT: "schedule" },
     { REF: "refs/heads/main" }, { REF: "refs/heads/sync/upstream-v1.2.3" },
     { ACTOR: "other" }, { TRIGGERING_ACTOR: "other" }, { OWNER: "" },
     { GITHUB_REPOSITORY: "example/Nootion" }]) assert.equal(candidateRequest({ ...env, ...changes }), false);

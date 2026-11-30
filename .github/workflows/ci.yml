@@ -2,6 +2,8 @@
 name: CI
 
 on:
+  schedule:
+    - cron: '41 5 * * 1'
   push:
     branches: [main, develop]
   pull_request:
@@ -86,7 +88,7 @@ jobs:
           PURPOSE: ${{ inputs.purpose }}
           REQUESTED: ${{ inputs.expected_sha }}
         run: node scripts/downstream/candidate-policy.mjs
-      - run: node --test scripts/downstream/candidate-policy.test.mjs
+      - run: node --test scripts/downstream/candidate-policy.test.mjs scripts/downstream/registry-manifest.test.mjs scripts/downstream/candidate-announcement.test.mjs
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm lint
@@ -259,12 +261,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: downstream-candidate
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
     permissions:
       contents: read
       packages: write
       id-token: write
       attestations: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.test.outputs.revision }}
+          persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: verified-candidate
@@ -289,27 +297,69 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Publish verified candidate and record digest
-        id: publish
+      - name: Check existing SHA tag without overwriting
+        id: existing
+        env:
+          REVISION: ${{ needs.test.outputs.revision }}
+          EXPECTED_ID: ${{ needs.container.outputs.image_id }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/downstream/registry-manifest.mjs
+      - name: Push only a previously absent SHA tag
+        if: steps.existing.outputs.digest == ''
         env:
           REVISION: ${{ needs.test.outputs.revision }}
           EXPIRES_AT: ${{ needs.test.outputs.expires_at }}
         run: |
           set -eu
           test "$(date -u +%s)" -lt "$(date -u -d "$EXPIRES_AT" +%s)"
-          image=ghcr.io/borotj/nootion
-          tag="$image:sha-$REVISION"
+          tag="ghcr.io/borotj/nootion:sha-$REVISION"
           docker tag nootion-candidate:tested "$tag"
           docker push "$tag"
-          reference="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$tag" | grep "^$image@sha256:")"
-          digest="${reference#*@}"
-          echo "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$'
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
-          upstream="$(docker image inspect --format '{{index .Config.Labels "io.nootion.upstream.revision"}}' "$tag")"
-          printf 'Source: %s\nUpstream stable revision: %s\nCandidate: %s\n' "$REVISION" "$upstream" "$reference" >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify published manifest and record digest
+        id: publish
+        env:
+          REVISION: ${{ needs.test.outputs.revision }}
+          EXPECTED_ID: ${{ needs.container.outputs.image_id }}
+          EXPIRES_AT: ${{ needs.test.outputs.expires_at }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          test "$(date -u +%s)" -lt "$(date -u -d "$EXPIRES_AT" +%s)"
+          node scripts/downstream/registry-manifest.mjs --require
+          upstream="$(docker image inspect --format '{{index .Config.Labels "io.nootion.upstream.revision"}}' nootion-candidate:tested)"
+          printf 'Source: %s\nUpstream stable revision: %s\n' "$REVISION" "$upstream" >> "$GITHUB_STEP_SUMMARY"
       - name: Attest published image
         uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
         with:
           subject-name: ghcr.io/borotj/nootion
           subject-digest: ${{ steps.publish.outputs.digest }}
           push-to-registry: true
+
+  announce:
+    needs: [test, publish]
+    if: needs.test.outputs.candidate == 'true' && needs.publish.result == 'success' && github.repository == 'borotj/Nootion' && github.ref == 'refs/heads/develop' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.purpose == 'publish'))
+    concurrency:
+      group: candidate-announcement-${{ github.sha }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      attestations: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.test.outputs.revision }}
+          persist-credentials: false
+      - name: Verify provenance and announce restricted candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ needs.test.outputs.revision }}
+          IMAGE_DIGEST: ${{ needs.publish.outputs.digest }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$REVISION"
+          echo "$IMAGE_DIGEST" | grep -Eq '^sha256:[0-9a-f]{64}$'
+          gh attestation verify "oci://ghcr.io/borotj/nootion@$IMAGE_DIGEST" --repo borotj/Nootion --signer-workflow borotj/Nootion/.github/workflows/ci.yml --source-ref refs/heads/develop --source-digest "$REVISION"
+          node scripts/downstream/candidate-announcement.mjs
