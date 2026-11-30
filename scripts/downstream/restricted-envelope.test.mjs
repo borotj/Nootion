@@ -9,7 +9,7 @@ const current = { source: sha("a"), upstream: sha("b"), protected_hash: hash("c"
 const envelope = { schema_version: 2, id: "restricted-fixture", status: "approved", scope: "restricted-test-candidate-only",
   expires_at: "2026-12-14T00:00:00Z", upstream: current.upstream, anchor: sha("2"), evidence_run: 12,
   protected_hash: current.protected_hash, runtime_hash: current.runtime_hash, policy_hash: current.policy_hash, risk_hash: current.risk_hash,
-  owner_id: owner.id, decision_id: 33 };
+  owner_id: owner.id, decision_id: 33, anchor_artifact_id: 14, anchor_archive_digest: 'sha256:' + hash('8') };
 const approval = { id: 33, user: owner, envelope_id: envelope.id, envelope_hash: current.envelope_hash, action: "activate", immutable: true };
 const context = { current, envelope, approval, owner, revocations: [], complete: true, now };
 test("exact envelope and runtime remain mandatory; missing evidence fails closed", () => {
@@ -51,7 +51,7 @@ test("review binds exact integration and authenticated decision, not just label"
     { decisions: [{ ...decision, user: { ...owner, id: 99 } }] }]) assert.throws(() => validateIntegratedReview({ ...ctx, ...change }));
 });
 test("manifest v2 binds actual source, full evidence and exact review separately from historical anchor", () => {
-  const input = { current, envelope, decision, imageDigest: "sha256:" + hash("9"), runId: 99, integrated: merge };
+  const input = { current, envelope, decision, imageDigest: "sha256:" + hash("9"), runId: 99, integrated: merge, artifact: {id: 77, digest: 'sha256:' + hash('7'), workflow_run: {id: 99, head_sha: current.source}}, imageId: 'sha256:' + hash('6') };
   const manifest = makeManifestV2(input);
   assert.equal(manifest.schema_version, 2);
   assert.equal(manifest.source_sha, current.source);

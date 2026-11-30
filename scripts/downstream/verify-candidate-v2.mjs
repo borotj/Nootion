@@ -46,7 +46,7 @@ export async function verifyFromTrustedCheckout({tag,token}){
         download=await downloadSecurityArtifact({token,runId,source:revision});
         // Read actual runtime evidence with the independently resolved upstream label.
         const baseline=JSON.parse(exec('git',['show',revision+':docs/downstream/baseline.json']));
-        return {normalized:readRuntime(download.dir,revision,baseline.stable_revision)};
+        return {normalized:readRuntime(download.dir,revision,baseline.stable_revision),artifact:download.artifact};
       },
       verifyProvenance:async({digest,source,workflow,ref})=>{
         exec('gh',['attestation','verify','oci://'+image+'@'+digest,'--repo',repo,'--signer-workflow',workflow,
@@ -60,7 +60,7 @@ export async function verifyFromTrustedCheckout({tag,token}){
         return result[0];
       },
       verifyLivePolicy:({manifest})=>evaluateLiveV2({revision:source,dir:download.dir,token,runId:manifest.workflow_run,
-        phase:'consumer',imageDigest:manifest.digest,manifest}),
+        phase:'consumer',imageDigest:manifest.digest,manifest,artifact:download.artifact}),
       currentHead:()=>githubEvidenceAdapter(token).head()
     };
     return await verifyIndependentCandidate({adapter,tag});

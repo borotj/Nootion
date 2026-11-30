@@ -96,10 +96,10 @@ test('composed gate rejects missing exact review, runtime drift and revoked enve
   const watch={alpine_ref:'3.24-stable',recipes:[{path:'main/sqlite/APKBUILD',blob_sha:sha('1')},{path:'community/tesseract-ocr/APKBUILD',blob_sha:sha('2')}],tesseract_latest:'5.5.5'};
   const vendor={complete:true,checked_at:now,upstream:envelope.upstream,alpine_ref:watch.alpine_ref,recipes:watch.recipes,tesseract_latest:watch.tesseract_latest};
   const input={control:policy,envelope,current,owner,approval,revocations:[],controls:[policy],activation:{change,pr},
-    run:{...run,status:'in_progress',conclusion:null},jobs:jobs.slice(0,3),phase:'registry',watch,vendor,now,decision,integrated,runId:55};
+    run:{...run,status:'in_progress',conclusion:null},jobs:jobs.slice(0,3),phase:'registry',watch,vendor,now,decision,integrated,runId:55,artifact:{id:99,digest:'sha256:'+hash('a'),workflow_run:{id:55,head_sha:revision}},imageId:'sha256:'+hash('b')};
   assert.deepEqual(evaluatePreparedGate(input),{eligible:true});
   for(const c of [{current:{...current,runtime_hash:hash('0')}},{decision:{...decision,tree:sha('0')}},
     {revocations:[{user:owner,action:'revoke',envelope_id:envelope.id}]},{jobs:jobs.slice(0,2)},
-    {current:{...current,current_head:sha('0')}},{now:Date.parse(expiry)}])assert.throws(()=>evaluatePreparedGate({...input,...c}));
+    {current:{...current,current_head:sha('0')}},{now:Date.parse(expiry)},{artifact:{...input.artifact,workflow_run:{id:55,head_sha:anchor}}}])assert.throws(()=>evaluatePreparedGate({...input,...c}));
   assert.deepEqual(evaluatePreparedGate({control:{schema_version:2,mode:'v1',envelope:null},envelope:null}),{eligible:false,reason:'v2 is not active'});
 });

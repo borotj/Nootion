@@ -20,7 +20,7 @@ export function checkPublicDiscovery({release,tagRef,assetBytes,manifest}){
 }
 export function checkPulledImage({manifest,inspect,normalized,provenanceVerified}){
   need(provenanceVerified===true&&normalized?.source_sha===manifest.source_sha&&normalized.upstream_sha===manifest.upstream_sha&&
-    normalized.runtime_sha256===manifest.evidence?.runtime_sha256&&digest(normalized.image_id),'Missing exact image evidence');
+    normalized.runtime_sha256===manifest.evidence?.runtime_sha256&&normalized.image_id===manifest.evidence.tested_image_id&&digest(normalized.image_id),'Missing exact image evidence');
   need(inspect?.Os==='linux'&&inspect.Architecture==='amd64'&&Array.isArray(inspect.RepoDigests)&&
     inspect.RepoDigests.includes(image+'@'+manifest.digest)&&
     (normalized.image_id===inspect.Id||normalized.image_id===manifest.digest),'Pulled image differs from tested image');
@@ -39,6 +39,8 @@ export async function verifyIndependentCandidate({adapter,tag}){
   const tagRef=await adapter.tagRef(tag);
   checkPublicDiscovery({release,tagRef,assetBytes,manifest});
   const evidence=await adapter.exactRunEvidence(manifest.workflow_run,manifest.source_sha);
+  need(evidence.artifact?.id===manifest.evidence?.artifact_id&&evidence.artifact.digest===manifest.evidence.archive_digest&&
+    evidence.artifact.workflow_run?.id===manifest.workflow_run&&evidence.artifact.workflow_run.head_sha===manifest.source_sha,'Candidate archive identity mismatch');
   const proof=await adapter.verifyProvenance({image:manifest.image,digest:manifest.digest,source:manifest.source_sha,
     repo,workflow:repo+'/.github/workflows/ci.yml',ref:'refs/heads/develop'});
   const inspect=await adapter.pullInspect(manifest.image+'@'+manifest.digest);

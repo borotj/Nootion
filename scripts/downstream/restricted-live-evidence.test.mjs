@@ -38,7 +38,7 @@ function fixture() {
   return { mergedPrs: () => [pr], pr: () => pr, issueComments: () => [comment(decision)], run: () => ({
     id: 12, event: 'pull_request', head_sha: merge.parents[1], path: '.github/workflows/ci.yml', repository: { full_name: 'borotj/Nootion' },
     status: 'completed', conclusion: 'success', run_attempt: 1, updated_at: '2026-11-30T11:59:00Z' }),
-    jobs: () => [{ name: 'pr-fast-shadow', conclusion: 'success' }, { name: 'pr-gate', conclusion: 'success' }] };
+    jobs: () => [{ name: 'pr-classify', conclusion: 'success' }, { name: 'pr-fast-shadow', conclusion: 'success' }, { name: 'pr-gate', conclusion: 'success' }, { name: 'test', conclusion: 'skipped' }, { name: 'container', conclusion: 'skipped' }] };
 }
 test('live history requires exact owner PR, trusted semantic evidence and successful exact-head checks', () => {
   const ctx = { api: fixture(), chain: [merge], owner, envelope, envelopeHash, protectedHash: merge.protectedHash, semanticEvidence: () => semantic };

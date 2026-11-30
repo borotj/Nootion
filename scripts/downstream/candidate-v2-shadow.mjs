@@ -140,7 +140,7 @@ export async function loadLivePolicy({revision,token,now=Date.now()}){
     revocations:readRevocations(finalComments,owner),complete:true,now:Date.now()});
   return {api,control,envelope,current,owner,approval,revocations,controls,activation:{change:activation.change,pr},chain,decisions,watch,vendor};
 }
-export async function evaluateLiveV2({revision,dir,token,runId,phase,imageDigest,manifest,expectedImageId,now=Date.now()}){
+export async function evaluateLiveV2({revision,dir,token,runId,phase,imageDigest,manifest,expectedImageId,artifact,now=Date.now()}){
   const state=await loadLivePolicy({revision,token,now});
   if(!state)return {eligible:false,reason:'v2 is not active'};
   const {api,control,envelope,current:baseCurrent,owner,approval,revocations,controls,activation,chain,decisions,watch,vendor}=state;
@@ -151,7 +151,7 @@ export async function evaluateLiveV2({revision,dir,token,runId,phase,imageDigest
   const run=api.run(runId),jobs=api.jobs(runId,run.run_attempt);
   const result=evaluatePreparedGate({control,envelope,current,owner,approval,revocations,
     controls,activation,run,jobs,phase,watch,vendor,now,decision:decisions.at(-1),
-    integrated:chain.at(-1),imageDigest,runId,manifest});
+    integrated:chain.at(-1),imageDigest,runId,manifest,artifact,imageId:evidence.image_id});
   const finalComments=api.issueComments(6);
   const finalApprovals=readDecisions(finalComments,owner).filter(d=>d.id===approval.id);
   need(finalApprovals.length===1&&api.head()===revision&&ownerMatch(api.owner(),owner),'Live state changed during verification');
@@ -161,7 +161,7 @@ export async function evaluateLiveV2({revision,dir,token,runId,phase,imageDigest
 }
 export async function evaluateRunV2({revision,token,runId,phase,imageDigest,manifest,expectedImageId}){
   const download=await downloadSecurityArtifact({token,runId,source:revision});
-  try{return await evaluateLiveV2({revision,dir:download.dir,token,runId,phase,imageDigest,manifest,expectedImageId});}
+  try{return await evaluateLiveV2({revision,dir:download.dir,token,runId,phase,imageDigest,manifest,expectedImageId,artifact:download.artifact});}
   finally{download.cleanup();}
 }
 async function main(){

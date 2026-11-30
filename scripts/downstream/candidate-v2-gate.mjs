@@ -96,7 +96,7 @@ export function checkVendorEvidence({watch,evidence,upstream,now}){
     Array.isArray(watch.recipes)&&watch.recipes.length===2&&watch.recipes.every(r=>sha(r.blob_sha))&&
     isDeepStrictEqual(evidence.recipes,watch.recipes),'Vendor or upstream evidence changed, stale or incomplete');
 }
-export function evaluatePreparedGate({control,envelope,current,owner,approval,revocations:liveRevocations,controls,activation,run,jobs,phase,watch,vendor,now,decision,integrated,imageDigest,runId,manifest}){
+export function evaluatePreparedGate({control,envelope,current,owner,approval,revocations:liveRevocations,controls,activation,run,jobs,phase,watch,vendor,now,decision,integrated,imageDigest,runId,manifest,artifact,imageId}){
   if(checkControl(control,envelope)==='v1')return {eligible:false,reason:'v2 is not active'};
   checkRevocationHistory(controls,envelope.id);
   checkActivationTransition({...activation,approval,envelope,owner});
@@ -110,8 +110,10 @@ export function evaluatePreparedGate({control,envelope,current,owner,approval,re
     id(decision.id)&&id(decision.pr)&&id(decision.evidence_run)&&decision.immutable===true&&sameOwner(decision.user,owner)&&
     decision.action==='ordinary-merge'&&decision.envelope_id===envelope.id&&decision.envelope_hash===current.envelope_hash,
     'Missing reviewed ordinary integration');
+  need(id(artifact?.id)&&/^sha256:[0-9a-f]{64}$/.test(artifact.digest)&&artifact.workflow_run?.id===runId&&
+    artifact.workflow_run.head_sha===current.source&&/^sha256:[0-9a-f]{64}$/.test(imageId),'Missing exact build artifact identity');
   if(phase==='publish'||phase==='registry')return {eligible:true};
-  const verifiedInput={current,envelope,decision,integrated,imageDigest,runId};
+  const verifiedInput={current,envelope,decision,integrated,imageDigest,runId,artifact,imageId};
   if(phase==='consumer')validateManifestV2(manifest,verifiedInput);
   return {eligible:true,manifest:makeManifestV2(verifiedInput)};
 }

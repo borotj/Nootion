@@ -113,9 +113,13 @@ export function verifyPrEvidence(api, decision, pr, owner) {
     run.conclusion === 'success' && id(run.run_attempt) && Date.parse(run.updated_at) <= Date.parse(decision.created_at) &&
     Date.parse(decision.created_at) <= Date.parse(pr.merged_at), 'PR CI or decision chronology mismatch');
   const jobs = api.jobs(run.id, run.run_attempt);
-  for (const name of ['pr-fast-shadow', 'pr-gate']) {
+  for (const name of ['pr-classify', 'pr-fast-shadow', 'pr-gate']) {
     const found = jobs.filter(j => j.name === name);
     need(found.length === 1 && found[0].conclusion === 'success', 'Missing successful PR check: ' + name);
+  }
+  for (const name of ['test', 'container']) {
+    const found = jobs.filter(j => j.name === name);
+    need(found.length === 1 && found[0].conclusion === 'skipped', 'Ordinary review did not use the bounded fast path: ' + name);
   }
   need(ownerMatch(decision.user, owner), 'Invalid decision author');
 }
