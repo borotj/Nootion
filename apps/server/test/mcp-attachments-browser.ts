@@ -26,7 +26,7 @@ async function eventually<T>(fn: () => Promise<T | undefined>, message: string):
 
 const root = await fs.mkdtemp(path.join(os.tmpdir(), "nootion-mcp-browser-"));
 const dataDir = path.join(root, "data");
-const profile = path.join(root, "chrome");
+
 const config = loadConfig({
   APP_SECRET: "synthetic-browser-test-secret", APP_URL: "http://localhost:3000",
   DATA_DIR: dataDir, WEB_DIR: path.resolve(import.meta.dirname, "../../web/dist"),
@@ -150,6 +150,12 @@ try {
   app.db.$client.close();
   app = await buildApp({ db: openDb(dbFile), config });
   base = await app.listen({ port: 0, host: "127.0.0.1" });
+  const activeEventStreams = new Set<object>();
+  app.server.on("request", (req, res) => {
+    if (req.url !== "/api/events") return;
+    activeEventStreams.add(res);
+    res.once("close", () => activeEventStreams.delete(res));
+  });
   client = await connect();
   const result = await call("download_attachment", { attachmentId: attachment.id });
   assert.equal(result.total, bytes.length);
@@ -170,16 +176,6 @@ try {
   assert.deepEqual(await call("list_dashboard_widgets", { pageId: layoutPage.id }), expectedLayoutWidgets);
   console.log("Native layout, nested linked view and all six nested widgets survived restart.");
 
-  browser = spawn(process.env.CHROME_BIN ?? "google-chrome", ["--headless", "--window-size=1280,900", "--no-sandbox", "--disable-dev-shm-usage", "--disable-background-networking", "--remote-debugging-port=0", "--user-data-dir=" + profile, "about:blank"], { stdio: "ignore" });
-  browser.on("error", () => {});
-  const port = await eventually(async () => {
-    try { return (await fs.readFile(path.join(profile, "DevToolsActivePort"), "utf8")).split("\n")[0]; } catch { return undefined; }
-  }, "Chrome did not start");
-  const targets = await (await fetch("http://127.0.0.1:" + port + "/json/list")).json() as { type: string; webSocketDebuggerUrl: string }[];
-  const target = targets.find((t) => t.type === "page");
-  assert(target, "Chrome page missing");
-  socket = new WebSocket(target.webSocketDebuggerUrl);
-  await once(socket, "open");
   let seq = 0;
   async function cdp(method: string, params: Record<string, unknown> = {}) {
     const id = ++seq;
@@ -202,7 +198,24 @@ try {
   const browserRequests = new Map<string, string>();
   const pendingRequests = new Map<string, string>();
   const loadedFrames = new Set<string>();
-  socket.on("message", raw => {
+  async function startBrowser(name: string) {
+    const profile = path.join(root, name);
+    layoutExceptions.length = 0;
+    browserNetwork.length = 0;
+    browserRequests.clear();
+    pendingRequests.clear();
+    loadedFrames.clear();
+    browser = spawn(process.env.CHROME_BIN ?? "google-chrome", ["--headless", "--window-size=1280,900", "--no-sandbox", "--disable-dev-shm-usage", "--disable-background-networking", "--remote-debugging-port=0", "--user-data-dir=" + profile, "about:blank"], { stdio: "ignore" });
+    browser.on("error", () => {});
+    const port = await eventually(async () => {
+    try { return (await fs.readFile(path.join(profile, "DevToolsActivePort"), "utf8")).split("\n")[0]; } catch { return undefined; }
+  }, "Chrome did not start");
+      const targets = await (await fetch("http://127.0.0.1:" + port + "/json/list")).json() as { type: string; webSocketDebuggerUrl: string }[];
+  const target = targets.find((t) => t.type === "page");
+    assert(target, "Chrome page missing");
+    socket = new WebSocket(target.webSocketDebuggerUrl);
+    await once(socket, "open");
+    socket!.on("message", raw => {
     const event = JSON.parse(raw.toString()), p = event.params;
     if (event.method === "Page.lifecycleEvent" && p.name === "load") loadedFrames.add(p.loaderId);
     if (event.method === "Runtime.exceptionThrown") {
@@ -230,6 +243,24 @@ try {
   assert(eq > 0, "Session cookie missing");
   const set = await cdp("Network.setCookie", { name: cookie.slice(0, eq), value: cookie.slice(eq + 1), url: base, path: "/" });
   assert(set.success, "Browser authentication cookie rejected");
+  }
+
+  async function stopBrowser() {
+    socket?.close();
+    socket = undefined;
+    if (browser && browser.exitCode === null && browser.signalCode === null) {
+      const exited = once(browser, "exit");
+      browser.kill("SIGTERM");
+      await Promise.race([exited, sleep(3000)]);
+      if (browser.exitCode === null && browser.signalCode === null) {
+        browser.kill("SIGKILL");
+        await exited;
+      }
+    }
+    browser = undefined;
+    await eventually(async () => activeEventStreams.size === 0 ? true : undefined, "Previous browser event streams did not close");
+  }
+  await startBrowser("chrome-existing");
   // Bind each assertion to the new document, not a stale DOM from an asynchronous reload.
   async function navigate(url: string) {
     const navigation = await cdp("Page.navigate", { url });
@@ -328,6 +359,13 @@ try {
   await visible("!!document.querySelector('[data-widget=progress] [data-progress=\"100\"]')");
   await visible("(() => { const c = document.querySelector('[data-chart=bar]'); return !!c && /11/.test(c.textContent); })()");
   console.log("Chromium verified all six database-backed native widgets, two calendar sources, filtered rendering, targeted live edit and recalculation.");
+  // The preceding independent attachment/widget scenarios have used several full CDP navigations.
+  // Isolate the native layout scenario in a fresh browser HTTP connection pool, retaining the same persisted server.
+  // Never disable the live event stream, service worker, schema initialization or collaborative transport.
+  console.log("Active event streams before browser isolation:", activeEventStreams.size, "CDP pending event requests:", [...pendingRequests.values()].filter(p => p === "/api/events").length);
+  await stopBrowser();
+  console.log("Previous browser event streams closed:", activeEventStreams.size);
+  await startBrowser("chrome-layout");
   // A plain page is the negative control: no MCP layout is involved in mounting its editor.
   await navigate(base + "/page/" + nativeControl.id);
   await editorReady(nativeControl.id, "Native editorial control.");
@@ -377,7 +415,10 @@ try {
   await cdp("Emulation.clearDeviceMetricsOverride");
   await checkLayout(layoutGeometry);
   console.log("Chromium verified native column shares, mobile stacking, all nested dashboard blocks and live insertion.");
+  await stopBrowser();
+  await startBrowser("chrome-invalid-view");
   await navigate(base + "/page/" + widgetsPage.id);
+  await editorReady(widgetsPage.id, "Widgets introduction.");
   // A later deletion must not silently switch a configured widget to the default view.
   const deletedView = await app.inject({ method: "DELETE", url: "/api/databases/" + publications.id + "/views/" + widgetView.id, headers: { cookie } });
   assert.equal(deletedView.statusCode, 200, deletedView.body);
