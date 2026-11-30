@@ -118,8 +118,10 @@ jobs:
           set -eu
           docker run --rm --entrypoint /bin/sh nootion-candidate:tested -ec '
             pdftotext -v
-            tesseract --version | grep -E "^tesseract 5[.]5[.]4([[:space:]]|$)"
-            ! apk info -e tesseract-ocr
+            apk info -e tesseract-ocr
+            apk info -e tesseract-ocr-data-eng
+            apk info -e tesseract-ocr-data-fra
+            tesseract --version
             tesseract --list-langs | grep -x eng
             tesseract --list-langs | grep -x fra
             test "$(id -u)" -ne 0
@@ -150,9 +152,9 @@ jobs:
             cat /etc/os-release
             apk info -v | sort
             tesseract --version
-            cat /usr/local/share/licenses/tesseract/model-packages.txt
-            sha256sum /usr/local/bin/tesseract /usr/local/share/tessdata/eng.traineddata /usr/local/share/tessdata/fra.traineddata
-            ldd /usr/local/bin/tesseract
+            apk info -W "$(command -v tesseract)"
+            sha256sum "$(command -v tesseract)" /usr/share/tessdata/eng.traineddata /usr/share/tessdata/fra.traineddata
+            ldd "$(command -v tesseract)"
             node --version
             node -p "process.versions.openssl"
             node -e "const Database = require(\"better-sqlite3\"); const db = new Database(\":memory:\"); console.log(db.prepare(\"SELECT sqlite_version() AS version\").get()); console.log(db.pragma(\"compile_options\")); db.close()"

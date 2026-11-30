@@ -29,6 +29,9 @@ libraries and document scanner coverage gaps, distro support (including communit
 findings. A green scanner alone is not security approval. No candidate publication while a known security
 review blocker remains. Owner dispatch fails closed unless [security-review.json](security-review.json) records approved status and no blockers, after a reviewed owner-authorized change. See [security review](SECURITY-REVIEW.md). Refresh the pinned base through a reviewed
 change; package repositories are mutable, so record the exact built image and package versions.
+Prefer supported distribution packages and upstream fixes; do not maintain a custom OCR build or mix stable
+and edge repositories without an independently reviewed architecture change. Issue #6 owns ongoing upstream
+and distribution security update monitoring.
 Include the license in the image and point OCI source/revision labels at the public corresponding source.
 For any future network deployment ensure users can obtain that modified source (AGPL section 13).
 Do not claim a public package until its visibility and digest have actually been verified.
