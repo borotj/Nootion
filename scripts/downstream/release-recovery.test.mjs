@@ -85,3 +85,10 @@ test("live revocation prevents finalization, and retry resumes without build or 
   assert.ok(!retry.calls.some(c => /^(create|upload)/.test(c)));
   assert.equal(retry.state().draft, false);
 });
+
+test("a retry without discoverable draft cannot blindly create again", async () => {
+  const f = fixture({ hideList: true });
+  await assert.rejects(announceById({ api: f.api, tag, revision, content: bytes,
+    allowCreate: false, delays: [0, 0], sleep: async () => {} }), /creation not authorized/);
+  assert.ok(!f.calls.includes("create"));
+});
