@@ -186,7 +186,7 @@ try {
         const result = await cdp("Runtime.evaluate", { expression, returnByValue: true });
         return result.result.value === true ? true : undefined;
       } catch { return undefined; }
-    }, "Expected browser rendering was not observed");
+    }, "Expected browser rendering was not observed: " + expression);
   }
   await visible("Array.from(document.querySelectorAll('a')).some(a => a.getAttribute('href') === " + JSON.stringify(href) + " && a.textContent.includes('invoice.png') && a.getBoundingClientRect().width > 0)");
   await cdp("Page.navigate", { url: base + href });
@@ -232,7 +232,7 @@ try {
   console.log("Chromium verified all six native linked view types, source sharing, local filters, date configuration and editorial preservation.");
   await cdp("Page.navigate", { url: base + "/page/" + widgetsPage.id });
   await visible("(() => { const w = document.querySelector('[data-widget=rows]'); return !!w && w.textContent.includes('Recent article') && !w.textContent.includes('Omitted article') && !w.textContent.includes('Earlier article'); })()");
-  await visible("!!document.querySelector('[data-widget=progress] [data-progress=0]')");
+  await visible("!!document.querySelector('[data-widget=progress] [data-progress=\"0\"]')");
   await visible("(() => { const c = document.querySelector('[data-chart=bar]'); return !!c && /A/.test(c.textContent) && /9/.test(c.textContent); })()");
   const recentSelector = "[data-row=\"" + recent.id + "\"]";
   const eventSelector = "[data-row=\"" + eventRow.id + "\"]";
@@ -246,7 +246,7 @@ try {
   await visible("document.querySelector('[data-widget=progress]')?.textContent.includes('Live widget edit') === true");
   await call("update_database_row", { databaseId: publications.id, rowId: recent.id, values: { Completed: true, Score: 11 } });
   await cdp("Page.reload");
-  await visible("!!document.querySelector('[data-widget=progress] [data-progress=100]')");
+  await visible("!!document.querySelector('[data-widget=progress] [data-progress=\"100\"]')");
   await visible("(() => { const c = document.querySelector('[data-chart=bar]'); return !!c && /11/.test(c.textContent); })()");
   console.log("Chromium verified all six database-backed native widgets, two calendar sources, filtered rendering, targeted live edit and recalculation.");
   // A later deletion must not silently switch a configured widget to the default view.
