@@ -142,6 +142,7 @@ try {
   const minimalRevision = (await minimalList()).revision;
   await call("create_dashboard_column_group", { pageId: minimalPage.id, blockId: randomUUID(), columnIds: minimalIds, widths: [0.6, 0.4], expectedRevision: minimalRevision });
   const expectedMinimal = await minimalList();
+  const nativeControl = await call("create_page", { spaceId: workspaceId, title: "Synthetic native editor control", markdown: "Native editorial control." });
   const cookie = admin.cookie;
   await client.close();
   client = undefined;
@@ -199,8 +200,11 @@ try {
   const layoutExceptions: string[] = [];
   const browserNetwork: string[] = [];
   const browserRequests = new Map<string, string>();
+  const pendingRequests = new Map<string, string>();
+  const loadedFrames = new Set<string>();
   socket.on("message", raw => {
     const event = JSON.parse(raw.toString()), p = event.params;
+    if (event.method === "Page.lifecycleEvent" && p.name === "load") loadedFrames.add(p.loaderId);
     if (event.method === "Runtime.exceptionThrown") {
       const details = p.exceptionDetails;
       layoutExceptions.push(String(details.exception?.description ?? details.text ?? "Unknown client exception").slice(0, 1200));
@@ -210,21 +214,38 @@ try {
     }
     if (event.method === "Network.requestWillBeSent") {
       const url = new URL(p.request.url);
-      if (url.origin === base && url.pathname.startsWith("/api/")) browserRequests.set(p.requestId, url.pathname);
+      if (url.origin === base && url.pathname.startsWith("/api/")) { browserRequests.set(p.requestId, url.pathname); pendingRequests.set(p.requestId, url.pathname); }
     }
     if (event.method === "Network.responseReceived" && browserRequests.has(p.requestId)) browserNetwork.push(p.response.status + " " + browserRequests.get(p.requestId));
     if (event.method === "Network.loadingFailed" && browserRequests.has(p.requestId)) browserNetwork.push(p.errorText + " " + browserRequests.get(p.requestId));
+    if (event.method === "Network.loadingFailed" || event.method === "Network.loadingFinished") pendingRequests.delete(p.requestId);
     if (event.method === "Network.webSocketHandshakeResponseReceived") browserNetwork.push("WebSocket " + p.response.status);
     if (event.method === "Network.webSocketFrameError") browserNetwork.push("WebSocket error: " + p.errorMessage);
   });
   await cdp("Runtime.enable");
   await cdp("Network.enable");
   await cdp("Page.enable");
+  await cdp("Page.setLifecycleEventsEnabled", { enabled: true });
   const eq = cookie.indexOf("=");
   assert(eq > 0, "Session cookie missing");
   const set = await cdp("Network.setCookie", { name: cookie.slice(0, eq), value: cookie.slice(eq + 1), url: base, path: "/" });
   assert(set.success, "Browser authentication cookie rejected");
-  await cdp("Page.navigate", { url: base + "/page/" + database.id });
+  // Bind each assertion to the new document, not a stale DOM from an asynchronous reload.
+  async function navigate(url: string) {
+    const navigation = await cdp("Page.navigate", { url });
+    assert(!navigation.errorText && navigation.loaderId, "Navigation failed: " + navigation.errorText);
+    await eventually(async () => loadedFrames.has(navigation.loaderId) ? true : undefined, "New document did not load");
+    return navigation;
+  }
+  async function reload() {
+    const before = (await cdp("Page.getFrameTree")).frameTree.frame.loaderId;
+    await cdp("Page.reload");
+    await eventually(async () => {
+      const current = (await cdp("Page.getFrameTree")).frameTree.frame.loaderId;
+      return current !== before && loadedFrames.has(current) ? true : undefined;
+    }, "Reloaded document did not load");
+  }
+  await navigate(base + "/page/" + database.id);
   const href = "/api/attachments/" + attachment.id;
   async function visible(expression: string) {
     return eventually(async () => {
@@ -242,14 +263,15 @@ try {
       console.log("Synthetic editor state:", JSON.stringify(state.result.value));
       console.log("Synthetic browser errors:", JSON.stringify(layoutExceptions.slice(-10)));
       console.log("Synthetic browser network:", JSON.stringify(browserNetwork.slice(-40)));
+      console.log("Synthetic pending API requests:", JSON.stringify([...pendingRequests.values()].slice(-30)));
       throw error;
     }
   }
   await visible("Array.from(document.querySelectorAll('a')).some(a => a.getAttribute('href') === " + JSON.stringify(href) + " && a.textContent.includes('invoice.png') && a.getBoundingClientRect().width > 0)");
-  await cdp("Page.navigate", { url: base + href });
+  await navigate(base + href);
   await visible("Array.from(document.images).some(i => i.complete && i.naturalWidth > 0 && i.naturalHeight > 0 && i.getBoundingClientRect().width > 0)");
   console.log("Chromium rendered the native file cell and decoded the original PNG.");
-  await cdp("Page.navigate", { url: base + "/page/" + database.id });
+  await navigate(base + "/page/" + database.id);
   async function selectTab(name: string) {
     await visible("(() => { const t = Array.from(document.querySelectorAll('[role=tab]')).find(t => t.textContent.trim() === " + JSON.stringify(name) + "); if (!t) return false; if (t.getAttribute('aria-selected') !== 'true') t.click(); return true; })()");
   }
@@ -259,13 +281,13 @@ try {
   await visible("!!document.querySelector(" + JSON.stringify(highSelector) + ") && !document.querySelector(" + JSON.stringify(lowSelector) + ")");
   await selectTab("Gallery");
   await visible("!!document.querySelector('[data-card-size=large] article[aria-label=\"Synthetic row\"] [data-preview]') && !!document.querySelector('[data-card-size=large] article[aria-label=\"Low score row\"]')");
-  await cdp("Page.navigate", { url: base + "/page/" + dashboard.id });
+  await navigate(base + "/page/" + dashboard.id);
   await visible("(() => { const c = document.querySelector('[data-chart=bar]'); return !!c && /A/.test(c.textContent) && /10/.test(c.textContent) && !/B/.test(c.textContent); })()");
   await call("update_database_row", { databaseId: database.id, rowId: row.id, values: { Score: 13 } });
-  await cdp("Page.reload");
+  await reload();
   await visible("(() => { const c = document.querySelector('[data-chart=bar]'); return !!c && /A/.test(c.textContent) && /13/.test(c.textContent); })()");
   console.log("Chromium verified filtered table, gallery layout and recalculated native chart.");
-  await cdp("Page.navigate", { url: base + "/page/" + pubDashboard.id });
+  await navigate(base + "/page/" + pubDashboard.id);
   await visible("(() => { const blocks = document.querySelectorAll('[data-linked-view]'); return blocks.length === 2 && document.body.textContent.includes('Editorial introduction.') && document.body.textContent.includes('Editorial conclusion.'); })()");
   const firstLinked = "document.querySelectorAll('[data-linked-view]')[0]";
   const secondLinked = "document.querySelectorAll('[data-linked-view]')[1]";
@@ -287,7 +309,7 @@ try {
   await linkedTab("Publication timeline");
   await linkedHas('[data-timeline] [data-row="' + recent.id + '"]');
   console.log("Chromium verified all six native linked view types, source sharing, local filters, date configuration and editorial preservation.");
-  await cdp("Page.navigate", { url: base + "/page/" + widgetsPage.id });
+  await navigate(base + "/page/" + widgetsPage.id);
   await visible("(() => { const w = document.querySelector('[data-widget=rows]'); return !!w && w.textContent.includes('Recent article') && !w.textContent.includes('Omitted article') && !w.textContent.includes('Earlier article'); })()");
   await visible("!!document.querySelector('[data-widget=progress] [data-progress=\"0\"]')");
   await visible("(() => { const c = document.querySelector('[data-chart=bar]'); return !!c && /A/.test(c.textContent) && /9/.test(c.textContent); })()");
@@ -302,20 +324,26 @@ try {
   await call("update_dashboard_widget", { pageId: widgetsPage.id, blockId: widgetIds[1], expectedRevision: (await widgetList()).revision, config: { kind: "progressBar", label: "Live widget edit" } });
   await visible("document.querySelector('[data-widget=progress]')?.textContent.includes('Live widget edit') === true");
   await call("update_database_row", { databaseId: publications.id, rowId: recent.id, values: { Completed: true, Score: 11 } });
-  await cdp("Page.reload");
+  await reload();
   await visible("!!document.querySelector('[data-widget=progress] [data-progress=\"100\"]')");
   await visible("(() => { const c = document.querySelector('[data-chart=bar]'); return !!c && /11/.test(c.textContent); })()");
   console.log("Chromium verified all six database-backed native widgets, two calendar sources, filtered rendering, targeted live edit and recalculation.");
-  // Isolate empty native columns from the fully populated dashboard, then compare the native editor command.
-  await cdp("Page.navigate", { url: base + "/page/" + minimalPage.id });
+  // A plain page is the negative control: no MCP layout is involved in mounting its editor.
+  await navigate(base + "/page/" + nativeControl.id);
+  await editorReady(nativeControl.id, "Native editorial control.");
+  await visible("(() => { const editor = document.querySelector('.nootion-content')?.editor; if (!editor) return false; editor.commands.focus('end'); return editor.commands.insertColumns(2); })()");
+  await eventually(async () => (await call("list_dashboard_layout", { pageId: nativeControl.id })).blocks.filter((b: { kind: string }) => b.kind === "column").length === 2 ? true : undefined, "Native editor column command did not synchronize");
+  await reload();
+  await editorReady(nativeControl.id, "Native editorial control.");
+  await visible("document.querySelectorAll('.nootion-content [data-columns] > [data-column]').length === 2");
+  console.log("Plain control and native editor columns rendered after navigation and reload.");
+  // Isolate empty MCP columns from the fully populated dashboard.
+  await navigate(base + "/page/" + minimalPage.id);
   await editorReady(minimalPage.id, "Minimal editorial control.");
   await visible("document.querySelectorAll('.nootion-content [data-columns] > [data-column]').length === 2");
   assert.deepEqual((await minimalList()).blocks.filter((b: { kind: string }) => b.kind === "column"), expectedMinimal.blocks.filter((b: { kind: string }) => b.kind === "column"));
-  await visible("(() => { const editor = document.querySelector('.nootion-content')?.editor; if (!editor) return false; editor.commands.focus('end'); return editor.commands.insertColumns(2); })()");
-  await eventually(async () => (await minimalList()).blocks.filter((b: { kind: string }) => b.kind === "columns").length === 2 ? true : undefined, "Native editor column command did not synchronize");
-  await visible("document.querySelectorAll('.nootion-content [data-columns] > [data-column]').length === 4");
-  console.log("Minimal MCP columns and native editor columns rendered and synchronized.");
-  const layoutNavigation = await cdp("Page.navigate", { url: base + "/page/" + layoutPage.id });
+  console.log("Minimal MCP columns rendered with preserved identities.");
+  const layoutNavigation = await navigate(base + "/page/" + layoutPage.id);
   assert(!layoutNavigation.errorText, "Native layout page navigation failed: " + layoutNavigation.errorText);
   await editorReady(layoutPage.id, "Keep layout introduction.");
   const layoutSelector = ".nootion-content [data-columns]";
@@ -349,11 +377,11 @@ try {
   await cdp("Emulation.clearDeviceMetricsOverride");
   await checkLayout(layoutGeometry);
   console.log("Chromium verified native column shares, mobile stacking, all nested dashboard blocks and live insertion.");
-  await cdp("Page.navigate", { url: base + "/page/" + widgetsPage.id });
+  await navigate(base + "/page/" + widgetsPage.id);
   // A later deletion must not silently switch a configured widget to the default view.
   const deletedView = await app.inject({ method: "DELETE", url: "/api/databases/" + publications.id + "/views/" + widgetView.id, headers: { cookie } });
   assert.equal(deletedView.statusCode, 200, deletedView.body);
-  await cdp("Page.reload");
+  await reload();
   await visible("document.querySelectorAll('[data-widget-invalid-view]').length === 4 && !document.querySelector('[data-widget=rows] [data-row]') && !document.querySelector('[data-chart=bar]') && !document.querySelector('[data-progress]') && !document.querySelector('[data-quote]')");
   assert.equal((await widgetList()).blocks.filter((b: { valid: boolean }) => !b.valid).length, 4);
   console.log("Deleted explicit ordinary view fails closed in all four widgets and MCP discovery.");
