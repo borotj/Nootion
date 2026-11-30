@@ -136,6 +136,12 @@ try {
   const expectedLayout = await layoutList();
   const expectedLayoutLinked = await call("list_linked_database_views", { pageId: layoutPage.id });
   const expectedLayoutWidgets = await call("list_dashboard_widgets", { pageId: layoutPage.id });
+  const minimalPage = await call("create_page", { spaceId: workspaceId, title: "Synthetic minimal columns", markdown: "Minimal editorial control." });
+  const minimalList = () => call("list_dashboard_layout", { pageId: minimalPage.id });
+  const minimalIds = [randomUUID(), randomUUID()];
+  const minimalRevision = (await minimalList()).revision;
+  await call("create_dashboard_column_group", { pageId: minimalPage.id, blockId: randomUUID(), columnIds: minimalIds, widths: [0.6, 0.4], expectedRevision: minimalRevision });
+  const expectedMinimal = await minimalList();
   const cookie = admin.cookie;
   await client.close();
   client = undefined;
@@ -190,6 +196,29 @@ try {
       socket!.send(JSON.stringify({ id, method, params }));
     });
   }
+  const layoutExceptions: string[] = [];
+  const browserNetwork: string[] = [];
+  const browserRequests = new Map<string, string>();
+  socket.on("message", raw => {
+    const event = JSON.parse(raw.toString()), p = event.params;
+    if (event.method === "Runtime.exceptionThrown") {
+      const details = p.exceptionDetails;
+      layoutExceptions.push(String(details.exception?.description ?? details.text ?? "Unknown client exception").slice(0, 1200));
+    }
+    if (event.method === "Runtime.consoleAPICalled" && ["error", "warning"].includes(p.type)) {
+      layoutExceptions.push(p.args.map((a: { value?: unknown; description?: string }) => String(a.description ?? a.value ?? "")).join(" ").slice(0, 1200));
+    }
+    if (event.method === "Network.requestWillBeSent") {
+      const url = new URL(p.request.url);
+      if (url.origin === base && url.pathname.startsWith("/api/")) browserRequests.set(p.requestId, url.pathname);
+    }
+    if (event.method === "Network.responseReceived" && browserRequests.has(p.requestId)) browserNetwork.push(p.response.status + " " + browserRequests.get(p.requestId));
+    if (event.method === "Network.loadingFailed" && browserRequests.has(p.requestId)) browserNetwork.push(p.errorText + " " + browserRequests.get(p.requestId));
+    if (event.method === "Network.webSocketHandshakeResponseReceived") browserNetwork.push("WebSocket " + p.response.status);
+    if (event.method === "Network.webSocketFrameError") browserNetwork.push("WebSocket error: " + p.errorMessage);
+  });
+  await cdp("Runtime.enable");
+  await cdp("Network.enable");
   await cdp("Page.enable");
   const eq = cookie.indexOf("=");
   assert(eq > 0, "Session cookie missing");
@@ -204,6 +233,17 @@ try {
         return result.result.value === true ? true : undefined;
       } catch { return undefined; }
     }, "Expected browser rendering was not observed: " + expression);
+  }
+  async function editorReady(pageId: string, text: string) {
+    try {
+      await visible("location.pathname === " + JSON.stringify("/page/" + pageId) + " && !!document.querySelector('.nootion-content') && document.querySelector('.nootion-content').textContent.includes(" + JSON.stringify(text) + ")");
+    } catch (error) {
+      const state = await cdp("Runtime.evaluate", { expression: "({path:location.pathname, ready:document.readyState, online:navigator.onLine, editorCount:document.querySelectorAll('.nootion-content').length, body:document.body?.innerText.slice(0,700)})", returnByValue: true });
+      console.log("Synthetic editor state:", JSON.stringify(state.result.value));
+      console.log("Synthetic browser errors:", JSON.stringify(layoutExceptions.slice(-10)));
+      console.log("Synthetic browser network:", JSON.stringify(browserNetwork.slice(-40)));
+      throw error;
+    }
   }
   await visible("Array.from(document.querySelectorAll('a')).some(a => a.getAttribute('href') === " + JSON.stringify(href) + " && a.textContent.includes('invoice.png') && a.getBoundingClientRect().width > 0)");
   await cdp("Page.navigate", { url: base + href });
@@ -266,17 +306,18 @@ try {
   await visible("!!document.querySelector('[data-widget=progress] [data-progress=\"100\"]')");
   await visible("(() => { const c = document.querySelector('[data-chart=bar]'); return !!c && /11/.test(c.textContent); })()");
   console.log("Chromium verified all six database-backed native widgets, two calendar sources, filtered rendering, targeted live edit and recalculation.");
-  const layoutExceptions: string[] = [];
-  await cdp("Runtime.enable");
-  socket.on("message", raw => {
-    const event = JSON.parse(raw.toString());
-    if (event.method === "Runtime.exceptionThrown") {
-      const details = event.params.exceptionDetails;
-      layoutExceptions.push(String(details.exception?.description ?? details.text ?? "Unknown client exception").slice(0, 1000));
-    }
-  });
+  // Isolate empty native columns from the fully populated dashboard, then compare the native editor command.
+  await cdp("Page.navigate", { url: base + "/page/" + minimalPage.id });
+  await editorReady(minimalPage.id, "Minimal editorial control.");
+  await visible("document.querySelectorAll('.nootion-content [data-columns] > [data-column]').length === 2");
+  assert.deepEqual((await minimalList()).blocks.filter((b: { kind: string }) => b.kind === "column"), expectedMinimal.blocks.filter((b: { kind: string }) => b.kind === "column"));
+  await visible("(() => { const editor = document.querySelector('.nootion-content')?.editor; if (!editor) return false; editor.commands.focus('end'); return editor.commands.insertColumns(2); })()");
+  await eventually(async () => (await minimalList()).blocks.filter((b: { kind: string }) => b.kind === "columns").length === 2 ? true : undefined, "Native editor column command did not synchronize");
+  await visible("document.querySelectorAll('.nootion-content [data-columns] > [data-column]').length === 4");
+  console.log("Minimal MCP columns and native editor columns rendered and synchronized.");
   const layoutNavigation = await cdp("Page.navigate", { url: base + "/page/" + layoutPage.id });
   assert(!layoutNavigation.errorText, "Native layout page navigation failed: " + layoutNavigation.errorText);
+  await editorReady(layoutPage.id, "Keep layout introduction.");
   const layoutSelector = ".nootion-content [data-columns]";
   const layoutMetrics = `(() => {
     const group = document.querySelector(${JSON.stringify(layoutSelector)});
@@ -293,7 +334,8 @@ try {
     catch (error) {
       const diagnostic = await cdp("Runtime.evaluate", { expression: layoutMetrics, returnByValue: true });
       console.log("Synthetic native column geometry:", JSON.stringify(diagnostic.result.value));
-      console.log("Synthetic layout client exceptions:", JSON.stringify(layoutExceptions.slice(-5)));
+      console.log("Synthetic layout client exceptions:", JSON.stringify(layoutExceptions.slice(-10)));
+      console.log("Synthetic browser network:", JSON.stringify(browserNetwork.slice(-40)));
       throw error;
     }
   }
