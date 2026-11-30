@@ -6,6 +6,11 @@ search, read and write your pages and databases, as you, within the spaces you c
 - [Connecting Claude (claude.ai, desktop and mobile apps)](#connecting-claude)
 - [Connecting Claude Code or another agent](#connecting-claude-code-or-another-agent)
 - [What an agent can do](#what-an-agent-can-do)
+  - [database schema tools](#downstream-database-schema-tools)
+  - [attachment transfer](#downstream-attachment-transfer)
+  - [views and charts](#downstream-views-and-charts)
+  - [linked database views](#downstream-linked-database-views)
+  - [database-backed dashboard widgets](#downstream-database-backed-dashboard-widgets)
 - [Keeping an eye on agents](#keeping-an-eye-on-agents)
 - [For developers](#for-developers)
 
