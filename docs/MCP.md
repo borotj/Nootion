@@ -148,6 +148,124 @@ Both `create_linked_database_view` and `create_dashboard_widget` accept placemen
 
 Example: `{ "parentColumnId": "<column-id>", "index": 1, "expectedRevision": "<revision>" }`. Existing empty paragraphs are preserved. Native host and all source permissions, token space restrictions, locks, linked local-view ownership and widget validation remain authoritative. No relocation (including within a page): a logical block ID alone does not establish Yjs identity or safety for delayed editor updates. No arbitrary layout JSON, synced-block writes, cross-page placement or whole-page replacement.
 
+#### Worked example: assemble a native dashboard
+
+Build a two-column project dashboard on an existing ordinary page: a linked Tasks table on the
+left (60%) and a completion progress bar on the right (40%). This is a sequence of MCP tool calls,
+not a whole-page rewrite or a single atomic transaction. Use a write-enabled token with host editor
+access and read access to the Tasks source; respect the host lock and the token's space scope.
+The existing editorial content and source database stay in place.
+
+The JSON below contains illustrative IDs and revision placeholders: substitute values from your
+own discovery results, generate three fresh distinct UUIDs for the group and columns and one for the
+widget, and keep the creation IDs for reconciliation. Never use a displayed name or a path as a
+substitute for a stable ID.
+
+1. **Discover the host and source.** Use `list_spaces` and `list_pages` (with the selected
+   `spaceId`) to find the dashboard page, and `list_databases` to identify Tasks. Call
+   `get_database_schema` with `{"databaseId":"<tasks-id>"}` and select the ID of its
+   checkbox property (for example Done). Call `list_database_views` with the same database ID and
+   select an existing ordinary saved view whose filters should apply to the progress widget.
+   Read `list_dashboard_layout` with `{"pageId":"<dashboard-id>"}`; stop if `canEdit`
+   is false. Use the returned `revision` as the first expected revision.
+
+2. **Create the root column group.** In this example, discovery returned
+   `topLevelBlockCount: 2`, so insertion at index 2 appends without replacing existing blocks.
+   Use your actual root count and revision.
+
+   `create_dashboard_column_group`
+
+   ```json
+   {
+     "pageId": "<dashboard-id>",
+     "blockId": "<new-group-uuid>",
+     "columnIds": ["<new-left-uuid>", "<new-right-uuid>"],
+     "widths": [0.6, 0.4],
+     "expectedRevision": "<rev-before-group>",
+     "placement": {"index": 2, "expectedRevision": "<rev-before-group>"}
+   }
+   ```
+
+   Read the actual returned `blockId`, `columns[].blockId`, paths and revision. Call
+   `list_dashboard_layout` again; confirm the two columns are targetable, have the intended
+   parent and widths, and each has one initial empty paragraph (`childCount: 1`). The
+   discovered column IDs are the placement targets. Do not write to ID-less legacy columns.
+
+3. **Insert the linked table in the left column.** Read `list_linked_database_views` for the
+   host and use its current revision, consistent with the fresh layout discovery. Index 1 is
+   after the initial empty paragraph in the selected column, not an index in the root.
+   If the physical children have changed, choose the intended direct-child position again.
+
+   `create_linked_database_view`
+
+   ```json
+   {
+     "pageId": "<dashboard-id>",
+     "databaseId": "<tasks-id>",
+     "linkId": "tasks-dashboard-table",
+     "name": "Tasks",
+     "type": "table",
+     "placement": {
+       "parentColumnId": "<discovered-left-uuid>",
+       "index": 1,
+       "expectedRevision": "<rev-before-table>"
+     }
+   }
+   ```
+
+   Choose a unique page-local `linkId` for this new block; the example string is not a
+   globally reserved ID. The initial local view inherits the source's first-view defaults
+   except for explicit overrides. Keep the returned linked identity and local view ID;
+   neither a local view ID nor a `linkId` substitutes for a native block anchor.
+
+4. **Insert a progress widget on the right.** Discover the layout again, confirm the
+   right column's direct-child position, then call `list_dashboard_widgets` for a fresh revision.
+   The outer revision and the nested placement revision must agree. The widget uses the
+   **ordinary source view** selected in step 1, not the linked table's local view ID.
+
+   `create_dashboard_widget`
+
+   ```json
+   {
+     "pageId": "<dashboard-id>",
+     "blockId": "<new-widget-uuid>",
+     "expectedRevision": "<rev-before-widget>",
+     "config": {
+       "kind": "progressBar",
+       "databaseId": "<tasks-id>",
+       "viewId": "<ordinary-source-view-id>",
+       "checkbox": "<done-checkbox-id>",
+       "label": "Completed"
+     },
+     "placement": {
+       "parentColumnId": "<discovered-right-uuid>",
+       "index": 1,
+       "expectedRevision": "<rev-before-widget>"
+     }
+   }
+   ```
+
+5. **Verify and reconcile.** List the layout, linked database views and widgets again. Verify
+   the actual group and column identities and paths, widths, linked source/local view and
+   widget identity/configuration. The intended table and progress bar are in different columns;
+   the initial paragraphs and unrelated page content remain. Use the native editor to verify
+   desktop widths, mobile stacking and the calculated progress. The two components can have
+   different filters because the linked table's local view is independent of the ordinary
+   source view used by the progress widget.
+
+If a call conflicts or its response is lost, stop the sequence and discover the current state
+before issuing another write. Compare identity, configuration, parent and intended direct-child
+position. If the intended block already exists and matches, continue from that state without
+creating a duplicate; an identical retry is bounded to matching state. If it is absent and
+the identity is unused, reconcile the intended position and retry the same creation with a fresh
+revision, not a new identity merely to bypass a conflict. For a matching interrupted linked-view
+creation whose initial view exists without the block, use `recoverPending: true` only after
+reconciling that pending state, with the original creation settings and fresh guarded placement.
+If identities, saved settings or placement conflict, the source is inaccessible, or the host is
+locked, stop and resolve the conflict rather than moving, replacing or recreating content.
+An absent discovery entry does not prove that the ID is unused: inaccessible or ambiguous blocks
+can be omitted. This workflow does not provide relocation or rollback of earlier successful calls.
+
 ## Keeping an eye on agents
 
 - Every version of a page written by an agent is kept in the page's **history**, marked *via Claude* (the token's
