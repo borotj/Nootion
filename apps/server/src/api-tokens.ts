@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { API_TOKEN_PREFIX, atLeast, type AgentAction, type AgentActivity, type ApiToken, type CreateApiTokenInput } from "@nootion/shared";
-import type { Db } from "./db/index.js";
+import type { Db, DbLike } from "./db/index.js";
 import { agentActivity, apiTokens, pages, users } from "./db/schema.js";
 import { getPageRole } from "./permissions.js";
 import { hashToken, newToken } from "./auth/tokens.js";
@@ -180,7 +180,7 @@ export function agentAction(method: string, route: string | undefined): AgentAct
 }
 
 /** Keeps the last 1000 changes made with a user's tokens. */
-export function recordActivity(db: Db, entry: { userId: string; agent: string; action: AgentAction; pageId: string | null }) {
+export function recordActivity(db: DbLike, entry: { userId: string; agent: string; action: AgentAction; pageId: string | null }) {
   db.insert(agentActivity).values({ id: randomUUID(), ...entry }).run();
   const old = db
     .select({ id: agentActivity.id })

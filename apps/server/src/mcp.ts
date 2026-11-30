@@ -11,6 +11,7 @@ import { linkedCreate, linkedAdd, linkedUpdate } from "./linked-view-contract.js
 import { widgetCreate, widgetUpdate } from "./dashboard-widget-contract.js";
 
 import { columnGroupCreate } from "./dashboard-layout-contract.js";
+import { bulkId, bulkCreateItem, bulkUpdateItem, conflictPolicy, bytes, itemLimitError, BULK_BUDGET_MS, MAX_BULK_BYTES, MAX_BULK_ROWS, type BulkResult } from "./bulk-row-contract.js";
 
 const VERSION = "1.2.0";
 
@@ -21,7 +22,9 @@ Columns and select options are named by their names. Changes show at once to peo
 Prefer append_to_page to add to a page; replace_page_content rewrites all of it.`;
 
 /** An error to show the agent: what the API answered. */
-class ApiError extends Error {}
+class ApiError extends Error {
+  constructor(message: string, readonly status?: number, readonly code?: string) { super(message); }
+}
 
 type Call = <T>(method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", url: string, body?: unknown) => Promise<T>;
 
@@ -39,7 +42,7 @@ function apiCaller(app: FastifyInstance, req: FastifyRequest): Call {
       ...(body === undefined ? {} : { payload: JSON.stringify(body) }),
     });
     const json = res.body ? JSON.parse(res.body) : {};
-    if (res.statusCode >= 400) throw new ApiError(json.message ?? json.error ?? `HTTP ${res.statusCode}`);
+    if (res.statusCode >= 400) throw new ApiError(json.message ?? json.error ?? `HTTP ${res.statusCode}`, res.statusCode, typeof json.error === "string" ? json.error : undefined);
     return json;
   };
 }
@@ -91,7 +94,7 @@ interface DatabaseAnswer {
 }
 interface QueryAnswer {
   properties: DatabaseProperty[];
-  rows: { id: string; title: string; values: Record<string, CellValue>; createdAt: string; updatedAt: string }[];
+  rows: { id: string; title: string; values: Record<string, CellValue>; createdAt: string; updatedAt: string; revision?: string }[];
   total: number;
   nextCursor: string | null;
   people: Record<string, string>;
@@ -238,18 +241,19 @@ const chartSettings = z.object({
 const chartGroupTypes = ["title", "status", "select", "multi_select", "checkbox", "person", "created_by", "last_edited_by", "date", "created_time", "last_edited_time", "text", "url", "email", "number"];
 
 /** The tools a token gets: reading always, writing unless it is read-only. */
-function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof attachmentTransfer>): McpServer {
+function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof attachmentTransfer>, shouldStop: () => boolean): McpServer {
   const server = new McpServer({ name: "nootion", version: VERSION }, { instructions: INSTRUCTIONS });
   const read: ToolAnnotations = { readOnlyHint: true, openWorldHint: false };
   const write: ToolAnnotations = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
   const tool = <A extends z.ZodRawShape>(
     name: string,
     config: { title: string; description: string; inputSchema: A; annotations: ToolAnnotations },
-    run: (args: z.infer<z.ZodObject<A>>) => Promise<CallToolResult>,
+    run: (args: z.infer<z.ZodObject<A>>, signal?: AbortSignal) => Promise<CallToolResult>,
+    strict = false,
   ) =>
-    server.registerTool(name, config, (async (args: z.infer<z.ZodObject<A>>) => {
+    server.registerTool(name, { ...config, inputSchema: strict ? z.object(config.inputSchema).strict() : config.inputSchema }, (async (args: z.infer<z.ZodObject<A>>, extra?: { signal?: AbortSignal }) => {
       try {
-        return await run(args);
+        return await run(args, extra?.signal);
       } catch (err) {
         if (err instanceof ApiError) return { isError: true, content: [{ type: "text", text: err.message }] };
         throw err;
@@ -399,10 +403,11 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
         viewId: z.string().optional().describe("Use a view's filters and sorts instead."),
         limit: z.number().int().min(1).max(200).optional(),
         cursor: z.string().optional(),
+        includeRowRevision: z.boolean().optional().describe("Return an opaque revision for guarded bulk updates; omit to preserve the default projection."),
       },
       annotations: read,
     },
-    async ({ databaseId, filters, filterMode, sorts, viewId, limit, cursor }) => {
+    async ({ databaseId, filters, filterMode, sorts, viewId, limit, cursor, includeRowRevision }) => {
       const res = await call<QueryAnswer>("POST", `/databases/${encodeURIComponent(databaseId)}/query`, {
         ...(filters ? { filters: filters.map((f) => ({ propertyId: f.column, operator: f.operator, value: f.value ?? null })) } : {}),
         ...(filterMode ? { filterMode } : {}),
@@ -410,11 +415,12 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
         ...(viewId ? { viewId } : {}),
         limit: limit ?? 50,
         ...(cursor ? { cursor } : {}),
+        ...(includeRowRevision ? { includeRowRevision: true } : {}),
       });
       return json({
         total: res.total,
         nextCursor: res.nextCursor,
-        rows: res.rows.map((r) => ({ id: r.id, title: r.title, values: readable(res.properties, r.values, res.people, res.related), updatedAt: r.updatedAt })),
+        rows: res.rows.map((r) => ({ id: r.id, title: r.title, values: readable(res.properties, r.values, res.people, res.related), updatedAt: r.updatedAt, ...(includeRowRevision && r.revision ? { revision: r.revision } : {}) })),
       });
     },
   );
@@ -866,6 +872,81 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     },
   );
 
+  type CreateItem = z.infer<typeof bulkCreateItem>;
+  type UpdateItem = z.infer<typeof bulkUpdateItem>;
+  async function bulkRows(args: { databaseId: string; items: (CreateItem | UpdateItem)[]; conflictPolicy?: z.infer<typeof conflictPolicy> }, kind: "create" | "update", signal?: AbortSignal) {
+    const keys = new Set<string>();
+    const rowIds = new Set<string>();
+    const policy = args.conflictPolicy ?? "require_revision";
+    for (const item of args.items) {
+      const key = item.operationId.toLowerCase();
+      if (keys.has(key)) throw new ApiError("Duplicate operationId; no rows attempted.");
+      keys.add(key);
+      if ("rowId" in item) {
+        if (rowIds.has(item.rowId)) throw new ApiError("Duplicate rowId; no rows attempted.");
+        rowIds.add(item.rowId);
+        if ((policy === "require_revision") !== (item.expectedRevision !== undefined)) throw new ApiError("Use expectedRevision for each guarded item, or explicitly choose unconditional_patch for all.");
+      }
+      const error = itemLimitError(item);
+      if (error) throw new ApiError("Bulk item limit exceeded: " + error + "; no rows attempted.");
+    }
+    if (bytes(args) > MAX_BULK_BYTES) throw new ApiError("Bulk payload exceeds 256 KiB.");
+    const started = performance.now();
+    let stop: string | undefined;
+    const results: (BulkResult & { index: number; operationId: string })[] = [];
+    for (const [index, item] of args.items.entries()) {
+      if (!stop && (shouldStop() || signal?.aborted || performance.now() - started >= BULK_BUDGET_MS)) stop = "budget_or_disconnect";
+      let result: BulkResult;
+      if (stop) {
+        result = { status: "not_attempted", code: stop, retryable: true };
+      } else {
+        const path = "/databases/" + encodeURIComponent(args.databaseId) + "/rows";
+        const operation = { operationId: item.operationId, ...("rowId" in item ? { conflictPolicy: policy, ...(item.expectedRevision ? { expectedRevision: item.expectedRevision } : {}) } : {}) };
+        try {
+          const answer = await call<{ bulkReceipt?: BulkResult }>(
+            kind === "create" ? "POST" : "PATCH",
+            "rowId" in item ? path + "/" + encodeURIComponent(item.rowId) : path,
+            { values: item.values, bulkOperation: operation, ...("markdown" in item && item.markdown !== undefined ? { markdown: item.markdown } : {}) },
+          );
+          result = answer.bulkReceipt ?? { status: "indeterminate", code: "missing_receipt" };
+          if (result.status === "indeterminate") stop = "previous_indeterminate";
+        } catch (error) {
+          if (error instanceof ApiError && error.status !== undefined && error.status < 500) {
+            const code = error.code && /^[a-z0-9_]{1,64}$/.test(error.code) ? error.code : "native_rejection";
+            if (error.status === 429) {
+              result = { status: "not_attempted", code: "rate_limited", retryable: true };
+              stop = "rate_limited";
+            } else {
+              result = { status: error.status === 409 ? "conflict" : "rejected", code };
+              if (error.status === 401) stop = "authentication_required";
+            }
+          } else {
+            result = { status: "indeterminate", code: "native_outcome_unknown" };
+            stop = "previous_indeterminate";
+          }
+        }
+      }
+      results.push({ index, operationId: item.operationId, ...result });
+    }
+    const summary: Record<string, number> = {};
+    for (const result of results) summary[result.status] = (summary[result.status] ?? 0) + 1;
+    return json({ databaseId: args.databaseId, results, summary });
+  }
+
+  tool("add_database_rows", {
+    title: "Add database rows (bounded bulk)",
+    description: "Create 1–30 rows in one database. Generate a distinct UUID operationId per item and retain it across retries. Sequential partial success; never blindly repeat indeterminate items. Values use native property IDs or names. Optional Markdown; bounded payload.",
+    inputSchema: { databaseId: bulkId, items: z.array(bulkCreateItem).min(1).max(MAX_BULK_ROWS) },
+    annotations: write,
+  }, async (args, signal) => bulkRows(args, "create", signal), true);
+
+  tool("update_database_rows", {
+    title: "Update database rows (bounded bulk)",
+    description: "Patch 1–30 existing rows in one database. Default requires each expectedRevision from query_database(includeRowRevision=true); use unconditional_patch explicitly only when intended. Reuse operation UUIDs for retries, do not overwrite concurrent state blindly.",
+    inputSchema: { databaseId: bulkId, items: z.array(bulkUpdateItem).min(1).max(MAX_BULK_ROWS), conflictPolicy: conflictPolicy.optional() },
+    annotations: write,
+  }, async (args, signal) => bulkRows(args, "update", signal), true);
+
   return server;
 }
 
@@ -900,7 +981,7 @@ export const mcpRoutes: FastifyPluginAsync = async (app) => {
         .header("www-authenticate", `Bearer resource_metadata="${metadata}"${bearer ? ', error="invalid_token"' : ""}`)
         .send(rpcError(-32001, "Unauthorized"));
     }
-    const server = buildServer(apiCaller(app, req), found.scope, attachmentTransfer(app, req));
+    const server = buildServer(apiCaller(app, req), found.scope, attachmentTransfer(app, req), () => reply.raw.destroyed || req.raw.aborted);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     reply.raw.on("close", () => {
       void transport.close();

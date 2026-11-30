@@ -14,6 +14,8 @@ export interface CopyTarget {
   userId: string;
   /** Whether the copy's root is itself a template (making a template from a page). */
   template?: boolean;
+  /** Reserved identity of a new bulk row; ordinary copies still allocate their own UUID. */
+  rootId?: string;
 }
 
 /**
@@ -66,6 +68,7 @@ export async function copyTree(
 
   const ids = new Map<string, string>(pageIds.map((id) => [id, randomUUID()]));
   if (into) ids.set(sourceId, into.pageId);
+  else if (target.rootId) ids.set(sourceId, target.rootId);
   const databases = sources.filter((p) => p.kind === "database").map((p) => p.id);
   const props = databases.length ? db.select().from(databaseProperties).where(inArray(databaseProperties.databaseId, databases)).all() : [];
   const views = db

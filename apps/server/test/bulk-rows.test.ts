@@ -1,0 +1,390 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { randomUUID } from "node:crypto";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { FastifyInstance } from "fastify";
+import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { buildApp } from "../src/app.js";
+import { openDb } from "../src/db/index.js";
+import { loadConfig } from "../src/config.js";
+import { inviteUser, makeApp, setupAdmin } from "./helpers.js";
+
+const apps: FastifyInstance[] = [];
+const clients: McpClient[] = [];
+const dirs: string[] = [];
+afterEach(async () => {
+  for (const client of clients.splice(0)) await client.close();
+  for (const app of apps.splice(0)) {
+    await app.close();
+    if (app.db.$client.open) app.db.$client.close();
+  }
+  for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
+
+async function fixture() {
+  const app = await makeApp();
+  apps.push(app);
+  const admin = await setupAdmin(app);
+  const space = await admin.personalWorkspace();
+  const database = (await admin.post("/api/databases", { workspaceId: space, title: "Synthetic bulk" })).json().database;
+  const title = database.properties.find((p: { type: string }) => p.type === "title").id as string;
+  const score = (await admin.post("/api/databases/" + database.id + "/properties", { name: "Score", type: "number" })).json().property.id as string;
+  const issued = (await admin.post("/api/tokens", { name: "Synthetic bulk agent", workspaceIds: [space], readOnly: false, expiresInDays: null })).json();
+  const base = await app.listen({ port: 0, host: "127.0.0.1" });
+  return { app, admin, space, databaseId: database.id as string, title, score, bearer: issued.token as string, tokenId: issued.apiToken.id as string, base };
+}
+async function connect(base: string, bearer: string) {
+  const client = new McpClient({ name: "synthetic-bulk", version: "1.0.0" });
+  clients.push(client);
+  await client.connect(new StreamableHTTPClientTransport(new URL(base + "/mcp"), { requestInit: { headers: { authorization: "Bearer " + bearer } } }));
+  return client;
+}
+async function invoke(client: McpClient, name: string, args: Record<string, unknown>) {
+  const result = await client.callTool({ name, arguments: args }) as { isError?: boolean; content: { text: string }[] };
+  expect(result.isError ?? false, result.content[0]?.text).toBe(false);
+  return JSON.parse(result.content[0]!.text);
+}
+const item = (values: Record<string, unknown>, markdown?: string) => ({ operationId: randomUUID(), values, ...(markdown === undefined ? {} : { markdown }) });
+
+describe("bounded bulk row safety", () => {
+  it("fails closed before core and after core, stops the batch, and never redispatches a pending key", async () => {
+    const f = await fixture();
+    const client = await connect(f.base, f.bearer);
+    const add = (items: ReturnType<typeof item>[]) => invoke(client, "add_database_rows", { databaseId: f.databaseId, items });
+    const query = () => invoke(client, "query_database", { databaseId: f.databaseId });
+    const before = item({ [f.title]: "Synthetic pre-core failure" });
+    const tail = item({ [f.title]: "Synthetic untouched tail" });
+    f.app.db.$client.exec("CREATE TRIGGER bulk_test_fail_insert BEFORE INSERT ON pages WHEN NEW.kind = 'row' AND NEW.title = 'Synthetic pre-core failure' BEGIN SELECT RAISE(ABORT, 'synthetic'); END");
+    expect((await add([before, tail])).results.map((r: { status: string }) => r.status)).toEqual(["indeterminate", "not_attempted"]);
+    f.app.db.$client.exec("DROP TRIGGER bulk_test_fail_insert");
+    const pending = (await add([before])).results[0];
+    expect(pending.status).toBe("indeterminate");
+    expect(pending).not.toHaveProperty("rowId");
+    expect((await query()).total).toBe(0);
+    const after = item({ [f.title]: "Synthetic core committed", [f.score]: 4 }, "Synthetic history");
+    const dispatch = vi.spyOn(f.app.automations, "rowChanged").mockRejectedValueOnce(new Error("synthetic interruption at dispatch"));
+    expect((await add([after, tail])).results.map((r: { status: string }) => r.status)).toEqual(["indeterminate", "not_attempted"]);
+    const state = await query();
+    expect(state.total).toBe(1);
+    const again = (await add([after])).results[0];
+    expect(again).toMatchObject({ status: "indeterminate", rowId: state.rows[0].id });
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect((await query()).total).toBe(1);
+    dispatch.mockRestore();
+    expect((await add([tail])).results[0].status).toBe("committed");
+    expect((await add([tail])).results[0].status).toBe("replayed");
+    const activity = (await f.admin.get("/api/tokens/activity")).json().activity;
+    expect(activity.filter((a: { action: string }) => a.action === "row.create")).toHaveLength(1);
+  });
+
+  it("keeps history and actual native automation effects from being dispatched twice", async () => {
+    const f = await fixture();
+    const client = await connect(f.base, f.bearer);
+    const add = (items: ReturnType<typeof item>[]) => invoke(client, "add_database_rows", { databaseId: f.databaseId, items });
+    const query = () => invoke(client, "query_database", { databaseId: f.databaseId });
+    const historyFailure = item({ [f.title]: "Synthetic history failure" }, "Native content");
+    f.app.db.$client.exec("CREATE TRIGGER bulk_test_fail_history BEFORE INSERT ON page_snapshots WHEN NEW.title = 'Synthetic history failure' BEGIN SELECT RAISE(ABORT, 'synthetic'); END");
+    expect((await add([historyFailure])).results[0].status).toBe("indeterminate");
+    f.app.db.$client.exec("DROP TRIGGER bulk_test_fail_history");
+    const historyRetry = (await add([historyFailure])).results[0];
+    expect(historyRetry.status).toBe("indeterminate");
+    expect(typeof historyRetry.rowId).toBe("string");
+    expect((await query()).total).toBe(1);
+
+    const automation = await f.admin.post("/api/databases/" + f.databaseId + "/automations", {
+      trigger: { type: "row_added" }, steps: [{ type: "update_row", values: { [f.score]: "99" } }],
+    });
+    expect(automation.statusCode, automation.body).toBe(200);
+    const nativeDispatch = f.app.automations.rowChanged.bind(f.app.automations);
+    const spy = vi.spyOn(f.app.automations, "rowChanged").mockImplementationOnce(async (...args) => {
+      await nativeDispatch(...args);
+      await f.app.automations.idle();
+      throw new Error("synthetic response lost after actual automation");
+    });
+    const after = item({ [f.title]: "Synthetic automation failure", [f.score]: 1 });
+    expect((await add([after])).results[0].status).toBe("indeterminate");
+    const retry = (await add([after])).results[0];
+    expect(retry.status).toBe("indeterminate");
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect((await query()).rows.find((r: { id: string }) => r.id === retry.rowId).values.Score).toBe(99);
+    const runs = (await f.admin.get("/api/databases/" + f.databaseId + "/automations")).json().automations[0].runs;
+    expect(runs).toHaveLength(1);
+    expect(runs[0].error).toBeNull();
+    spy.mockRestore();
+  });
+
+  it("rejects oversized or ambiguous envelopes before starting any native row mutation", async () => {
+    const f = await fixture();
+    const client = await connect(f.base, f.bearer);
+    const reject = async (name: string, args: Record<string, unknown>) => {
+      const result = await client.callTool({ name, arguments: args }) as { isError?: boolean };
+      expect(result.isError).toBe(true);
+    };
+    const valid = item({ [f.score]: 1 });
+    await reject("add_database_rows", { databaseId: f.databaseId, items: Array.from({ length: 31 }, () => item({})) });
+    await reject("add_database_rows", { databaseId: f.databaseId, items: [valid], unexpected: "ignored field" });
+    await reject("add_database_rows", { databaseId: f.databaseId, items: [valid, { ...valid, operationId: valid.operationId.toUpperCase() }] });
+    await reject("add_database_rows", { databaseId: f.databaseId, items: [item({}, "界".repeat(6000))] });
+    await reject("add_database_rows", { databaseId: f.databaseId, items: Array.from({ length: 20 }, () => item({ [f.title]: "x".repeat(15_000) })) });
+    expect((await invoke(client, "query_database", { databaseId: f.databaseId })).total).toBe(0);
+    const ambiguous = await invoke(client, "add_database_rows", { databaseId: f.databaseId, items: [item({ [f.score]: 1, Score: 2 })] });
+    expect(ambiguous.results[0]).toMatchObject({ status: "rejected", code: "ambiguous_property" });
+    const created = (await invoke(client, "add_database_rows", { databaseId: f.databaseId, items: [valid] })).results[0];
+    const patch = { operationId: randomUUID(), rowId: created.rowId, values: { [f.score]: 4 } };
+    await reject("update_database_rows", { databaseId: f.databaseId, items: [patch] });
+    await reject("update_database_rows", { databaseId: f.databaseId, conflictPolicy: "unconditional_patch", items: [patch, { ...patch, operationId: randomUUID() }] });
+    const native = await f.app.inject({ method: "POST", url: "/api/databases/" + f.databaseId + "/rows", headers: { authorization: "Bearer " + f.bearer }, payload: { values: {}, extra: true, bulkOperation: { operationId: randomUUID() } } });
+    expect(native.statusCode).toBe(400);
+    expect((await invoke(client, "query_database", { databaseId: f.databaseId })).total).toBe(1);
+  });
+
+  it("preserves native default templates, and reserves before an interrupted template copy", async () => {
+    const f = await fixture();
+    const client = await connect(f.base, f.bearer);
+    const endpoint = "/api/databases/" + f.databaseId;
+    const template = (await f.admin.post(endpoint + "/templates")).json().template.id;
+    expect((await f.admin.patch(endpoint + "/rows/" + template, { values: { [f.title]: "Synthetic template", [f.score]: 11 } })).statusCode).toBe(200);
+    expect((await f.admin.put(endpoint + "/default-template", { templateId: template })).statusCode).toBe(200);
+    const add = (items: ReturnType<typeof item>[]) => invoke(client, "add_database_rows", { databaseId: f.databaseId, items });
+    const success = item({ [f.title]: "Synthetic template success" });
+    const r = (await add([success])).results[0];
+    expect(r.status).toBe("committed");
+    expect((await f.admin.get(endpoint + "/rows/" + r.rowId)).json().row.values[f.score]).toBe(11);
+    const broken = item({ [f.title]: "Synthetic template failure" });
+    f.app.db.$client.exec("CREATE TRIGGER bulk_test_fail_template BEFORE UPDATE OF props ON pages WHEN NEW.title = 'Synthetic template failure' BEGIN SELECT RAISE(ABORT, 'synthetic'); END");
+    expect((await add([broken])).results[0].status).toBe("indeterminate");
+    f.app.db.$client.exec("DROP TRIGGER bulk_test_fail_template");
+    const query = () => invoke(client, "query_database", { databaseId: f.databaseId });
+    expect((await query()).total).toBe(2);
+    const prior = (await add([broken])).results[0];
+    expect(prior.status).toBe("indeterminate");
+    expect(typeof prior.rowId).toBe("string");
+    expect((await query()).total).toBe(2);
+  });
+
+  it("rejects stale stored values even when native timestamps match; honors locks and historical revisions", async () => {
+    const f = await fixture();
+    const client = await connect(f.base, f.bearer);
+    const create = (await invoke(client, "add_database_rows", { databaseId: f.databaseId, items: [item({ [f.score]: 1 })] })).results[0];
+    const query = async () => (await invoke(client, "query_database", { databaseId: f.databaseId, includeRowRevision: true })).rows[0];
+    const initial = await query();
+    const clocks = f.app.db.$client.prepare("SELECT sync_clock, updated_at FROM pages WHERE id = ?").get(create.rowId) as { sync_clock: number; updated_at: number };
+    expect((await f.admin.patch("/api/databases/" + f.databaseId + "/rows/" + create.rowId, { values: { [f.score]: 2 } })).statusCode).toBe(200);
+    // Simulate distinct values committed within the same native millisecond.
+    f.app.db.$client.prepare("UPDATE pages SET sync_clock = ?, updated_at = ? WHERE id = ?").run(clocks.sync_clock, clocks.updated_at, create.rowId);
+    const changed = await query();
+    expect(changed.revision).not.toBe(initial.revision);
+    const patch = (expectedRevision: string) => ({ ...item({ [f.score]: 3 }), rowId: create.rowId, expectedRevision });
+    const update = (items: ReturnType<typeof patch>[]) => invoke(client, "update_database_rows", { databaseId: f.databaseId, items });
+    expect((await update([patch(initial.revision)])).results[0].status).toBe("conflict");
+    expect((await f.admin.patch("/api/pages/" + create.rowId, { locked: true })).statusCode).toBe(200);
+    expect((await update([patch((await query()).revision)])).results[0].status).toBe("rejected");
+    expect((await f.admin.patch("/api/pages/" + create.rowId, { locked: false })).statusCode).toBe(200);
+    const good = patch((await query()).revision);
+    const saved = (await update([good])).results[0];
+    expect(saved.status).toBe("committed");
+    expect((await f.admin.patch("/api/databases/" + f.databaseId + "/rows/" + create.rowId, { values: { [f.score]: 4 } })).statusCode).toBe(200);
+    const replay = (await update([good])).results[0];
+    expect(replay).toMatchObject({ status: "replayed", historicalRevision: saved.historicalRevision });
+    expect((await query()).revision).not.toBe(replay.historicalRevision);
+    expect((await query()).values.Score).toBe(4);
+  });
+
+  it("serializes concurrent update keys and conflicts on distinct guarded writes", async () => {
+    const f = await fixture();
+    const a = await connect(f.base, f.bearer);
+    const b = await connect(f.base, f.bearer);
+    const created = (await invoke(a, "add_database_rows", { databaseId: f.databaseId, items: [item({ [f.score]: 1 })] })).results[0];
+    const query = async () => (await invoke(a, "query_database", { databaseId: f.databaseId, includeRowRevision: true })).rows[0];
+    const patch = { operationId: randomUUID(), rowId: created.rowId, values: { [f.score]: 2 }, expectedRevision: (await query()).revision };
+    const update = (client: McpClient, entry: typeof patch) => invoke(client, "update_database_rows", { databaseId: f.databaseId, items: [entry] });
+    const results = await Promise.all([update(a, patch), update(b, patch)]);
+    expect(results.filter(r => r.results[0].status === "committed")).toHaveLength(1);
+    expect((await update(a, patch)).results[0].status).toBe("replayed");
+    expect((await query()).values.Score).toBe(2);
+    const fresh = (await query()).revision;
+    const competing = await Promise.all([
+      update(a, { ...patch, operationId: randomUUID(), expectedRevision: fresh, values: { [f.score]: 3 } }),
+      update(b, { ...patch, operationId: randomUUID(), expectedRevision: fresh, values: { [f.score]: 4 } }),
+    ]);
+    expect(competing.map(r => r.results[0].status).sort()).toEqual(["committed", "conflict"]);
+    const activity = (await f.admin.get("/api/tokens/activity")).json().activity;
+    expect(activity.filter((x: { action: string }) => x.action === "row.update")).toHaveLength(2);
+  });
+
+  it("retains native generated IDs and file ownership, and never opens a relation outside token scope", async () => {
+    const f = await fixture();
+    const client = await connect(f.base, f.bearer);
+    const endpoint = "/api/databases/" + f.databaseId;
+    const uid = await f.admin.post(endpoint + "/properties", { name: "Identifier", type: "unique_id", config: { prefix: "SYN" } });
+    expect(uid.statusCode).toBe(200);
+    const file = (await f.admin.post(endpoint + "/properties", { name: "Files", type: "file" })).json().property;
+    const team = (await f.admin.post("/api/workspaces", { name: "Synthetic outside" })).json().workspace.id;
+    const remote = (await f.admin.post("/api/databases", { workspaceId: team, title: "Synthetic outside DB" })).json().database;
+    const remoteRow = (await f.admin.post("/api/databases/" + remote.id + "/rows", { title: "Outside" })).json().row.id;
+    const relation = (await f.admin.post(endpoint + "/properties", { name: "Outside", type: "relation", twoWay: true, config: { databaseId: remote.id } })).json().property;
+    const first = item({ [f.title]: "First" });
+    const second = item({ [f.title]: "Second" });
+    const add = (items: ReturnType<typeof item>[]) => invoke(client, "add_database_rows", { databaseId: f.databaseId, items });
+    const results = (await add([first, item({ [relation.id]: [remoteRow] }), second])).results;
+    expect(results.map((r: { status: string }) => r.status)).toEqual(["committed", "rejected", "committed"]);
+    const a = results[0].rowId, b = results[2].rowId;
+    const queried = await invoke(client, "query_database", { databaseId: f.databaseId });
+    expect(queried.rows.map((r: { values: Record<string, unknown> }) => r.values.Identifier)).toEqual(["SYN-1", "SYN-2"]);
+    const upload = await invoke(client, "upload_attachment", { pageId: a, filename: "synthetic.txt", mimeType: "text/plain", data: Buffer.from("synthetic").toString("base64") });
+    const values = { [file.id]: [{ id: upload.id, name: upload.filename }] };
+    const updated = await invoke(client, "update_database_rows", { databaseId: f.databaseId, conflictPolicy: "unconditional_patch", items: [
+      { operationId: randomUUID(), rowId: b, values },
+      { operationId: randomUUID(), rowId: a, values },
+    ] });
+    expect(updated.results.map((r: { status: string }) => r.status)).toEqual(["rejected", "committed"]);
+    expect((await f.admin.get(endpoint + "/rows/" + a)).json().row.values[file.id]).toEqual(values[file.id]);
+    expect((await f.admin.delete("/api/pages/" + a)).statusCode).toBe(200);
+    const hidden = (await add([first])).results[0];
+    expect(hidden.status).toBe("rejected");
+    expect(hidden).not.toHaveProperty("rowId");
+    expect(hidden).not.toHaveProperty("historicalRevision");
+  });
+
+  it("preserves row-only sharing, scope boundaries and current permissions on replay", async () => {
+    const f = await fixture();
+    const team = (await f.admin.post("/api/workspaces", { name: "Synthetic team" })).json().workspace.id;
+    const db = (await f.admin.post("/api/databases", { workspaceId: team, title: "Synthetic shared rows" })).json().database;
+    const title = db.properties.find((p: { type: string }) => p.type === "title").id;
+    const rowId = (await f.admin.post("/api/databases/" + db.id + "/rows", { values: { [title]: "Shared" } })).json().row.id;
+    const member = await inviteUser(f.app, f.admin, { name: "Synthetic user", email: "row-editor@example.org", password: "synthetic-password" });
+    const memberId = await member.id();
+    expect((await f.admin.put("/api/workspaces/" + team + "/members", { userId: memberId, role: "viewer" })).statusCode).toBe(200);
+    const issued = (await member.post("/api/tokens", { name: "Synthetic row agent", workspaceIds: [team], readOnly: false, expiresInDays: null })).json();
+    expect((await f.admin.put("/api/pages/" + rowId + "/shares", { userId: memberId, role: "editor" })).statusCode).toBe(200);
+    const memberClient = await connect(f.base, issued.token);
+    const otherScope = await connect(f.base, f.bearer);
+    const mutation = { operationId: randomUUID(), rowId, values: { [title]: "Edited" } };
+    const args = { databaseId: db.id, conflictPolicy: "unconditional_patch", items: [mutation] };
+    expect((await invoke(otherScope, "update_database_rows", args)).results[0]).toMatchObject({ status: "rejected" });
+    expect((await invoke(memberClient, "update_database_rows", args)).results[0]).toMatchObject({ status: "committed", rowId });
+    await f.admin.delete("/api/workspaces/" + team + "/members/" + memberId);
+    const individuallyShared = { ...args, items: [{ ...mutation, operationId: randomUUID(), values: { [title]: "Row only" } }] };
+    expect((await invoke(memberClient, "update_database_rows", individuallyShared)).results[0]).toMatchObject({ status: "committed", rowId });
+    expect((await invoke(memberClient, "update_database_rows", args)).results[0]).toMatchObject({ status: "replayed", rowId });
+    await f.admin.delete("/api/pages/" + rowId + "/shares/" + memberId);
+    const refused = (await invoke(memberClient, "update_database_rows", args)).results[0];
+    expect(refused.status).toBe("rejected");
+    expect(refused).not.toHaveProperty("rowId");
+    expect(refused).not.toHaveProperty("historicalRevision");
+    const readOnly = (await f.admin.post("/api/tokens", { name: "Synthetic reader", workspaceIds: [team], readOnly: true, expiresInDays: null })).json().token;
+    const rest = await f.app.inject({ method: "PATCH", url: "/api/databases/" + db.id + "/rows/" + rowId, headers: { authorization: "Bearer " + readOnly }, payload: { values: {}, bulkOperation: { operationId: randomUUID(), conflictPolicy: "unconditional_patch" } } });
+    expect(rest.statusCode).toBe(403);
+  });
+
+  it("charges every attempted item and replay to the existing native limiter", async () => {
+    const f = await fixture();
+    const client = await connect(f.base, f.bearer);
+    for (let i = 0; i < 299; i++) {
+      const r = await f.app.inject({ method: "GET", url: "/api/auth/me", headers: { authorization: "Bearer " + f.bearer } });
+      expect(r.statusCode).toBe(200);
+    }
+    const first = item({ [f.score]: 1 });
+    const second = item({ [f.score]: 2 });
+    const add = (items: ReturnType<typeof item>[]) => invoke(client, "add_database_rows", { databaseId: f.databaseId, items });
+    expect((await add([first, second])).results.map((r: { status: string }) => r.status)).toEqual(["committed", "not_attempted"]);
+    expect((await add([first])).results[0]).toMatchObject({ status: "not_attempted", code: "rate_limited" });
+    expect((await f.admin.post("/api/databases/" + f.databaseId + "/query", {})).json().total).toBe(1);
+  });
+
+  it("keeps a bounded durable receipt keyspace without silent eviction", async () => {
+    const f = await fixture();
+    const client = await connect(f.base, f.bearer);
+    const first = item({ [f.score]: 1 });
+    const add = (items: ReturnType<typeof item>[]) => invoke(client, "add_database_rows", { databaseId: f.databaseId, items });
+    expect((await add([first])).results[0].status).toBe("committed");
+    const principal = await f.admin.id();
+    const insert = f.app.db.$client.prepare("INSERT INTO bulk_row_receipts (user_id,database_id,operation_id,kind,row_id,digest,phase) VALUES (?,?,?,?,?,?,?)");
+    f.app.db.$client.transaction(() => {
+      for (let i = 1; i < 10_000; i++) insert.run(principal, f.databaseId, randomUUID(), "create", randomUUID(), "synthetic", "reserved");
+    })();
+    expect((await add([item({ [f.score]: 2 })])).results[0]).toMatchObject({ status: "conflict", code: "receipt_capacity" });
+    expect((await add([first])).results[0].status).toBe("replayed");
+    expect((await f.admin.post("/api/databases/" + f.databaseId + "/query", {})).json().total).toBe(1);
+  });
+});
+
+describe("additive bulk receipt migration", () => {
+  it("upgrades the prior migration set, persists across restart and consistent backup/restore, and retains legacy rows", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nootion-bulk-migration-"));
+    dirs.push(dir);
+    const legacy = path.join(dir, "legacy-migrations");
+    const migrations = fileURLToPath(new URL("../migrations", import.meta.url));
+    fs.cpSync(migrations, legacy, { recursive: true, filter: source => !path.basename(source).startsWith("0051_") });
+    const journalPath = path.join(legacy, "meta", "_journal.json");
+    const journal = JSON.parse(fs.readFileSync(journalPath, "utf8"));
+    journal.entries = journal.entries.filter((entry: { tag: string }) => !entry.tag.startsWith("0051_"));
+    fs.writeFileSync(journalPath, JSON.stringify(journal));
+    const filename = path.join(dir, "data.sqlite");
+    const oldEnv = process.env.MIGRATIONS_DIR;
+    process.env.MIGRATIONS_DIR = legacy;
+    let previous: ReturnType<typeof openDb>;
+    try { previous = openDb(filename); }
+    finally { if (oldEnv === undefined) delete process.env.MIGRATIONS_DIR; else process.env.MIGRATIONS_DIR = oldEnv; }
+    expect(previous.$client.prepare("SELECT name FROM sqlite_master WHERE name='bulk_row_receipts'").get()).toBeUndefined();
+    const config = loadConfig({ APP_SECRET: "synthetic-test-secret-0123456789", APP_URL: "http://localhost:3000", DATA_DIR: dir, DEMO_PAGE: "false", UPDATE_CHECK: "false" });
+    const legacyApp = await buildApp({ db: previous, config });
+    apps.push(legacyApp);
+    const admin = await setupAdmin(legacyApp);
+    const space = await admin.personalWorkspace();
+    const database = (await admin.post("/api/databases", { workspaceId: space, title: "Synthetic upgrade" })).json().database;
+    const title = database.properties.find((p: { type: string }) => p.type === "title").id;
+    expect((await admin.post("/api/databases/" + database.id + "/rows", { values: { [title]: "Legacy row" } })).statusCode).toBe(200);
+    const issued = (await admin.post("/api/tokens", { name: "Synthetic persistent agent", workspaceIds: [space], readOnly: false, expiresInDays: null })).json();
+    await legacyApp.close();
+    previous.$client.close();
+    apps.pop();
+    const db = openDb(filename);
+    expect(db.$client.prepare("SELECT name FROM sqlite_master WHERE name='bulk_row_receipts'").get()).toBeDefined();
+    const upgraded = await buildApp({ db, config });
+    apps.push(upgraded);
+    const client = await connect(await upgraded.listen({ port: 0, host: "127.0.0.1" }), issued.token);
+    const args = { databaseId: database.id, items: [item({ [title]: "Persistent row" })] };
+    const receipt = (await invoke(client, "add_database_rows", args)).results[0];
+    expect(receipt.status).toBe("committed");
+    expect((await invoke(client, "query_database", { databaseId: database.id })).total).toBe(2);
+    const backup = path.join(dir, "backup.sqlite");
+    await db.$client.backup(backup);
+    await client.close();
+    clients.pop();
+    await upgraded.close();
+    db.$client.close();
+    apps.pop();
+    const restartedDb = openDb(filename);
+    const restarted = await buildApp({ db: restartedDb, config });
+    apps.push(restarted);
+    const renewed = await connect(await restarted.listen({ port: 0, host: "127.0.0.1" }), issued.token);
+    expect((await invoke(renewed, "add_database_rows", args)).results[0]).toMatchObject({ status: "replayed", rowId: receipt.rowId });
+    const later = { databaseId: database.id, items: [item({ [title]: "After backup" })] };
+    expect((await invoke(renewed, "add_database_rows", later)).results[0].status).toBe("committed");
+    await renewed.close();
+    clients.pop();
+    await restarted.close();
+    restartedDb.$client.close();
+    apps.pop();
+    // Restore in an isolated database, never overwrite a live fixture.
+    const restoredDb = openDb(backup);
+    const restored = await buildApp({ db: restoredDb, config });
+    apps.push(restored);
+    const restoredClient = await connect(await restored.listen({ port: 0, host: "127.0.0.1" }), issued.token);
+    expect((await invoke(restoredClient, "add_database_rows", args)).results[0]).toMatchObject({ status: "replayed", rowId: receipt.rowId });
+    expect((await invoke(restoredClient, "query_database", { databaseId: database.id })).total).toBe(2);
+    expect(restoredDb.$client.prepare("SELECT operation_id FROM bulk_row_receipts WHERE operation_id=?").get(later.items[0]!.operationId)).toBeUndefined();
+    // A legacy migration runner can open the additive schema without removing it, but a legacy binary
+    // has no bulk contract; this does not certify old-code rollback semantics.
+    process.env.MIGRATIONS_DIR = legacy;
+    try {
+      const legacyRunner = openDb(backup);
+      expect(legacyRunner.$client.prepare("SELECT count(*) AS n FROM bulk_row_receipts").get()).toEqual({ n: 1 });
+      legacyRunner.$client.close();
+    } finally { if (oldEnv === undefined) delete process.env.MIGRATIONS_DIR; else process.env.MIGRATIONS_DIR = oldEnv; }
+  }, 30_000);
+});

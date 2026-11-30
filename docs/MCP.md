@@ -7,6 +7,7 @@ search, read and write your pages and databases, as you, within the spaces you c
 - [Connecting Claude Code or another agent](#connecting-claude-code-or-another-agent)
 - [What an agent can do](#what-an-agent-can-do)
   - [database schema tools](#downstream-database-schema-tools)
+  - [bounded bulk row operations](#downstream-bounded-bulk-row-operations)
   - [attachment transfer](#downstream-attachment-transfer)
   - [views and charts](#downstream-views-and-charts)
   - [linked database views](#downstream-linked-database-views)
@@ -80,6 +81,7 @@ Agents that only know OAuth connect as Claude does above.
 | `create_database` | A new database with the columns asked for. |
 | `create_database_property`, `update_database_property` | Creates typed properties, including two-way relations, rollups and formulas; renames or updates safe settings (downstream). |
 | `add_database_row`, `update_database_row` | Adds a row (with its page content), or changes cells. |
+| `add_database_rows`, `update_database_rows` | Bounded sequential creation or guarded patch of rows in one database; durable operation receipts (downstream). |
 
 With read-only access, an agent only gets the reading tools. It acts as you: it can't reach what you can't, and its
 changes show at once to people who have the page open. It can't delete anything for good, change sharing, public
@@ -92,6 +94,62 @@ Use `get_database_schema` to obtain stable property IDs. Create properties with 
 Use `update_database_property` with `databaseId`, `propertyId`, and a new `name` or supported configuration fields. Existing settings are preserved when omitted. Deletion, type conversion, relation retargeting and option removal are not exposed. Read back the schema before retrying a creation; no atomic idempotency guarantee is provided. Native roles, token scopes, structure locks and API validation still apply.
 
 For `unique_id`, `config.prefix` accepts up to 20 Unicode letters, numbers or underscores after trimming; an empty prefix is allowed. The MCP catalog describes this constraint without a Unicode regular expression for client portability. Native validation remains authoritative for creation and update.
+
+### Downstream bounded bulk row operations
+
+Use `add_database_rows` with `databaseId` and `items: [{ operationId, values, markdown? }]`.
+Use `update_database_rows` with `databaseId`, `items: [{ operationId, rowId, values, expectedRevision? }]`
+and optional `conflictPolicy` (default `require_revision`; explicitly `unconditional_patch` for every item without a guard).
+Use native row IDs, not titles. Use stable property IDs from `get_database_schema` or unambiguous native names.
+Omitted cells stay unchanged, null clears a cell, supplied arrays replace cell membership. File membership must use
+actual attachment IDs, not names guessed from the existing display projection. Creation then linking is a separate call;
+no symbolic intra-batch references, upsert, deletion, moves, uploads or schema changes.
+
+**Bounds:** 1–30 items, at most 256 KiB serialized UTF-8 argument bytes, 32 KiB per item, 16 KiB Markdown and
+100 property keys per item. Duplicate operation keys (case-insensitive UUIDs), duplicate update row IDs, mixed guards
+or oversized arguments fail before mutation. Execution is sequential. Stop starting new items after a 15-second soft
+budget, connection closure, rate limit or uncertain outcome; the active native operation may finish after the budget.
+Each attempted item still makes one native authenticated API request, including receipt replays; the API limiter is
+not bypassed. Native templates and automations can add work; there is no hard wall-clock or downstream side-effect cap.
+
+**Identity and results:** Generate and keep a distinct UUID operationId per intended mutation, including after a lost
+response. A response contains databaseId, ordered results (index, operationId, status, optional rowId,
+historicalRevision, code, retryable), and summary counts. Native create assigns a separate row UUID. No whole-batch
+transaction or rollback. The result is a historical receipt, not a current row read.
+
+| Status | Recovery |
+| --- | --- |
+| committed | The native operation reached its completion boundary. Retain the receipt; no compulsory per-row readback. |
+| replayed | The same operation was already confirmed; no mutation or automation is repeated. Historical revision may be stale. |
+| rejected | This attempt made no row mutation (for example invalid value, inaccessible target); correct the input/authorization before retry. A previously confirmed operation may still exist if current access was revoked. |
+| conflict | Reconcile a stale guard or changed request before using a fresh key for a newly intended operation. Capacity refusal requires an explicit maintenance decision, not a new key. Never overwrite blindly. |
+| indeterminate | A reservation exists or the native outcome is unknown. Reuse the same key to check; do not generate a replacement creation key or replay a non-transactional side effect automatically. |
+| not_attempted | No native mutation was started for this entry; retain the same key and retry within the budget/rate limits. |
+
+`query_database(includeRowRevision: true)` adds `revision` to authorized rows without altering the default read
+projection. The guard hashes native row identity, stored editable state, lock and schema; comparison and patch share
+one SQLite transaction. It detects different stored values even when timestamps match. It is not a revision of
+related rows, external effects or all document history; ABA and indirect changes may not be detected. Reciprocal updates
+can invalidate later guards. `historicalRevision` is the snapshot at the previous native completion boundary, not a
+fresh query revision. A row shared individually can still be updated under native row-editor permissions without a
+database-wide editor role; if the caller cannot query the parent, this tool does not confer that read access.
+Use an explicitly authorized unconditional patch where an independent fresh guard is unavailable; the existing
+single-row tools are unchanged.
+
+The durable receipt key is scoped to authenticated user and database, not to an expiring access token. Replays
+recheck current native permissions and relation access; inaccessible, moved or trashed rows cannot be recovered
+through the receipt store. Same key and different request is a conflict after reservation. No title-based deduplication.
+Receipt capacity is 100,000 per instance and 10,000 per user/database, including tombstones. New reservations
+fail closed at capacity, while prior keys remain readable through authorized replay. No silent eviction. This
+is not a queue or distributed transaction coordinator.
+
+Creation reserves the row ID before template copy. Core row/twin changes and the core receipt marker are transactional;
+default template copying, unique IDs, collaborative Markdown and automations still have native separate boundaries.
+A pending receipt is conservatively indeterminate; no automatic second copy, write or automation. Native automation
+completion may be asynchronous and external delivery is not exactly once. Activity and the confirmed receipt commit
+together; an interruption before that boundary may leave a core write without a confirmed activity record. Restore
+from backup may remove later receipts; reconcile those operations from authoritative data rather than retrying.
+See [API notes](API.md#downstream-bulk-row-receipts) for migration and rollback constraints.
 
 ### Downstream attachment transfer
 
