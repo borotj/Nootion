@@ -188,11 +188,12 @@ substitute for a stable ID.
 
    Read the actual returned `blockId`, `columns[].blockId`, paths and revision. Call
    `list_dashboard_layout` again; confirm the two columns are targetable, have the intended
-   parent and widths, and each has one initial empty paragraph (`childCount: 1`). The
+   parent and widths, and each has the expected `childCount: 1` for the newly inserted paragraph. The
    discovered column IDs are the placement targets. Do not write to ID-less legacy columns.
 
 3. **Insert the linked table in the left column.** Read `list_linked_database_views` for the
-   host and use its current revision, consistent with the fresh layout discovery. Index 1 is
+   host and require its `revision` to equal the fresh layout discovery's revision. If they differ,
+   repeat discovery and reassess placement. Index 1 is
    after the initial empty paragraph in the selected column, not an index in the root.
    If the physical children have changed, choose the intended direct-child position again.
 
@@ -219,8 +220,9 @@ substitute for a stable ID.
    neither a local view ID nor a `linkId` substitutes for a native block anchor.
 
 4. **Insert a progress widget on the right.** Discover the layout again, confirm the
-   right column's direct-child position, then call `list_dashboard_widgets` for a fresh revision.
-   The outer revision and the nested placement revision must agree. The widget uses the
+   right column's direct-child position, then call `list_dashboard_widgets`. Require the layout
+   and widget listings to describe the same revision; otherwise repeat discovery and reassess
+   placement. The outer revision and the nested placement revision must agree. The widget uses the
    **ordinary source view** selected in step 1, not the linked table's local view ID.
 
    `create_dashboard_widget`
