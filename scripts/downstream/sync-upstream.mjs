@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 const FORK = "borotj/Nootion";
@@ -75,7 +75,7 @@ function ancestor(a, b) {
 function report(message) {
   console.log(message);
   if (process.env.GITHUB_STEP_SUMMARY) {
-    execFileSync("node", ["-e", "require('node:fs').appendFileSync(process.env.GITHUB_STEP_SUMMARY, process.argv[1]+'\\n')", message], { stdio: "ignore" });
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY, message + "\n");
   }
 }
 
