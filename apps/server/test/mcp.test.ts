@@ -50,7 +50,7 @@ describe("MCP server", () => {
   it("gives read-only tokens the reading tools only", async () => {
     const client = await connect(await token([personal], true));
     const names = (await client.listTools()).tools.map((t) => t.name);
-    const readTools = ["search", "list_spaces", "list_pages", "read_page", "list_databases", "get_database", "query_database", "download_attachment"];
+    const readTools = ["search", "list_spaces", "list_pages", "read_page", "list_databases", "get_database", "get_database_schema", "query_database", "download_attachment"];
     const writeTools = [
       "create_page",
       "capture_to_inbox",
@@ -60,6 +60,8 @@ describe("MCP server", () => {
       "move_page",
       "trash_page",
       "create_database",
+      "create_database_property",
+      "update_database_property",
       "add_database_row",
       "update_database_row",
       "upload_attachment",
@@ -120,6 +122,60 @@ describe("MCP server", () => {
     expect(page.text).toContain('"Statut": "À faire"');
     expect(page.text).toContain("Réf. F-12");
     expect((await call(client, "get_database", { databaseId: db.id })).json()).toMatchObject({ rowCount: 2 });
+  });
+
+  it("creates and updates typed properties, reciprocal relations, formulas and rollups", async () => {
+    const client = await connect(await token([personal], false));
+    const invoke = async (name: string, args: Record<string, unknown>) => {
+      const result = await call(client, name, args);
+      expect(result.error, result.text).toBe(false);
+      return result.json();
+    };
+    const projects = await invoke("create_database", { spaceId: personal, title: "Projects", columns: [{ name: "Score", type: "number" }] });
+    const tasks = await invoke("create_database", { spaceId: personal, title: "Tasks", columns: [{ name: "Score", type: "number" }] });
+    const schema = (databaseId: string) => invoke("get_database_schema", { databaseId });
+    const create = (databaseId: string, name: string, type: string, config: object = {}, twoWay?: boolean) =>
+      invoke("create_database_property", { databaseId, name, type, config, ...(twoWay === undefined ? {} : { twoWay }) });
+    const taskScore = (await schema(tasks.id)).properties.find((p: { name: string }) => p.name === "Score");
+    const link = await create(projects.id, "Linked tasks", "relation", { databaseId: tasks.id }, true);
+    const twin = (await schema(tasks.id)).properties.find((p: { id: string }) => p.id === link.config.twinPropertyId);
+    expect(twin.config).toMatchObject({ databaseId: projects.id, twinPropertyId: link.id });
+    const rollup = await create(projects.id, "Total", "rollup", { relationPropertyId: link.id, targetPropertyId: taskScore.id, rollupFunction: "sum" });
+    const formula = await create(tasks.id, "Double", "formula", { expression: 'prop("Score") * 2' });
+    const task = await invoke("add_database_row", { databaseId: tasks.id, values: { Score: 7 } });
+    const project = await invoke("add_database_row", { databaseId: projects.id, values: { "Linked tasks": [task.id] } });
+    const read = async (databaseId: string, rowId: string) => (await invoke("query_database", { databaseId })).rows.find((r: { id: string }) => r.id === rowId).values;
+    expect((await read(projects.id, project.id)).Total).toEqual({ kind: "number", value: 7 });
+    expect((await read(tasks.id, task.id)).Double).toEqual({ kind: "number", value: 14 });
+    expect((await read(tasks.id, task.id))[twin.name]).toEqual([expect.objectContaining({ id: project.id })]);
+    await invoke("update_database_row", { databaseId: tasks.id, rowId: task.id, values: { Score: 9 } });
+    expect((await read(projects.id, project.id)).Total).toEqual({ kind: "number", value: 9 });
+    await invoke("update_database_property", { databaseId: tasks.id, propertyId: formula.id, config: { expression: 'prop("Score") * 3' } });
+    expect((await read(tasks.id, task.id)).Double).toEqual({ kind: "number", value: 27 });
+    await invoke("update_database_property", { databaseId: projects.id, propertyId: rollup.id, name: "Total score" });
+    expect((await read(projects.id, project.id))["Total score"]).toEqual({ kind: "number", value: 9 });
+    expect((await schema(projects.id)).properties.find((p: { id: string }) => p.id === rollup.id).config).toMatchObject({ relationPropertyId: link.id, targetPropertyId: taskScore.id, rollupFunction: "sum" });
+  });
+
+  it("keeps schema mutations within the token scope and rejects destructive configuration changes", async () => {
+    const local = (await boris.post("/api/databases", { workspaceId: personal, title: "Local" })).json().database;
+    const remote = (await boris.post("/api/databases", { workspaceId: team, title: "Remote" })).json().database;
+    const remoteScore = (await boris.post(`/api/databases/${remote.id}/properties`, { name: "Score", type: "number" })).json().property;
+    const relation = (await boris.post(`/api/databases/${local.id}/properties`, { name: "Remote link", type: "relation", config: { databaseId: remote.id } })).json().property;
+    const bearer = await token([personal], false);
+    const client = await connect(bearer);
+    expect((await call(client, "get_database_schema", { databaseId: remote.id })).error).toBe(true);
+    expect((await call(client, "create_database_property", { databaseId: local.id, name: "Outside", type: "relation", config: { databaseId: remote.id }, twoWay: true })).error).toBe(true);
+    expect((await call(client, "create_database_property", { databaseId: local.id, name: "Outside sum", type: "rollup", config: { relationPropertyId: relation.id, targetPropertyId: remoteScore.id, rollupFunction: "sum" } })).error).toBe(true);
+    expect((await call(client, "update_database_property", { databaseId: local.id, propertyId: relation.id, config: { databaseId: local.id } })).error).toBe(true);
+    const malformed = await call(client, "create_database_property", { databaseId: local.id, name: "Bad formula", type: "formula", config: { expression: "(" } });
+    expect(malformed.error).toBe(true);
+    const readonly = await token([personal], true);
+    const res = await app.inject({ method: "POST", url: `/api/databases/${local.id}/properties`, headers: { authorization: `Bearer ${readonly}` }, payload: { name: "Forbidden", type: "text" } });
+    expect(res.statusCode).toBe(403);
+    const readClient = await connect(readonly);
+    expect((await call(readClient, "get_database_schema", { databaseId: local.id })).error).toBe(false);
+    expect((await readClient.listTools()).tools.map(t => t.name)).not.toContain("update_database_property");
   });
 
   it("transfers an image through MCP and preserves the original bytes on a database row", async () => {
