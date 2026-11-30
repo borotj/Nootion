@@ -50,7 +50,7 @@ describe("MCP server", () => {
   it("gives read-only tokens the reading tools only", async () => {
     const client = await connect(await token([personal], true));
     const names = (await client.listTools()).tools.map((t) => t.name);
-    const readTools = ["search", "list_spaces", "list_pages", "read_page", "list_databases", "get_database", "get_database_schema", "query_database", "download_attachment", "list_database_views", "list_database_charts"];
+    const readTools = ["search", "list_spaces", "list_pages", "read_page", "list_databases", "get_database", "get_database_schema", "query_database", "download_attachment", "list_database_views", "list_database_charts", "list_linked_database_views"];
     const writeTools = [
       "create_page",
       "capture_to_inbox",
@@ -65,6 +65,9 @@ describe("MCP server", () => {
       "create_database_view",
       "update_database_view",
       "append_database_chart",
+      "create_linked_database_view",
+      "add_linked_database_view",
+      "update_linked_database_view",
       "add_database_row",
       "update_database_row",
       "upload_attachment",
@@ -91,7 +94,7 @@ describe("MCP server", () => {
       const client = await connect(await token([personal], readOnly));
       try {
         const { tools } = await client.listTools();
-        expect(tools).toHaveLength(readOnly ? 11 : 27);
+        expect(tools).toHaveLength(readOnly ? 12 : 31);
         for (const tool of tools) checkPatterns(tool.inputSchema, tool.name);
         if (!readOnly) {
           for (const name of ["create_database_property", "update_database_property"]) {
@@ -319,6 +322,57 @@ describe("MCP server", () => {
     expect(await invoke("list_database_charts", { pageId: page.id })).toEqual([expect.objectContaining({ databaseId: db.id, viewId: table.id, kind: "bar", groupBy: group, measure: score })]);
     expect((await invoke("query_database", { databaseId: db.id })).total).toBe(2);
     expect((await call(client, "read_page", { pageId: page.id })).text).toContain("Keep this text.");
+  });
+
+  it("creates independent native linked blocks and tabs without replacing content", async () => {
+    const client = await connect(await token([personal], false));
+    const invoke = async (name: string, args: Record<string, unknown>) => {
+      const result = await call(client, name, args);
+      expect(result.error, result.text).toBe(false);
+      return result.json();
+    };
+    const db = await invoke("create_database", { spaceId: personal, title: "Publications", columns: [{ name: "Published", type: "date" }, { name: "Score", type: "number" }, { name: "Category", type: "text" }] });
+    const date = db.columns.find((p: { name: string }) => p.name === "Published").id;
+    const score = db.columns.find((p: { name: string }) => p.name === "Score").id;
+    const category = db.columns.find((p: { name: string }) => p.name === "Category").id;
+    const title = db.columns.find((p: { type: string }) => p.type === "title").name;
+    await invoke("add_database_row", { databaseId: db.id, values: { [title]: "First publication", Published: { start: "2026-11-20" }, Score: 4, Category: "A" } });
+    const page = await invoke("create_page", { spaceId: personal, title: "Dashboard", markdown: "Editorial introduction.\n\nEditorial conclusion." });
+    const source = await invoke("list_database_views", { databaseId: db.id });
+    const common = { pageId: page.id, databaseId: db.id };
+    const initial = await invoke("list_linked_database_views", { pageId: page.id });
+    const tableArgs = { ...common, linkId: "table-block", name: "Latest", type: "table", placement: { index: 1, expectedRevision: initial.revision }, config: { sorts: [{ propertyId: date, direction: "desc" }], columns: [{ propertyId: score, hidden: true }] } };
+    const table = await invoke("create_linked_database_view", tableArgs);
+    expect((await invoke("create_linked_database_view", tableArgs)).views[0].id).toBe(table.views[0].id);
+    const calendar = await invoke("create_linked_database_view", { ...common, linkId: "calendar-block", name: "Calendar", type: "calendar", config: { dateProperty: date } });
+    for (const type of ["board", "list", "gallery", "timeline"]) {
+      const args = { ...common, linkId: "table-block", requestId: "tab-" + type, name: type, type, config: type === "board" ? { groupBy: category } : type === "timeline" ? { dateProperty: date } : {} };
+      const added = await invoke("add_linked_database_view", args);
+      expect((await invoke("add_linked_database_view", args)).id).toBe(added.id);
+    }
+    await invoke("update_linked_database_view", { ...common, linkId: "table-block", viewId: table.views[0].id, config: { filters: [{ propertyId: score, operator: "gt", value: 2 }] } });
+    const discovered = await invoke("list_linked_database_views", { pageId: page.id });
+    expect(discovered.blocks).toHaveLength(2);
+    expect(discovered.blocks[0].views.map((v: { type: string }) => v.type)).toEqual(["table", "board", "list", "gallery", "timeline"]);
+    expect(discovered.blocks[0].views[0].config).toMatchObject({ sorts: tableArgs.config.sorts, columns: tableArgs.config.columns, filters: [{ propertyId: score, operator: "gt", value: 2 }] });
+    expect(discovered.blocks[1].views[0]).toEqual(calendar.views[0]);
+    expect(await invoke("list_database_views", { databaseId: db.id })).toEqual(source);
+    expect((await invoke("query_database", { databaseId: db.id })).total).toBe(1);
+    const content = (await boris.get("/api/pages/" + page.id + "/content")).json().content.content;
+    expect(content[0].content[0].text).toBe("Editorial introduction.");
+    expect(content[1].attrs.linkId).toBe("table-block");
+    expect(content[2].content[0].text).toBe("Editorial conclusion.");
+    expect((await call(client, "update_linked_database_view", { ...common, linkId: "calendar-block", viewId: table.views[0].id, name: "Wrong" })).error).toBe(true);
+    expect((await call(client, "create_linked_database_view", { ...common, linkId: "invalid", type: "calendar", config: { dateProperty: score } })).error).toBe(true);
+    expect((await call(client, "create_linked_database_view", { ...common, linkId: "stale", placement: tableArgs.placement })).error).toBe(true);
+    expect((await invoke("list_linked_database_views", { pageId: page.id })).blocks).toHaveLength(2);
+    const read = await connect(await token([personal], true));
+    expect((await call(read, "list_linked_database_views", { pageId: page.id })).json().blocks).toHaveLength(2);
+    expect((await read.listTools()).tools.map(t => t.name)).not.toContain("create_linked_database_view");
+    await boris.patch("/api/pages/" + page.id, { locked: true });
+    expect((await call(client, "update_linked_database_view", { ...common, linkId: "calendar-block", viewId: calendar.views[0].id, name: "Locked" })).error).toBe(true);
+    await read.close();
+    await client.close();
   });
 
   it("rejects invalid view and chart references and preserves token boundaries", async () => {
