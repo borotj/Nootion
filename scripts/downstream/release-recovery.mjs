@@ -13,7 +13,7 @@ function validate(release, tag, revision, id) {
   }
   return release;
 }
-export async function announceById({ api, tag, revision, content, delays = [1000, 2000, 4000, 8000],
+export async function announceById({ api, tag, revision, content, allowCreate = true, delays = [1000, 2000, 4000, 8000],
   sleep = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
   if (!/^[0-9a-f]{40}$/.test(revision) || tag !== "candidate-" + revision ||
       !Buffer.isBuffer(content) || !content.length) fail("Invalid announcement input");
@@ -50,6 +50,11 @@ export async function announceById({ api, tag, revision, content, delays = [1000
   }
   await api.verifyTag(false);
   let { release } = await discover();
+  if (!release && !allowCreate) {
+    // A previous attempt may have completed a POST whose response was lost.
+    release = await readUntil(() => api.list(), v => v === undefined ? null : match(v))
+      .catch(() => fail("Candidate creation not authorized after previous attempt"));
+  }
   if (!release) {
     await api.guard();
     let created;
