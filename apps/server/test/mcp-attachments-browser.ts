@@ -181,15 +181,16 @@ try {
   await visible("(() => { const b = " + firstLinked + "; const ids = [...b.querySelectorAll('[data-row-id]')].map(e => e.getAttribute('data-row-id')); return ids.indexOf(" + JSON.stringify(recent.id) + ") >= 0 && ids.indexOf(" + JSON.stringify(earlier.id) + ") > ids.indexOf(" + JSON.stringify(recent.id) + ") && !ids.includes(" + JSON.stringify(omitted.id) + "); })()");
   await visible("(() => { const b = " + secondLinked + "; const ids = [...b.querySelectorAll('[role=grid] [data-row]')].map(e => e.getAttribute('data-row')); return ids.includes(" + JSON.stringify(recent.id) + ") && !ids.includes(" + JSON.stringify(omitted.id) + "); })()");
   async function linkedTab(name: string) {
-    await visible("(() => { const b = " + firstLinked + "; const t = Array.from(b.querySelectorAll('[role=tab]')).find(t => t.textContent.trim() === " + JSON.stringify(name) + "); if (!t) return false; if (t.getAttribute('aria-selected') !== 'true') t.click(); return true; })()");
+    await visible("(() => { const b = " + firstLinked + "; const t = Array.from(b.querySelectorAll('[role=tab]')).find(t => t.textContent.trim() === " + JSON.stringify(name) + "); if (!t) return false; if (t.getAttribute('aria-selected') !== 'true') { t.click(); return false; } return true; })()");
   }
   async function linkedHas(selector: string) {
     await visible("!!(" + firstLinked + ").querySelector(" + JSON.stringify(selector) + ")");
+    console.log("Verified linked view selector: " + selector);
   }
   await linkedTab("By category");
   await linkedHas('section article[aria-label="Recent article"]');
   await linkedTab("Publication list");
-  await linkedHas('[role=listitem] article[aria-label="Recent article"]');
+  await linkedHas('ul li[aria-label="Recent article"]');
   await linkedTab("Publication gallery");
   await linkedHas('[data-card-size=large] article[aria-label="Recent article"]');
   await linkedTab("Publication timeline");
