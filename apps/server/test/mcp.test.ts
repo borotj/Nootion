@@ -50,7 +50,7 @@ describe("MCP server", () => {
   it("gives read-only tokens the reading tools only", async () => {
     const client = await connect(await token([personal], true));
     const names = (await client.listTools()).tools.map((t) => t.name);
-    const readTools = ["search", "list_spaces", "list_pages", "read_page", "list_databases", "get_database", "query_database"];
+    const readTools = ["search", "list_spaces", "list_pages", "read_page", "list_databases", "get_database", "query_database", "download_attachment"];
     const writeTools = [
       "create_page",
       "capture_to_inbox",
@@ -62,6 +62,7 @@ describe("MCP server", () => {
       "create_database",
       "add_database_row",
       "update_database_row",
+      "upload_attachment",
     ];
     expect(names.sort()).toEqual([...readTools].sort());
     const full = await connect(await token([personal], false));
@@ -119,6 +120,48 @@ describe("MCP server", () => {
     expect(page.text).toContain('"Statut": "À faire"');
     expect(page.text).toContain("Réf. F-12");
     expect((await call(client, "get_database", { databaseId: db.id })).json()).toMatchObject({ rowCount: 2 });
+  });
+
+  it("transfers an image through MCP and preserves the original bytes on a database row", async () => {
+    const client = await connect(await token([personal], false));
+    const db = (await call(client, "create_database", { spaceId: personal, title: "Files", columns: [{ name: "Image", type: "file" }] })).json();
+    const row = (await call(client, "add_database_row", { databaseId: db.id, values: {} })).json();
+    const bytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR9sAAAAASUVORK5CYII=", "base64");
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    const uploaded = await call(client, "upload_attachment", { pageId: row.id, filename: "pixel.png", mimeType: "image/png", data: bytes.toString("base64") });
+    expect(uploaded.error, uploaded.text).toBe(false);
+    const attachment = uploaded.json();
+    expect(attachment).toMatchObject({ filename: "pixel.png", mimeType: "image/png", size: bytes.length, sha256: digest });
+    const associated = await call(client, "update_database_row", { databaseId: db.id, rowId: row.id, values: { Image: [{ id: attachment.id, name: attachment.filename }] } });
+    expect(associated.error, associated.text).toBe(false);
+    const native = await boris.get(`/api/attachments/${attachment.id}`);
+    expect(native.headers["content-type"]).toBe("image/png");
+    expect(native.rawPayload).toEqual(bytes);
+    const read = await connect(await token([personal], true));
+    const retrieved = await call(read, "download_attachment", { attachmentId: attachment.id });
+    expect(retrieved.error, retrieved.text).toBe(false);
+    expect(retrieved.json()).toMatchObject({ data: bytes.toString("base64"), sha256: digest, total: bytes.length, nextOffset: null });
+    const partial = (await call(read, "download_attachment", { attachmentId: attachment.id, offset: 2, length: 5 })).json();
+    expect(partial).toMatchObject({ data: bytes.subarray(2, 7).toString("base64"), nextOffset: 7 });
+    const queried = (await call(read, "query_database", { databaseId: db.id })).json();
+    expect(queried.rows[0].values.Image).toEqual(["pixel.png"]);
+  });
+
+  it("rejects invalid attachment inputs and cross-space access", async () => {
+    const local = await boris.createPage(personal, "Local");
+    const remote = await boris.createPage(team, "Remote");
+    const all = await connect(await token([personal, team], false));
+    const client = await connect(await token([personal], false));
+    const args = { filename: "note.txt", mimeType: "text/plain", data: Buffer.from("synthetic").toString("base64") };
+    const outside = (await call(all, "upload_attachment", { ...args, pageId: remote })).json();
+    expect((await call(client, "download_attachment", { attachmentId: outside.id })).error).toBe(true);
+    expect((await call(client, "upload_attachment", { ...args, pageId: remote })).error).toBe(true);
+    expect((await call(client, "upload_attachment", { ...args, pageId: local, data: "not base64!" })).error).toBe(true);
+    expect((await call(client, "upload_attachment", { ...args, pageId: local, filename: "../note.txt" })).error).toBe(true);
+    expect((await call(client, "upload_attachment", { ...args, pageId: local, mimeType: "image/png" })).error).toBe(true);
+    expect((await call(client, "upload_attachment", { ...args, pageId: local, data: Buffer.alloc(1024 * 1024 + 1, 65).toString("base64") })).error).toBe(true);
+    const readonly = await connect(await token([personal], true));
+    expect((await readonly.listTools()).tools.map(t => t.name)).not.toContain("upload_attachment");
   });
 
   it("reports API errors to the agent", async () => {
