@@ -88,7 +88,7 @@ jobs:
           PURPOSE: ${{ inputs.purpose }}
           REQUESTED: ${{ inputs.expected_sha }}
         run: node scripts/downstream/candidate-policy.mjs
-      - run: node --test scripts/downstream/candidate-policy.test.mjs scripts/downstream/registry-manifest.test.mjs scripts/downstream/candidate-announcement.test.mjs
+      - run: node --test scripts/downstream/candidate-policy.test.mjs scripts/downstream/registry-manifest.test.mjs scripts/downstream/candidate-announcement.test.mjs scripts/downstream/release-recovery.test.mjs scripts/downstream/restricted-envelope.test.mjs
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm lint
@@ -384,3 +384,64 @@ jobs:
           echo "$IMAGE_DIGEST" | grep -Eq '^sha256:[0-9a-f]{64}$'
           gh attestation verify "oci://ghcr.io/borotj/nootion@$IMAGE_DIGEST" --repo borotj/Nootion --signer-workflow borotj/Nootion/.github/workflows/ci.yml --source-ref refs/heads/develop --source-digest "$REVISION"
           node scripts/downstream/candidate-announcement.mjs
+
+  # Shadow only: existing test/container requirements and v1 publication policy remain unchanged.
+  pr-fast-shadow:
+    if: github.event_name == 'pull_request' && github.base_ref == 'develop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact PR head and base
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          git cat-file -e "$BASE_SHA^{commit}"
+          git merge-base --is-ancestor "$BASE_SHA" "$HEAD_SHA"
+          echo "Shadow validation only; full test and container remain mandatory." >> "$GITHUB_STEP_SUMMARY"
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: node --test scripts/downstream/*.test.mjs
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm i18n:check
+      - name: Required PDF and OCR test tools
+        timeout-minutes: 10
+        uses: ./.github/actions/apt-install
+        with:
+          packages: poppler-utils tesseract-ocr tesseract-ocr-fra tesseract-ocr-eng
+      - name: Security and native authorization regression subset
+        run: pnpm --filter @nootion/server exec vitest run test/auth.test.ts test/security.test.ts test/permissions.test.ts test/guests.test.ts test/groups.test.ts test/locks.test.ts test/public-link-protection.test.ts test/net.test.ts test/mcp.test.ts test/dashboard-blocks.test.ts test/linked-views.test.ts
+      - run: pnpm --filter @nootion/web test
+
+  pr-gate:
+    if: always() && github.event_name == 'pull_request' && github.base_ref == 'develop'
+    needs: [pr-fast-shadow, test, container]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      contents: read
+    steps:
+      - name: Require all shadow and existing full checks
+        env:
+          FAST_RESULT: ${{ needs.pr-fast-shadow.result }}
+          TEST_RESULT: ${{ needs.test.result }}
+          CONTAINER_RESULT: ${{ needs.container.result }}
+        run: |
+          set -eu
+          test "$FAST_RESULT" = success
+          test "$TEST_RESULT" = success
+          test "$CONTAINER_RESULT" = success
