@@ -169,7 +169,7 @@ describe("MCP server", () => {
       const client = await connect(await token([personal], readOnly));
       try {
         const { tools } = await client.listTools();
-        expect(tools).toHaveLength(readOnly ? 13 : 34);
+        expect(tools).toHaveLength(readOnly ? 14 : 36);
         for (const tool of tools) checkPatterns(tool.inputSchema, tool.name);
         if (!readOnly) {
           for (const name of ["create_database_property", "update_database_property"]) {
