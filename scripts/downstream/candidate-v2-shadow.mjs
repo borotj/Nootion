@@ -1,0 +1,120 @@
+// Read-only preparation and verification. Deliberately no publication side effects.
+import { execFileSync } from 'node:child_process';
+import { readFileSync, existsSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import { canonicalHash, envelopePayloadHash, checkControl, evaluatePreparedGate } from './candidate-v2-gate.mjs';
+import { githubEvidenceAdapter, readGitTree, protectedTreeFingerprint, readMergeChain, readDecisions, readRevocations, verifyIntegrationHistory } from './restricted-live-evidence.mjs';
+import { gitSemanticEvidence } from './semantic-classifier.mjs';
+import { normalizeRuntimeEvidence } from './runtime-evidence.mjs';
+const repository='borotj/Nootion';
+const prefix='docs/downstream/';
+const controlPath=prefix+'candidate-delivery.json', envelopePath=prefix+'restricted-envelope.json';
+const sha=v=>typeof v==='string'&&/^[0-9a-f]{40}$/.test(v);
+const need=(ok,message)=>{if(!ok)throw Error(message);};
+const git=(...args)=>execFileSync('git',args,{encoding:'utf8',timeout:15000,maxBuffer:16*1024*1024});
+const json=p=>JSON.parse(readFileSync(p,'utf8'));
+const at=(rev,p)=>JSON.parse(git('show',rev+':'+p));
+const treeAt=rev=>git('show','-s','--format=%T',rev).trim();
+const ownerMatch=(a,b)=>a&&b&&a.id===b.id&&a.login===b.login;
+export function policyFingerprint(entries){
+  const paths=entries.filter(e=>e.path.startsWith('scripts/downstream/')||e.path.startsWith('.github/')||
+    e.path.startsWith(prefix)&&![controlPath,envelopePath].includes(e.path));
+  need(paths.length>0,'Missing policy files');
+  return canonicalHash(paths.map(e=>[e.path,e.mode,e.type,e.oid]).sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0));
+}
+export function riskFingerprint(review){
+  need(review.status==='approved'&&Array.isArray(review.blockers)&&review.blockers.length===0&&
+    review.scope==='restricted-test-candidate-only'&&review.expires_at==='2026-12-14T00:00:00Z'&&
+    Array.isArray(review.accepted_residual_risks)&&review.accepted_residual_risks.length===3,'Risk record changed or blocked');
+  return canonicalHash({scope:review.scope,expires_at:review.expires_at,accepted_residual_risks:review.accepted_residual_risks});
+}
+export function readRuntime(dir,source,upstream){
+  const read=name=>readFileSync(dir+'/'+name,'utf8');
+  const actual=normalizeRuntimeEvidence({imageText:read('image.txt'),runtimeText:read('runtime.txt'),scan:JSON.parse(read('trivy.json')),source,upstream});
+  need(canonicalHash(actual)===canonicalHash(JSON.parse(read('normalized.json'))),'Normalized evidence differs from raw evidence');
+  return actual;
+}
+function ghApi(path,token){
+  return JSON.parse(execFileSync('gh',['api',path],{encoding:'utf8',timeout:15000,maxBuffer:16*1024*1024,env:{...process.env,GH_TOKEN:token}}));
+}
+export function collectVendorEvidence(watch,token,now=Date.now()){
+  const get=path=>ghApi(path,token);
+  const release=get('repos/btronquo/Nootion/releases/latest');
+  need(typeof release.tag_name==='string'&&/^v\d+\.\d+\.\d+$/.test(release.tag_name)&&!release.draft&&!release.prerelease,'Invalid upstream release');
+  let target=get('repos/btronquo/Nootion/git/ref/tags/'+release.tag_name).object;
+  for(let n=0;target?.type==='tag'&&n<5;n++)target=get('repos/btronquo/Nootion/git/tags/'+target.sha).object;
+  need(target?.type==='commit'&&sha(target.sha),'Unresolved upstream revision');
+  const branches=[];
+  for(let page=1;page<=20;page++){
+    const batch=get('repos/alpinelinux/aports/branches?per_page=100&page='+page);
+    need(Array.isArray(batch),'Invalid vendor branch response');
+    branches.push(...batch.map(b=>b.name));
+    if(batch.length<100)break;
+    need(page<20,'Vendor branch listing truncated');
+  }
+  const stable=branches.filter(b=>/^\d+\.\d+-stable$/.test(b)).sort((a,b)=>{
+    const x=a.split(/[.-]/).map(Number),y=b.split(/[.-]/).map(Number);
+    return x[0]-y[0]||x[1]-y[1];
+  }).at(-1);
+  need(stable,'No vendor stable branch');
+  const recipes=watch.recipes.map(r=>({path:r.path,blob_sha:get('repos/alpinelinux/aports/contents/'+r.path+'?ref='+encodeURIComponent(stable)).sha}));
+  return {complete:true,checked_at:now,upstream:target.sha,alpine_ref:stable,recipes,tesseract_latest:get('repos/tesseract-ocr/tesseract/releases/latest').tag_name};
+}
+function activationMerge(anchor,revision){
+  git('merge-base','--is-ancestor',anchor,revision);
+  const chain=git('rev-list','--first-parent','--reverse',anchor+'..'+revision).trim().split('\n').filter(Boolean);
+  need(chain.length>0&&chain.length<=101&&chain.every(sha),'Missing or excessive activation history');
+  const first=chain[0],parents=git('show','-s','--format=%P',first).trim().split(' ');
+  need(parents.length===2&&parents[0]===anchor,'Activation is not a two-parent integration');
+  return {chain,change:{sha:first,parents,tree:treeAt(first),headTree:treeAt(parents[1]),
+    paths:git('diff','--name-only','--no-renames','-z',anchor,first).split('\0').filter(Boolean),
+    protectedHash:protectedTreeFingerprint(readGitTree(first))}};
+}
+export function inspectReference({revision,dir}){
+  need(sha(revision)&&git('rev-parse','HEAD').trim()===revision,'Wrong checked out revision');
+  const baseline=json(prefix+'baseline.json'), review=json(prefix+'security-review.json'), entries=readGitTree(revision);
+  const evidence=readRuntime(dir,revision,baseline.stable_revision);
+  const control=json(controlPath), record=existsSync(envelopePath)?json(envelopePath):null;
+  need(checkControl(control,record)==='v1','Shadow inspection refuses active v2');
+  return {status:'reference-only-not-approved-envelope',source:revision,upstream:baseline.stable_revision,
+    protected_hash:protectedTreeFingerprint(entries),policy_hash:policyFingerprint(entries),
+    risk_hash:riskFingerprint(review),runtime_hash:evidence.runtime_sha256,image_id:evidence.image_id};
+}
+export function evaluateLiveV2({revision,dir,token,runId,phase,imageDigest,manifest,now=Date.now()}){
+  need(sha(revision)&&git('rev-parse','HEAD').trim()===revision,'Wrong checked out revision');
+  const control=json(controlPath),record=existsSync(envelopePath)?json(envelopePath):null;
+  if(checkControl(control,record)==='v1')return {eligible:false,reason:'v2 is not active'};
+  // The committed record never includes its own approval comment ID; derive it from a unique exact owner decision.
+  need(!Object.hasOwn(record,'decision_id'),'Activation record must not contain self-referential approval ID');
+  const api=githubEvidenceAdapter(token), owner=api.owner(), envelopeHash=envelopePayloadHash(record);
+  const comments=api.issueComments(6);
+  const approvals=readDecisions(comments,owner).filter(d=>d.action==='activate'&&d.envelope_id===record.id&&d.envelope_hash===envelopeHash);
+  need(approvals.length===1,'Missing or ambiguous activation approval');
+  const approval=approvals[0],envelope={...record,decision_id:approval.id};
+  const activation=activationMerge(envelope.anchor,revision);
+  const matches=api.mergedPrs(activation.change.sha).filter(p=>p.merge_commit_sha===activation.change.sha);
+  need(matches.length===1,'Ambiguous activation PR');
+  const pr=api.pr(matches[0].number);
+  const chain=readMergeChain(activation.change.sha,revision);
+  const controls=activation.chain.map(s=>at(s,controlPath));
+  // Control changes after activation are not ordinary; revocation history is still inspected first.
+  const baseline=json(prefix+'baseline.json'),entries=readGitTree(revision), review=json(prefix+'security-review.json');
+  const evidence=readRuntime(dir,revision,baseline.stable_revision);
+  const current={source:revision,current_head:api.head(),upstream:baseline.stable_revision,
+    protected_hash:protectedTreeFingerprint(entries),policy_hash:policyFingerprint(entries),risk_hash:riskFingerprint(review),
+    runtime_hash:evidence.runtime_sha256,envelope_hash:envelopeHash};
+  const decisions=verifyIntegrationHistory({api,chain,owner,envelope,envelopeHash,protectedHash:envelope.protected_hash,
+    semanticEvidence:m=>gitSemanticEvidence(m.parents[0],m.parents[1])});
+  const run=api.run(runId),jobs=api.jobs(runId,run.run_attempt),watch=json(prefix+'security-watch.json');
+  const vendor=collectVendorEvidence(watch,token,now);
+  const result=evaluatePreparedGate({control,envelope,current,owner,approval,revocations:readRevocations(comments,owner),
+    controls,activation:{change:activation.change,pr},run,jobs,phase,watch,vendor,now,decision:decisions.at(-1),
+    integrated:chain.at(-1),imageDigest,runId,manifest});
+  need(api.head()===revision&&ownerMatch(api.owner(),owner),'Live state changed during verification');
+  return result;
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
+  const [command,revision,dir]=process.argv.slice(2);
+  need(command==='inspect','Only reference inspection is enabled in the current workflow');
+  console.log(JSON.stringify(inspectReference({revision,dir}),null,2));
+}

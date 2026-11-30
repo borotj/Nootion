@@ -88,7 +88,7 @@ jobs:
           PURPOSE: ${{ inputs.purpose }}
           REQUESTED: ${{ inputs.expected_sha }}
         run: node scripts/downstream/candidate-policy.mjs
-      - run: node --test scripts/downstream/candidate-policy.test.mjs scripts/downstream/registry-manifest.test.mjs scripts/downstream/candidate-announcement.test.mjs scripts/downstream/release-recovery.test.mjs scripts/downstream/restricted-envelope.test.mjs scripts/downstream/runtime-evidence.test.mjs scripts/downstream/restricted-live-evidence.test.mjs
+      - run: node --test scripts/downstream/candidate-policy.test.mjs scripts/downstream/registry-manifest.test.mjs scripts/downstream/candidate-announcement.test.mjs scripts/downstream/release-recovery.test.mjs scripts/downstream/restricted-envelope.test.mjs scripts/downstream/runtime-evidence.test.mjs scripts/downstream/restricted-live-evidence.test.mjs scripts/downstream/candidate-v2-gate.test.mjs
       - run: pnpm install --frozen-lockfile
       - run: node --test scripts/downstream/semantic-classifier.postinstall.mjs
       - run: pnpm typecheck
@@ -224,6 +224,11 @@ jobs:
         run: |
           set -eu
           node scripts/downstream/runtime-evidence.mjs security-evidence "$(git rev-parse HEAD)" "$(jq -er .stable_revision docs/downstream/baseline.json)" > security-evidence/normalized.json
+      - name: Inspect prepared v2 evidence without activating
+        if: steps.scan.outcome == 'success'
+        run: |
+          set -eu
+          node scripts/downstream/candidate-v2-shadow.mjs inspect "$(git rev-parse HEAD)" security-evidence > security-evidence/v2-reference.json
       - name: Preserve security review evidence
         if: always() && (steps.scan.outcome == 'success' || steps.scan.outcome == 'failure')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

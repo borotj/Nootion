@@ -42,6 +42,10 @@ function main(env) {
   if (!candidateRequest(env)) { output("eligible", "false"); return; }
   const git = (...args) => execFileSync("git", args, { encoding: "utf8" });
   try {
+    const control = JSON.parse(readFileSync("docs/downstream/candidate-delivery.json", "utf8"));
+    if (control.schema_version !== 2 || control.mode !== "v1" || control.envelope !== null) {
+      throw new Error("V2 activation requires a separate reviewed implementation; publication disabled.");
+    }
     const review = JSON.parse(readFileSync("docs/downstream/security-review.json", "utf8"));
     const baseline = JSON.parse(readFileSync("docs/downstream/baseline.json", "utf8"));
     if (!sha.test(review.reviewed_source ?? "") || git("rev-parse", "HEAD").trim() !== env.GITHUB_SHA) {
