@@ -87,6 +87,10 @@ jobs:
         with:
           packages: poppler-utils tesseract-ocr tesseract-ocr-fra tesseract-ocr-eng
       - run: node --test scripts/downstream/sync-upstream.test.mjs
+      - name: Verify live upstream release discovery (read-only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/downstream/sync-upstream.mjs --check-release
       - run: pnpm test
       - run: pnpm build
       - name: Verify MCP persistence and native browser rendering

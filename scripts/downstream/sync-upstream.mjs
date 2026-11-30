@@ -79,14 +79,28 @@ function report(message) {
   }
 }
 
+export function verifyCandidatePaths(paths) {
+  guardPaths(paths.filter(p => p !== BASELINE && p !== REVIEW));
+}
+
 function verifyCandidate(plan, candidate, develop) {
   if (!shaPattern.test(candidate) || !ancestor(plan.revision, candidate)) throw new SyncError("Existing synchronization branch does not contain the resolved upstream revision.");
+  if (!ancestor(develop, candidate)) throw new SyncError("Synchronization branch is behind develop; update it through a reviewed merge before revalidation.");
   const recorded = JSON.parse(git("show", candidate + ":" + BASELINE));
   const review = JSON.parse(git("show", candidate + ":" + REVIEW));
   if (recorded.stable_tag !== plan.tag || recorded.stable_revision !== plan.revision || review.status !== "open" || !Array.isArray(review.blockers) || !review.blockers.length) {
     throw new SyncError("Existing synchronization branch has incompatible baseline or review state.");
   }
-  if (git("diff", "--name-only", develop, candidate, "--", ".github/")) throw new SyncError("Existing branch differs in workflow definitions; review manually.");
+  verifyCandidatePaths(git("diff", "--name-only", "--no-renames", "-z", develop, candidate).split("\0").filter(Boolean));
+}
+
+function discoverRelease(baseline) {
+  const release = api("repos/" + UPSTREAM + "/releases/latest");
+  stableVersion(release.tag_name);
+  if (release.draft !== false || release.prerelease !== false) throw new SyncError("Latest release is not stable.");
+  git("fetch", "--no-tags", "--no-recurse-submodules", "https://github.com/" + UPSTREAM + ".git", "refs/tags/" + release.tag_name);
+  const revision = git("rev-parse", "FETCH_HEAD^{commit}");
+  return { release, revision, plan: planRelease(baseline, release, revision) };
 }
 
 function synchronize() {
@@ -100,13 +114,9 @@ function synchronize() {
   let tag;
   try {
     const baseline = readJson(BASELINE);
-    const release = api("repos/" + UPSTREAM + "/releases/latest");
-    stableVersion(release.tag_name);
+    const discovered = discoverRelease(baseline);
+    const { release, revision, plan } = discovered;
     tag = release.tag_name;
-    if (release.draft !== false || release.prerelease !== false) throw new SyncError("Latest release is not stable.");
-    git("fetch", "--no-tags", "--no-recurse-submodules", "https://github.com/" + UPSTREAM + ".git", "refs/tags/" + tag);
-    const revision = git("rev-parse", "FETCH_HEAD^{commit}");
-    const plan = planRelease(baseline, release, revision);
     if (plan.kind === "current") { report("No new stable upstream release: " + tag + " (" + revision + ")."); return; }
     if (!ancestor(baseline.stable_revision, develop) || !ancestor(baseline.stable_revision, revision)) throw new SyncError("Upstream stable history diverged from the recorded baseline.");
 
@@ -162,4 +172,11 @@ function synchronize() {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) synchronize();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if (process.argv[2] === "--check-release") {
+    const { release, revision, plan } = discoverRelease(readJson(BASELINE));
+    report("Read-only upstream discovery: " + release.tag_name + " (" + revision + "), " + plan.kind + ".");
+  } else {
+    synchronize();
+  }
+}

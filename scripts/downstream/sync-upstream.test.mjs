@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { planRelease, guardPaths, ciDisposition, mergeCandidate, nextReview } from "./sync-upstream.mjs";
+import { planRelease, guardPaths, ciDisposition, mergeCandidate, nextReview, verifyCandidatePaths } from "./sync-upstream.mjs";
 
 const old = "a".repeat(40);
 const next = "b".repeat(40);
@@ -25,6 +25,13 @@ test("downstream delivery and governance paths cannot be changed by automatic in
   assert.doesNotThrow(() => guardPaths(["apps/web/src/App.tsx", "pnpm-lock.yaml"]));
   for (const file of [".github/workflows/ci.yml", ".github/actions/apt-install/action.yml", "docker/Dockerfile", "AGENTS.md", "docs/downstream/security-review.json", "scripts/downstream/sync-upstream.mjs", "LICENSE"]) {
     assert.throws(() => guardPaths([file]));
+  }
+});
+
+test("existing candidates may change only the two generated metadata files among protected paths", () => {
+  assert.doesNotThrow(() => verifyCandidatePaths(["docs/downstream/baseline.json", "docs/downstream/security-review.json", "apps/server/src/mcp.ts"]));
+  for (const file of [".github/workflows/ci.yml", "docker/Dockerfile", "scripts/downstream/sync-upstream.mjs", "docs/downstream/RELEASE.md"]) {
+    assert.throws(() => verifyCandidatePaths([file, "docs/downstream/baseline.json"]));
   }
 });
 
