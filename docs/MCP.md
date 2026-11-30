@@ -55,6 +55,7 @@ Agents that only know OAuth connect as Claude does above.
 | `read_page` | A page as Markdown, with its place in the tree; for a database row, its cell values too. |
 | `list_databases`, `get_database` | Databases, and a database's columns, select options and views. |
 | `get_database_schema` | Property IDs, types, positions and native configuration, without row values (downstream). |
+| `list_database_views`, `list_database_charts` | Reads native view configuration and top-level charts on a page (downstream). |
 | `query_database` | Rows filtered and sorted, with their values by column name. |
 | `create_page` | A new page, with its content in Markdown. |
 | `capture_to_inbox` | Drops a quick note in your inbox, to file later. |
@@ -62,6 +63,8 @@ Agents that only know OAuth connect as Claude does above.
 | `update_page`, `move_page`, `trash_page` | Renames, moves, or moves to the trash (from which you can restore it). |
 | `create_database` | A new database with the columns asked for. |
 | `create_database_property`, `update_database_property` | Creates typed properties, including two-way relations, rollups and formulas; renames or updates safe settings (downstream). |
+| `create_database_view`, `update_database_view` | Creates and configures ordinary database views (downstream). |
+| `append_database_chart` | Appends a native dynamic chart to an authorized page (downstream). |
 | `add_database_row`, `update_database_row` | Adds a row (with its page content), or changes cells. |
 
 With read-only access, an agent only gets the reading tools. It acts as you: it can't reach what you can't, and its
@@ -73,6 +76,12 @@ links, your account or the administration.
 Use `get_database_schema` to obtain stable property IDs. Create properties with `databaseId`, `name`, `type`, optional `config`, and optional `twoWay` for relations. For example, a formula uses `config: { "expression": "prop(\"Score\") * 2" }`; a rollup uses the relation and target property IDs and `rollupFunction` (e.g. `sum`). Two-way relations return the reciprocal property ID in the native configuration.
 
 Use `update_database_property` with `databaseId`, `propertyId`, and a new `name` or supported configuration fields. Existing settings are preserved when omitted. Deletion, type conversion, relation retargeting and option removal are not exposed. Read back the schema before retrying a creation; no atomic idempotency guarantee is provided. Native roles, token scopes, structure locks and API validation still apply.
+
+### Downstream views and charts
+
+Use `list_database_views` to read saved configuration. `create_database_view` creates a named table, board, list, gallery, calendar or timeline; configure it separately with `update_database_view` using its ID and a partial `config` (filters, sorts, grouping, columns, calculations, layout). Supplied arrays replace the previous array; omitted settings are preserved. Use stable property IDs from `get_database_schema`. Creation and update are separate native writes. Linked-view creation and view deletion are not exposed.
+
+`append_database_chart` adds a dynamic native chart to a page without replacing its existing content: `pageId`, `databaseId`, optional `viewId`, `kind` (bar, column, line, donut), optional `groupBy` property ID, and `measure` (count or numeric property ID). `list_database_charts` reads accessible top-level chart configurations. Editing existing charts, other widget types and linked dashboard views are not exposed.
 
 ## Keeping an eye on agents
 
