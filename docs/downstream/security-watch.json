@@ -1,0 +1,14 @@
+{
+  "alpine_ref": "3.24-stable",
+  "recipes": [
+    {
+      "path": "community/tesseract-ocr/APKBUILD",
+      "blob_sha": "5271aef85089103052ed775b550bc39ca2aa407c"
+    },
+    {
+      "path": "main/sqlite/APKBUILD",
+      "blob_sha": "715a0c42b11a70c0e9be931482daae8f6debb310"
+    }
+  ],
+  "tesseract_latest": "5.5.5"
+}

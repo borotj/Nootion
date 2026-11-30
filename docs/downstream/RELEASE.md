@@ -11,8 +11,7 @@ Do not create main from a mutable upstream ref or pretend it already exists.
 
 Use distinct downstream release identifiers, e.g. 4.3.1-downstream.1, and tags downstream-v4.3.1-1
 only after the owner approves the stable release procedure. Keep upstream tags and version metadata intact.
-Candidate images are identified by full downstream commit SHA, never by latest, and consumers must use
-the verified registry digest rather than rely on a mutable tag. No upstream registry writes.
+Candidate images are identified by full downstream commit SHA, never by latest. Consumers must use the verified registry digest rather than rely on tags. No upstream registry writes. Keep develop as the default branch so scheduled monitoring runs against downstream workflows.
 
 ## Candidate delivery
 
@@ -36,10 +35,7 @@ Do not claim a public package until its visibility and digest have actually been
 
 ## Administration gate
 
-Before merge, owner must enable fork Actions if needed, require the CI test and container checks on develop
-and future main, prevent direct/force pushes and require review. At bootstrap branch listing showed develop
-unprotected, rulesets empty and the protection endpoint returned 403. The integration cannot administer
-these settings. Before publication, verify GHCR package visibility and review the candidate workflow permissions.
+The active develop ruleset requires PRs, up-to-date test and container checks, prevents force pushes and deletion, and has no bypass actors. It currently requires zero approving reviews; owner approval must therefore be recorded explicitly. Do not equate branch protection with independent review. The owner administers repository settings. Future main must have equivalent or stronger protection before a release PR is merged. Before publication, verify GHCR package visibility and review the candidate workflow permissions.
 A first GHCR package can be private; the owner may need to make it public. Never add personal registry tokens
 or deployment credentials. The owner authorizes the restricted candidate policy and any renewed risk acceptance; stable releases require explicit individual authorization. Issue #6 owns automated synchronization and candidate publication.
 
@@ -48,3 +44,53 @@ or deployment credentials. The owner authorizes the restricted candidate policy 
 The upstream synchronization workflow detects stable release tags from the upstream releases API and resolves the tag to a commit. It serializes attempts, creates or reuses `sync/upstream-vX.Y.Z`, opens one PR to develop and dispatches read-only exact-SHA validation once per candidate revision, independently of any approval-required PR workflow. The repository token cannot trigger ordinary push CI; workflow_dispatch is the documented exception. A moved tag, history divergence, stale candidate branch, conflict, protected-path change, failed CI or permission error stops the attempt and reports an actionable issue. It never merges or publishes. GitHub's repository setting allowing Actions to create pull requests must be enabled for unattended PR creation; the workflow uses only its repository-scoped token, including actions:write for validation dispatch. No personal token or deployment credentials are used. CI also exercises real upstream release/tag discovery with read-only permissions.
 
 Every new upstream candidate resets independent security approval, retaining previous blockers. A maintainer reviews the actual package inventory, vendor advisories, upstream changes and any redundant downstream patch before approving a merge or publication. The post-merge CI and restricted candidate gate still apply. The scheduled synchronization workflow cannot merge or publish; only eligible owner integration pushes or explicit publication retries can publish. Use the GitHub Actions workflow's manual dispatch on develop to retry after a permission or discovery failure; fix an existing candidate on its own branch after review rather than recreating or force-pushing it. Registry publication/recovery must be verified separately, without weakening security gates.
+
+## Release channels and discovery
+
+| Channel | GitHub release / Git tag | GHCR tag | Meaning |
+| --- | --- | --- | --- |
+| Candidate | Prerelease / candidate-<full SHA> | sha-<full SHA> | Exact tested restricted candidate; not stable |
+| Integration alias | None | develop (reserved; not currently published) | Optional convenience pointer to newest eligible candidate, never a trust anchor |
+| Stable | Non-prerelease / downstream-vX.Y.Z-N | X.Y.Z-downstream.N | Owner-approved stable downstream version |
+| Stable alias | Latest stable GitHub Release | latest (reserved until stable promotion is approved) | Convenience only, never a candidate |
+
+The stable version identifier is namespaced from upstream, and the explicit release channel, not SemVer prerelease ordering, defines its stability. Never move a source or version tag to a different digest. GHCR tags are technically mutable, so consumers must independently verify a digest. A retry may reuse an existing SHA tag only if the remote manifest config matches the same scanned image; a different image or an ambiguous registry response fails closed. Never rebuild a different image to overwrite a previously published SHA tag.
+
+Candidate publication and announcement require the exact reviewed develop head to remain current. A superseded or revoked run cannot proceed when the head check detects the change; the consumer still rechecks live approval. Candidate announcement is a separate step after successful registry publication and attestation. It creates a draft prerelease, uploads candidate.json once, and makes the prerelease public only after the metadata is complete. It never sets Latest. A partial push, attestation failure, incomplete draft, failed run, or expired approval is not an eligible announcement. A retry must reuse the exact verified image and matching manifest; recover mismatches by owner review, not tag or asset replacement. Existing candidates predating the announcement mechanism require an explicitly reviewed backfill, not a rebuild or invented release.
+
+The develop and latest aliases are deliberately reserved until a reviewed promotion implementation can verify exact digest equality and prevent stale publication races. Stable promotion requires a separate owner-approved implementation and a complete security clearance, protected main release PR, exact revision CI and verified provenance. It must not reuse restricted approval or automatically promote a candidate. Prefer promotion of the exact approved tested image by digest; if the release source changes, build and test that exact revision. Publish stable release metadata only after all image and provenance checks succeed.
+
+## Consumer contract
+
+Discover candidate prereleases using the public GitHub releases collection (paginate; ignore drafts) and download the single candidate.json asset. Schema version 1 includes channel, source_sha, upstream_sha, image, digest, platform, security scope and expiry, reviewed_source, inventory_sha256, evidence_run and workflow_run. The manifest is a discovery record, not an authorization or trust root.
+
+For each candidate, require all of the following:
+
+1. Candidate tag and Git ref resolve to source_sha; channel is candidate; the release is a prerelease, not a draft. Reject unknown schema versions and malformed data.
+2. The package is ghcr.io/borotj/nootion, platform linux/amd64, and the immutable digest is sha256 followed by 64 lowercase hex characters.
+3. The linked CI run is completed successfully on that exact source and its test, container, publish and announce jobs succeeded. Check the trusted repository and workflow, not just the release description.
+4. Independently pull by digest and verify GitHub build provenance for borotj/Nootion, the CI workflow, refs/heads/develop and source_sha. Check OCI source/revision/upstream labels and the expected platform. Do not infer proof from a tag.
+5. The current reviewed security scope explicitly allows restricted testing, has no blockers, matches the source/inventory, and has not expired. Recheck current security/revocation evidence before use; a historical manifest is not standing approval. Reject unavailable or inconsistent evidence, even if an image still exists.
+6. Compare immutable digests with the last accepted digest; report a new eligible image to the integrator. Never deploy from this discovery process. Only the integrator can authorize a change, manage backups, health tests, rollback and credentials.
+
+Example verification commands (replace placeholders with verified manifest values):
+
+    docker pull ghcr.io/borotj/nootion@sha256:<digest>
+    gh attestation verify oci://ghcr.io/borotj/nootion@sha256:<digest> --repo borotj/Nootion --signer-workflow borotj/Nootion/.github/workflows/ci.yml --source-ref refs/heads/develop --source-digest <source_sha>
+
+A consumer that follows only /releases/latest must not see a candidate. The future stable contract uses a single release.json asset (schema version 1, channel stable, version, tag, source_sha, upstream_sha, image, digest, platform, security and workflow_run). Require a published non-prerelease with an owner-approved downstream version, matching Git tag, exact protected-main CI, stable-scope security clearance and independently verified main-release provenance. The stable manifest and alias-promotion implementation require separate owner approval; no stable discovery exists yet. Never use a container restart/update agent to bypass approval.
+
+## Main bootstrap (owner gate)
+
+The recorded stable base is 7776d1127c10c9c2c2d2de1b9f5a5eddba251fa2. Main does not exist. Do not create it before the owner explicitly approves the following procedure:
+
+1. Inspect legacy workflows at the baseline. Disable upstream Pages and Desktop publication paths in repository Actions settings; prevent legacy CI/tag publication and unintended Actions execution during ref creation. Do not create upstream-style release tags. Verify no workflow can deploy or publish from the baseline.
+2. Create main at the immutable stable base, keeping develop the default. Configure an active main ruleset requiring PRs, strict test and container checks, no deletion/force push or bypass; record the owner review mechanism. If creation-time status checks cannot exist on the upstream base, create the ref in the controlled maintenance window before enforcing the rules, with no release activity until enforcement is verified.
+3. Re-enable only the reviewed downstream validation workflow as needed. Open a release PR from a reviewed downstream revision, verify exact-SHA downstream CI and owner approval, preserve history. No release tag, registry promotion or deployment during bootstrap.
+4. Verify the resulting main ref and ruleset independently. Retain the default develop branch for scheduled workflows. If the legacy workflow risks cannot be isolated safely, stop and obtain approval for an alternative bootstrap directly at a reviewed downstream source.
+
+## Ongoing security monitoring
+
+Scheduled upstream discovery remains read-only with respect to release/publication. A separate daily security watch compares reviewed Alpine stable recipes, the newest stable branch and upstream OCR release metadata, and fails on changes, blocked approval or expiry within three days. A weekly read-only CI rebuild exercises mutable distribution packages, checks runtime inventory drift and runs the same strict scanner; it cannot publish. Dependabot tracks npm, Actions and pinned Docker base updates. Owner review must reconcile vendor advisories and support windows (including Alpine community), SQLite system versus embedded copies, OCR and bundled libraries, and review runtime inventory drift. Monitoring detects change; it never grants risk acceptance. Refresh the watch baselines only after review.
+
+Security watch or CI failure requires maintainer investigation; retain the run link on #6. No new upstream release is required to exercise monitoring. Full live sync PR creation, dispatch and failure recovery remain acceptance evidence, not assumed from unit tests. CI artifacts may expire; retain durable run, digest, inventory hash and attestation links in the owning issue, without publishing private evidence.

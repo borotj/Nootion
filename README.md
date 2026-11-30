@@ -2,7 +2,7 @@
 
 # Nootion
 
-> Independent downstream fork for native MCP extensions. See [downstream governance](docs/downstream/GOVERNANCE.md) and [release policy](docs/downstream/RELEASE.md). The upstream badges, installation instructions and signing policy below describe the original project, not downstream builds. No downstream candidate is certified yet.
+> Independent AGPL-3.0 downstream fork of [Nootion](https://github.com/btronquo/Nootion), extending the native MCP server. See [MCP tools](docs/MCP.md), [governance](docs/downstream/GOVERNANCE.md), and the [release and consumer policy](docs/downstream/RELEASE.md). The upstream badges and feature overview below describe the original project. Downstream images are linux/amd64 restricted test candidates only; no stable downstream release or production clearance exists. See [downstream releases](https://github.com/borotj/Nootion/releases) and [security review](docs/downstream/SECURITY-REVIEW.md).
 
 **Your pages, wikis and real databases, on your own server.**<br>
 An open-source, self-hosted workspace that fits in a single Docker container.
@@ -19,7 +19,7 @@ An open-source, self-hosted workspace that fits in a single Docker container.
 [![Self-hosted](https://img.shields.io/badge/self--hosted-no%20telemetry-success)](#why-nootion)
 [![Node.js 22](https://img.shields.io/badge/node-22-339933?logo=node.js&logoColor=white)](#development)
 
-[Website and docs](https://btronquo.github.io/Nootion/) · [Getting started](#getting-started) · [Screenshots](#screenshots) · [All features](#all-features) ·
+[Website and docs](https://btronquo.github.io/Nootion/) · [Getting started](#getting-started-upstream) · [Screenshots](#screenshots) · [All features](#all-features) ·
 [Documentation](#documentation) · [What's new](CHANGELOG.md)
 
 </div>
@@ -104,7 +104,9 @@ in a new tab, pin tabs on the left and drag them to reorder.
 | ![The demo page in dark mode](docs/screenshots/dark.png) | ![The sidebar showing "Acme Studio" with its own logo and "Powered by Nootion", and the Name and logo settings with a preview](docs/screenshots/branding.png) |
 | **Dark mode**, following the system or picked by hand. | **Your own name and logo**, in the sidebar, the sign-in page, the browser tab, the installed app and e-mails. |
 
-## Getting started
+## Getting started (upstream)
+
+These instructions use the original upstream image, not the downstream fork. Integrators of this fork must follow the [digest and provenance contract](docs/downstream/RELEASE.md#consumer-contract).
 
 ```bash
 mkdir nootion && cd nootion
@@ -332,7 +334,7 @@ The guides below are also published, with a search, on [btronquo.github.io/Nooti
 
 ## Development
 
-Requirements: Node.js 22 and pnpm 10 (`corepack enable`).
+Upstream development instructions follow. Downstream CI uses Node.js 26 and the pnpm version pinned in package.json; follow the [downstream governance](docs/downstream/GOVERNANCE.md) for changes.
 
 ```bash
 pnpm install
@@ -366,11 +368,13 @@ site/            Website and documentation site (GitHub Pages), built from docs/
 
 ## Contributing
 
+For this fork, follow [downstream governance](docs/downstream/GOVERNANCE.md) and open an issue before a change. The following contribution and signing policies describe upstream only.
+
 Bug reports and ideas are welcome in the issues. Nootion doesn't accept code contributions (pull requests):
 see [CONTRIBUTING.md](CONTRIBUTING.md).
 For a security issue: [SECURITY.md](SECURITY.md).
 
-## Code signing policy
+## Upstream code signing policy
 
 Free code signing on Windows provided by [SignPath.io](https://about.signpath.io), certificate by
 [SignPath Foundation](https://signpath.org). The macOS app is signed with the maintainer's Apple Developer ID and
