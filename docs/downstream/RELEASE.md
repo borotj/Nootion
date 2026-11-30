@@ -18,7 +18,7 @@ the verified registry digest rather than rely on a mutable tag. No upstream regi
 
 CI must validate typecheck, lint, translations, production dependency audit, all upstream tests (including
 native MCP/OAuth), build, container health and image vulnerability checks. No skipped or failed check counts
-as success. PR execution is read-only and never publishes. Publication is an explicit owner dispatch from
+as success. PR execution is read-only and never publishes. Publication is an explicit owner dispatch (`purpose=publish`, matching `expected_sha`) from
 the reviewed integration revision with matching full SHA; the same workflow must test/build/scan before
 publishing. The initial candidate targets linux/amd64; arm64 is not certified by this foundation.
 Do not publish Desktop installers, request upstream signing, deploy Pages or deploy any environment.
@@ -44,3 +44,9 @@ unprotected, rulesets empty and the protection endpoint returned 403. The integr
 these settings. Before publication, verify GHCR package visibility and review the candidate workflow permissions.
 A first GHCR package can be private; the owner may need to make it public. Never add personal registry tokens
 or deployment credentials. The owner explicitly authorizes each release; issue #6 owns automated synchronization.
+
+## Upstream synchronization
+
+The upstream synchronization workflow detects stable release tags from the upstream releases API and resolves the tag to a commit. It serializes attempts, creates or reuses `sync/upstream-vX.Y.Z`, opens one PR to develop and dispatches read-only exact-SHA validation once per candidate revision, independently of any approval-required PR workflow. The repository token cannot trigger ordinary push CI; workflow_dispatch is the documented exception. A moved tag, history divergence, stale candidate branch, conflict, protected-path change, failed CI or permission error stops the attempt and reports an actionable issue. It never merges or publishes. GitHub's repository setting allowing Actions to create pull requests must be enabled for unattended PR creation; the workflow uses only its repository-scoped token, including actions:write for validation dispatch. No personal token or deployment credentials are used. CI also exercises real upstream release/tag discovery with read-only permissions.
+
+Every new upstream candidate resets independent security approval, retaining previous blockers. A maintainer reviews the actual package inventory, vendor advisories, upstream changes and any redundant downstream patch before approving a merge or publication. The post-merge CI and explicit owner publication gate still apply. The scheduled GitHub workflow is not an automatic release authority. Use the GitHub Actions workflow's manual dispatch on develop to retry after a permission or discovery failure; fix an existing candidate on its own branch after review rather than recreating or force-pushing it. Registry publication/recovery must be verified separately, without weakening security gates.

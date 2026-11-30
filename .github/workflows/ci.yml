@@ -8,8 +8,14 @@ on:
     branches: [main, develop]
   workflow_dispatch:
     inputs:
+      purpose:
+        description: Validate a synchronization branch or publish a reviewed develop candidate
+        required: true
+        type: choice
+        options: [validate, publish]
+        default: validate
       expected_sha:
-        description: Full reviewed develop commit SHA to publish as a candidate
+        description: Full exact commit SHA for the selected operation
         required: true
         type: string
 
@@ -32,6 +38,7 @@ jobs:
         env:
           EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
           REQUESTED: ${{ inputs.expected_sha }}
+          PURPOSE: ${{ inputs.purpose }}
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
           ACTOR: ${{ github.actor }}
@@ -43,14 +50,24 @@ jobs:
           test "$sha" = "$EXPECTED"
           if [ "$EVENT" = workflow_dispatch ]; then
             test "$GITHUB_REPOSITORY" = borotj/Nootion
-            test "$REF" = refs/heads/develop
-            test "$ACTOR" = "$OWNER"
-            test "$TRIGGERING_ACTOR" = "$OWNER"
             test "$sha" = "$REQUESTED"
-            jq -e '.status == "approved" and .blockers == []' docs/downstream/security-review.json >/dev/null || {
-              echo "Independent security review is not approved; candidate publication blocked."
-              exit 1
-            }
+            case "$PURPOSE" in
+              validate)
+                echo "$REF" | grep -Eq '^refs/heads/sync/upstream-v[0-9]+\.[0-9]+\.[0-9]+$'
+                test "$ACTOR" = "$OWNER" || test "$ACTOR" = 'github-actions[bot]'
+                test "$TRIGGERING_ACTOR" = "$OWNER" || test "$TRIGGERING_ACTOR" = 'github-actions[bot]'
+                ;;
+              publish)
+                test "$REF" = refs/heads/develop
+                test "$ACTOR" = "$OWNER"
+                test "$TRIGGERING_ACTOR" = "$OWNER"
+                jq -e '.status == "approved" and .blockers == []' docs/downstream/security-review.json >/dev/null || {
+                  echo "Independent security review is not approved; candidate publication blocked."
+                  exit 1
+                }
+                ;;
+              *) exit 1 ;;
+            esac
           fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "Tested source: $sha" >> "$GITHUB_STEP_SUMMARY"
@@ -69,6 +86,11 @@ jobs:
         uses: ./.github/actions/apt-install
         with:
           packages: poppler-utils tesseract-ocr tesseract-ocr-fra tesseract-ocr-eng
+      - run: node --test scripts/downstream/sync-upstream.test.mjs
+      - name: Verify live upstream release discovery (read-only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/downstream/sync-upstream.mjs --check-release
       - run: pnpm test
       - run: pnpm build
       - name: Verify MCP persistence and native browser rendering
@@ -191,12 +213,12 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Save the verified image without rebuilding
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && inputs.purpose == 'publish'
         run: |
           docker save nootion-candidate:tested -o candidate.tar
           sha256sum candidate.tar > candidate.tar.sha256
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && inputs.purpose == 'publish'
         with:
           name: verified-candidate
           path: |
@@ -207,7 +229,7 @@ jobs:
 
   publish:
     needs: [test, container]
-    if: github.event_name == 'workflow_dispatch' && github.repository == 'borotj/Nootion' && github.ref == 'refs/heads/develop' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    if: github.event_name == 'workflow_dispatch' && inputs.purpose == 'publish' && github.repository == 'borotj/Nootion' && github.ref == 'refs/heads/develop' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: downstream-candidate
