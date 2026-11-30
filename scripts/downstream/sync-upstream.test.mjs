@@ -37,10 +37,13 @@ test("existing candidates may change only the two generated metadata files among
 
 test("CI dispatch is idempotent and failures require review rather than blind retry", () => {
   assert.equal(ciDisposition([], next), "dispatch");
-  assert.equal(ciDisposition([{ head_sha: old, name: "CI", status: "completed", conclusion: "success" }], next), "dispatch");
-  assert.equal(ciDisposition([{ head_sha: next, name: "CI", status: "in_progress" }], next), "pending");
-  assert.equal(ciDisposition([{ head_sha: next, name: "CI", status: "completed", conclusion: "failure" }], next), "failed");
-  assert.equal(ciDisposition([{ head_sha: next, name: "CI", status: "completed", conclusion: "success" }], next), "passed");
+  assert.equal(ciDisposition([{ head_sha: next, name: "CI", event: "pull_request", status: "waiting" }], next), "dispatch");
+  assert.equal(ciDisposition([{ head_sha: next, name: "CI", event: "pull_request", status: "completed", conclusion: "action_required" }], next), "dispatch");
+  assert.equal(ciDisposition([{ head_sha: next, name: "CI", event: "pull_request", status: "waiting" }, { head_sha: next, name: "CI", event: "workflow_dispatch", status: "completed", conclusion: "success" }], next), "passed");
+  assert.equal(ciDisposition([{ head_sha: old, name: "CI", event: "workflow_dispatch", status: "completed", conclusion: "success" }], next), "dispatch");
+  assert.equal(ciDisposition([{ head_sha: next, name: "CI", event: "workflow_dispatch", status: "in_progress" }], next), "pending");
+  assert.equal(ciDisposition([{ head_sha: next, name: "CI", event: "workflow_dispatch", status: "completed", conclusion: "failure" }], next), "failed");
+  assert.equal(ciDisposition([{ head_sha: next, name: "CI", event: "workflow_dispatch", status: "completed", conclusion: "success" }], next), "passed");
 });
 
 test("new upstream releases invalidate earlier publication approval", () => {

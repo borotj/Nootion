@@ -52,7 +52,9 @@ export function mergeCandidate(git, revision) {
 }
 
 export function ciDisposition(runs, revision) {
-  const run = runs.find(r => r.name === "CI" && r.head_sha === revision);
+  // A PR opened by GITHUB_TOKEN may have an approval-required CI run.
+  // Track our explicit dispatch instead of waiting indefinitely for that run.
+  const run = runs.find(r => r.name === "CI" && r.head_sha === revision && r.event === "workflow_dispatch");
   if (!run) return "dispatch";
   if (run.status !== "completed") return "pending";
   return run.conclusion === "success" ? "passed" : "failed";
