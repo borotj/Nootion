@@ -88,7 +88,7 @@ jobs:
           PURPOSE: ${{ inputs.purpose }}
           REQUESTED: ${{ inputs.expected_sha }}
         run: node scripts/downstream/candidate-policy.mjs
-      - run: node --test scripts/downstream/candidate-policy.test.mjs scripts/downstream/registry-manifest.test.mjs scripts/downstream/candidate-announcement.test.mjs scripts/downstream/release-recovery.test.mjs scripts/downstream/restricted-envelope.test.mjs scripts/downstream/runtime-evidence.test.mjs scripts/downstream/restricted-live-evidence.test.mjs scripts/downstream/candidate-v2-gate.test.mjs
+      - run: node --test scripts/downstream/candidate-policy.test.mjs scripts/downstream/registry-manifest.test.mjs scripts/downstream/candidate-announcement.test.mjs scripts/downstream/release-recovery.test.mjs scripts/downstream/restricted-envelope.test.mjs scripts/downstream/runtime-evidence.test.mjs scripts/downstream/restricted-live-evidence.test.mjs scripts/downstream/candidate-v2-gate.test.mjs scripts/downstream/candidate-v2-consumer.test.mjs
       - run: pnpm install --frozen-lockfile
       - run: node --test scripts/downstream/semantic-classifier.postinstall.mjs
       - run: pnpm typecheck
