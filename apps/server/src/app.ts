@@ -299,6 +299,13 @@ export async function buildApp(opts: { db: Db; config: Config; logger?: boolean;
   app.addHook("onSend", async (req, reply, payload) => {
     const scope = req.tokenScope;
     if (!scope || !req.user || reply.statusCode >= 400) return payload;
+    // Opted-in row mutations return a compact receipt; a replay/conflict is not a new agent mutation.
+    if (typeof payload === "string" && (req.routeOptions.url === "/api/databases/:id/rows" || req.routeOptions.url === "/api/databases/:id/rows/:rowId")) {
+      try {
+        const receipt = (JSON.parse(payload) as { bulkReceipt?: { status?: string } }).bulkReceipt;
+        if (receipt && receipt.status !== "committed") return payload;
+      } catch { /* ordinary native response */ }
+    }
     const action = agentAction(req.method, req.routeOptions.url);
     if (!action) return payload;
     const params = req.params as { id?: string; rowId?: string; pageId?: string };
