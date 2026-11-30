@@ -96,6 +96,30 @@ function releaseApi({ tag, revision, token, guard }) {
     guard
   };
 }
+// A previous run that could have written a draft must be recovered, not recreated.
+// Bound enumeration; inability to prove absence only disables creation.
+function firstAnnouncementAttempt(env, revision) {
+  if (env.GITHUB_RUN_ATTEMPT !== "1") return false;
+  try {
+    const root = "repos/" + repository + "/actions/";
+    const response = api(root + "workflows/ci.yml/runs?head_sha=" + revision + "&per_page=100");
+    if (!Array.isArray(response.workflow_runs) || response.total_count !== response.workflow_runs.length ||
+        !response.workflow_runs.some(r => r.id === Number(env.GITHUB_RUN_ID))) return false;
+    for (const run of response.workflow_runs) {
+      if (run.id === Number(env.GITHUB_RUN_ID) || run.head_branch !== "develop" ||
+          !["push", "workflow_dispatch"].includes(run.event)) continue;
+      if (run.status !== "completed" || !Number.isSafeInteger(run.run_attempt) ||
+          run.run_attempt < 1 || run.run_attempt > 10) return false;
+      for (let attempt = 1; attempt <= run.run_attempt; attempt++) {
+        const jobs = api(root + "runs/" + run.id + "/attempts/" + attempt + "/jobs?per_page=100");
+        if (!Array.isArray(jobs.jobs) || jobs.total_count !== jobs.jobs.length) return false;
+        const announcements = jobs.jobs.filter(j => j.name === "announce");
+        if (announcements.length !== 1 || announcements[0].conclusion !== "skipped") return false;
+      }
+    }
+    return true;
+  } catch { return false; }
+}
 async function main() {
   const env = process.env;
   if (env.GITHUB_REPOSITORY !== repository || env.GITHUB_REF !== "refs/heads/develop" ||
@@ -116,7 +140,7 @@ async function main() {
       "--signer-workflow", repository + "/.github/workflows/ci.yml", "--source-ref", "refs/heads/develop", "--source-digest", input.revision);
   };
   const client = releaseApi({ tag, revision: input.revision, token: env.GH_TOKEN, guard });
-  await announceById({ api: client, tag, revision: input.revision, content: Buffer.from(JSON.stringify(manifest, null, 2) + "\n") });
+  await announceById({ api: client, tag, revision: input.revision, allowCreate: firstAnnouncementAttempt(env, input.revision), content: Buffer.from(JSON.stringify(manifest, null, 2) + "\n") });
   console.log("Announced " + tag + " / " + manifest.digest);
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
