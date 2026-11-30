@@ -53,7 +53,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -eu
+          set -euo pipefail
           watch=docs/downstream/security-watch.json
           review=docs/downstream/security-review.json
           branch="$(jq -er .alpine_ref "$watch")"

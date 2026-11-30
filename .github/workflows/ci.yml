@@ -308,6 +308,11 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Check current integration head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ needs.test.outputs.revision }}
+        run: test "$(gh api repos/borotj/Nootion/branches/develop --jq .commit.sha)" = "$REVISION"
       - name: Check existing SHA tag without overwriting
         id: existing
         env:
@@ -320,9 +325,11 @@ jobs:
         env:
           REVISION: ${{ needs.test.outputs.revision }}
           EXPIRES_AT: ${{ needs.test.outputs.expires_at }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          set -eu
+          set -euo pipefail
           test "$(date -u +%s)" -lt "$(date -u -d "$EXPIRES_AT" +%s)"
+          test "$(gh api repos/borotj/Nootion/branches/develop --jq .commit.sha)" = "$REVISION"
           tag="ghcr.io/borotj/nootion:sha-$REVISION"
           docker tag nootion-candidate:tested "$tag"
           docker push "$tag"
@@ -336,6 +343,7 @@ jobs:
         run: |
           set -eu
           test "$(date -u +%s)" -lt "$(date -u -d "$EXPIRES_AT" +%s)"
+          test "$(gh api repos/borotj/Nootion/branches/develop --jq .commit.sha)" = "$REVISION"
           node scripts/downstream/registry-manifest.mjs --require
           upstream="$(docker image inspect --format '{{index .Config.Labels "io.nootion.upstream.revision"}}' nootion-candidate:tested)"
           digest="$(sed -n 's/^digest=//p' "$GITHUB_OUTPUT")"
@@ -372,6 +380,7 @@ jobs:
         run: |
           set -eu
           test "$(git rev-parse HEAD)" = "$REVISION"
+          test "$(gh api repos/borotj/Nootion/branches/develop --jq .commit.sha)" = "$REVISION"
           echo "$IMAGE_DIGEST" | grep -Eq '^sha256:[0-9a-f]{64}$'
           gh attestation verify "oci://ghcr.io/borotj/nootion@$IMAGE_DIGEST" --repo borotj/Nootion --signer-workflow borotj/Nootion/.github/workflows/ci.yml --source-ref refs/heads/develop --source-digest "$REVISION"
           node scripts/downstream/candidate-announcement.mjs
