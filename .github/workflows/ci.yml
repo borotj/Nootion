@@ -88,7 +88,7 @@ jobs:
           PURPOSE: ${{ inputs.purpose }}
           REQUESTED: ${{ inputs.expected_sha }}
         run: node scripts/downstream/candidate-policy.mjs
-      - run: node --test scripts/downstream/candidate-policy.test.mjs scripts/downstream/registry-manifest.test.mjs scripts/downstream/candidate-announcement.test.mjs scripts/downstream/release-recovery.test.mjs scripts/downstream/restricted-envelope.test.mjs
+      - run: node --test scripts/downstream/candidate-policy.test.mjs scripts/downstream/registry-manifest.test.mjs scripts/downstream/candidate-announcement.test.mjs scripts/downstream/release-recovery.test.mjs scripts/downstream/restricted-envelope.test.mjs scripts/downstream/runtime-evidence.test.mjs
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm lint
@@ -218,6 +218,11 @@ jobs:
           jq -e '.Results | any(.Type == "node-pkg")' security-evidence/trivy.json >/dev/null
           jq -e '[.Results[]?.Vulnerabilities[]?] | length == 0' security-evidence/trivy.json >/dev/null
           jq -r '[.Results[]?.Vulnerabilities[]?] | "High/Critical findings: \(length); distinct IDs: \(map(.VulnerabilityID) | unique | length)"' security-evidence/trivy.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Normalize runtime evidence (shadow)
+        if: steps.scan.outcome == 'success'
+        run: |
+          set -eu
+          node scripts/downstream/runtime-evidence.mjs security-evidence "$(git rev-parse HEAD)" "$(jq -er .stable_revision docs/downstream/baseline.json)" > security-evidence/normalized.json
       - name: Preserve security review evidence
         if: always() && (steps.scan.outcome == 'success' || steps.scan.outcome == 'failure')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
