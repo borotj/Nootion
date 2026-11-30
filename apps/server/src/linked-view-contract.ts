@@ -8,11 +8,12 @@ export const linkedIdentity = z.object({
   linkId: key.describe("Stable, page-local linked block ID; use a new unique ID for a new block."),
 }).strict();
 export const placement = z.object({
-  index: z.number().int().min(0).optional().describe("Zero-based top-level block position; requires expectedRevision."),
+  parentColumnId: key.optional().describe("Stable native column ID; requires a fresh revision and direct-child placement."),
+  index: z.number().int().min(0).optional().describe("Zero-based child position in root or selected column; requires expectedRevision."),
   expectedRevision: z.string().min(1).max(64).optional().describe("Revision from list_linked_database_views."),
   beforeBlockId: key.optional(),
   afterBlockId: key.optional(),
-}).strict().describe("Omit to append. Select exactly one index or top-level block anchor. An index requires the listed revision.");
+}).strict().describe("Omit to append at root. Select exactly one index or direct-child block anchor. An index or parentColumnId requires the listed revision.");
 const settings = z.object({
   name: z.string().trim().min(1).max(100).optional(),
   type: z.enum(VIEW_TYPES).optional(),

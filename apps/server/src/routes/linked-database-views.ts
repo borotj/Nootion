@@ -12,7 +12,9 @@ import { notFound, parseBody, requireUser } from "../http.js";
 import { recordAgentVersion } from "../history.js";
 import { linkedCreate, linkedAdd, linkedUpdate } from "../linked-view-contract.js";
 import { viewSettings, viewSettingsError } from "../view-settings.js";
-import { pageBlocks, placementIndex, contentRevision, conflict, invalid } from "../dashboard-blocks.js";
+import { pageBlocks, placementTarget, checkNestedRetry, contentRevision, conflict, invalid, type BlockAddress } from "../dashboard-blocks.js";
+
+import { visibleLayoutBlock } from "../dashboard-layout-access.js";
 
 function linkedBlocks(doc: ProseMirrorNode) {
   return pageBlocks(doc).flatMap(({ node, path }) => {
@@ -137,20 +139,25 @@ export const linkedDatabaseViewRoutes: FastifyPluginAsync = async (app) => {
     source(user.id, databaseId);
     const blockId = randomUUID();
     let inserted = false;
-    await insertPageBlock(app.collab, db, pageId, { type: "databaseBlock", attrs: { pageId: databaseId, linked: true, linkId, blockId } }, doc => {
+    await insertPageBlock(app.collab, db, pageId, { type: "databaseBlock", attrs: { pageId: databaseId, linked: true, linkId, blockId } }, (doc, verify) => {
       // Recheck access and current content at the mutation boundary, including in an open editor.
       assertUnlocked(host(user.id, pageId, true).page);
       source(user.id, databaseId);
+      const blocks = pageBlocks(doc);
+      const canAnchor = (block: BlockAddress) => visibleLayoutBlock(db, user.id, blocks, block);
       const existing = verifiedBlock(doc, databaseId, linkId);
       const rows = checkOwner(databaseId, owner);
       const views = owned(databaseId, owner);
       if (existing) {
+        checkNestedRetry(doc, existing.path, input.placement, canAnchor);
         if (views.length) {
           if (!sameRequest(views[0]!, input)) throw conflict("Block already exists with different settings; list and update it explicitly.");
         } else insertView(databaseId, owner, prepare());
         return null;
       }
-      const index = placementIndex(doc, input.placement);
+      const target = placementTarget(doc, input.placement, canAnchor);
+      verify(target);
+      if (blocks.some(b => b.node.attrs?.blockId === blockId)) throw conflict("Native block identity already in use.");
       const first = prepare();
       // Persist the first view before making the block visible to a live editor. An ambiguous missing block
       // must not be silently restored: native orphan markers are not a creation receipt.
@@ -162,7 +169,7 @@ export const linkedDatabaseViewRoutes: FastifyPluginAsync = async (app) => {
         insertView(databaseId, owner, first);
       }
       inserted = true;
-      return index;
+      return target;
     });
     // The returned result is from the actual current document, not a reconstruction of the request.
     const doc = readContent(app.collab, db, pageId);

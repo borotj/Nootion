@@ -10,6 +10,8 @@ import { viewSettings, viewSettingsError } from "./view-settings.js";
 import { linkedCreate, linkedAdd, linkedUpdate } from "./linked-view-contract.js";
 import { widgetCreate, widgetUpdate } from "./dashboard-widget-contract.js";
 
+import { columnGroupCreate } from "./dashboard-layout-contract.js";
+
 const VERSION = "1.2.0";
 
 const INSTRUCTIONS = `Nootion is a self-hosted notes and databases app, like Notion. Content is organised in spaces; a space holds a tree of pages.
@@ -488,7 +490,29 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     async ({ pageId }) => json(await call("GET", "/pages/" + encodeURIComponent(pageId) + "/dashboard-widgets")),
   );
 
+  tool(
+    "list_dashboard_layout",
+    {
+      title: "List native dashboard layout",
+      description: "Read physical column groups, columns, authorized dashboard block addresses and page revision. No content or read-side identity assignment.",
+      inputSchema: { pageId: id("host page") },
+      annotations: read,
+    },
+    async ({ pageId }) => json(await call("GET", "/pages/" + encodeURIComponent(pageId) + "/dashboard-layout")),
+  );
+
   if (scope.readOnly) return server;
+
+  tool(
+    "create_dashboard_column_group",
+    {
+      title: "Create a native dashboard column group",
+      description: "Insert two or three native columns at root with new UUIDs, optional width shares and fresh revision. Use the returned column IDs for nested placement; no relocation or legacy adoption.",
+      inputSchema: { pageId: id("host page"), ...columnGroupCreate.shape },
+      annotations: write,
+    },
+    async ({ pageId, ...body }) => json(await call("POST", "/pages/" + encodeURIComponent(pageId) + "/dashboard-layout", body)),
+  );
 
   tool(
     "create_dashboard_widget",

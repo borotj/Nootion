@@ -12,6 +12,8 @@ import { getPageRole } from "./permissions.js";
 import { recordSnapshot } from "./history.js";
 import { syncReminders } from "./reminders.js";
 import { isLocked } from "./locks.js";
+import type { InsertionTarget } from "./dashboard-blocks.js";
+import { HttpError } from "./http.js";
 
 /** Name of the Y.XmlFragment holding the page body (TipTap's default). */
 export const CONTENT_FIELD = "default";
@@ -255,18 +257,47 @@ export async function editContent(collab: Collab, db: Db, pageId: string, change
   collab.storeHooks.onStored?.(pageId, json);
 }
 
-/** Inserts one validated top-level block at a position resolved inside the current Yjs transaction.
- * A null result is a no-op (e.g. a verified retry). The caller owns validation and authorization.
- */
-export async function insertPageBlock(collab: Collab, db: Db, pageId: string, node: ProseMirrorNode, resolve: (doc: ProseMirrorNode) => number | null) {
-  await editContent(collab, db, pageId, (d) => d.transact(() => {
+/** Resolve an element by its physical ProseMirror path, not a raw Yjs offset. */
+function physicalElement(fragment: Y.XmlFragment | Y.XmlElement, path: number[]): Y.XmlElement | undefined {
+  let parent = fragment;
+  let element: Y.XmlElement | undefined;
+  for (const index of path) {
+    let offset = 0;
+    element = undefined;
+    for (const item of parent.toArray()) {
+      const length = yToJson(item as Y.XmlElement | Y.XmlText).length;
+      if (index >= offset && index < offset + length) {
+        if (item instanceof Y.XmlElement && index === offset && length === 1) element = item;
+        break;
+      }
+      offset += length;
+    }
+    if (!element) return undefined;
+    parent = element;
+  }
+  return element;
+}
+
+/** Insert only into the root or a native column, resolving the live physical parent before mutation.
+ * Call verify before any associated SQL write. A null result is a verified no-op. */
+export async function insertPageBlock(collab: Collab, db: Db, pageId: string, node: ProseMirrorNode,
+  resolve: (doc: ProseMirrorNode, verify: (target: InsertionTarget) => void) => number | InsertionTarget | null) {
+  await editContent(collab, db, pageId, d => d.transact(() => {
     const fragment = d.getXmlFragment(CONTENT_FIELD);
     const doc = yDocToProsemirrorJSON(d);
-    if (doc.content?.length !== fragment.length) throw new Error("Invalid top-level block structure.");
-    const index = resolve(doc);
-    if (index === null) return;
-    if (index < 0 || index > fragment.length) throw new Error("Invalid top-level block position.");
-    fillY(fragment, [node], index);
+    const physical = (target: InsertionTarget) => {
+      const parent = target.parentPath.length ? physicalElement(fragment, target.parentPath) : fragment;
+      if (!parent || (parent instanceof Y.XmlElement && parent.nodeName !== "column") ||
+          parent.toArray().some(item => !(item instanceof Y.XmlElement)) ||
+          !Number.isSafeInteger(target.index) || target.index < 0 || target.index > parent.length) {
+        throw new HttpError(409, "conflict", "Invalid physical placement; list again.");
+      }
+      return parent;
+    };
+    const position = resolve(doc, target => { physical(target); });
+    if (position === null) return;
+    const target = typeof position === "number" ? { parentPath: [], index: position } : position;
+    fillY(physical(target), [node], target.index);
   }));
 }
 
@@ -278,23 +309,8 @@ export async function updatePageBlockAttributes(collab: Collab, db: Db, pageId: 
   await editContent(collab, db, pageId, d => d.transact(() => {
     const target = resolve(yDocToProsemirrorJSON(d));
     if (!target) return;
-    let parent: Y.XmlFragment | Y.XmlElement = d.getXmlFragment(CONTENT_FIELD);
-    let element: Y.XmlElement | undefined;
-    for (const index of target.path) {
-      let offset = 0;
-      element = undefined;
-      for (const item of parent.toArray()) {
-        const length = yToJson(item as Y.XmlElement | Y.XmlText).length;
-        if (index >= offset && index < offset + length) {
-          if (item instanceof Y.XmlElement && index === offset && length === 1) element = item;
-          break;
-        }
-        offset += length;
-      }
-      if (!element) throw new Error("Invalid physical block path.");
-      parent = element;
-    }
-    if (!element) throw new Error("A block path is required.");
+    const element = physicalElement(d.getXmlFragment(CONTENT_FIELD), target.path);
+    if (!element) throw new Error("Invalid physical block path.");
     for (const [key, value] of Object.entries(target.attrs)) {
       if (value === null || value === undefined) element.removeAttribute(key);
       else element.setAttribute(key, value as string);
