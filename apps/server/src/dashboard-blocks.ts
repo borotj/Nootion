@@ -21,7 +21,13 @@ export function pageBlocks(doc: ProseMirrorNode): BlockAddress[] {
   return blocks;
 }
 
-export const contentRevision = (doc: ProseMirrorNode) => createHash("sha256").update(JSON.stringify(doc)).digest("hex");
+// Yjs may reconstruct attribute maps in a different insertion order after persistence.
+// Hash canonical object keys, preserving array order and every actual content value.
+export const contentRevision = (doc: ProseMirrorNode) => createHash("sha256").update(JSON.stringify(doc, (_key, value: unknown) =>
+  value !== null && typeof value === "object" && !Array.isArray(value)
+    ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
+    : value,
+)).digest("hex");
 export const conflict = (message: string) => new HttpError(409, "conflict", message);
 export const invalid = (message: string) => new HttpError(400, "invalid_input", message);
 

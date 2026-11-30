@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -68,12 +68,13 @@ try {
   await call("update_database_view", { databaseId: database.id, viewId: gallery.id, config: { cardSize: "large", showPreview: true } });
   const dashboard = await call("create_page", { spaceId: workspaceId, title: "Synthetic dashboard" });
   await call("append_database_chart", { pageId: dashboard.id, databaseId: database.id, viewId: filtered.id, kind: "bar", groupBy: group, measure: score });
-  const publications = await call("create_database", { spaceId: workspaceId, title: "Synthetic publications", columns: [{ name: "Published", type: "date" }, { name: "Score", type: "number" }, { name: "Category", type: "text" }] });
+  const publications = await call("create_database", { spaceId: workspaceId, title: "Synthetic publications", columns: [{ name: "Published", type: "date" }, { name: "Score", type: "number" }, { name: "Category", type: "text" }, { name: "Completed", type: "checkbox" }] });
   const pubTitle = publications.columns.find((p: { type: string }) => p.type === "title").name;
   const property = (name: string) => publications.columns.find((p: { name: string }) => p.name === name).id;
   const date = property("Published");
   const pubScore = property("Score");
   const category = property("Category");
+  const completed = property("Completed");
   const today = new Date();
   const day = (d: Date) => [d.getFullYear(), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0")].join("-");
   const yesterday = new Date(today);
@@ -92,6 +93,36 @@ try {
   }
   await call("update_linked_database_view", { ...linkedArgs, linkId: "publications-table", viewId: table.views[0].id, name: "Latest articles" });
   const expectedLinked = (await call("list_linked_database_views", { pageId: pubDashboard.id })).blocks;
+  const widgetsPage = await call("create_page", { spaceId: workspaceId, title: "Synthetic widgets dashboard", markdown: "Widgets introduction.\n\nWidgets conclusion." });
+  const eventsDb = await call("create_database", { spaceId: workspaceId, title: "Synthetic events", columns: [{ name: "Event date", type: "date" }] });
+  const eventTitle = eventsDb.columns.find((p: { type: string }) => p.type === "title").name;
+  const eventDate = eventsDb.columns.find((p: { name: string }) => p.name === "Event date").id;
+  const eventRow = await call("add_database_row", { databaseId: eventsDb.id, values: { [eventTitle]: "Synthetic event", "Event date": { start: day(today) } } });
+  const widgetView = await call("create_database_view", { databaseId: publications.id, name: "Widget filter", type: "table" });
+  await call("update_database_view", { databaseId: publications.id, viewId: widgetView.id, config: { filters: [{ propertyId: pubScore, operator: "gt", value: 8 }], sorts: [{ propertyId: date, direction: "desc" }] } });
+  const expectedPubViews = await call("list_database_views", { databaseId: publications.id });
+  const widgetList = () => call("list_dashboard_widgets", { pageId: widgetsPage.id });
+  const commonWidget = { databaseId: publications.id, viewId: widgetView.id };
+  const sources = [{ databaseId: publications.id, propertyId: date, color: "blue" }, { databaseId: eventsDb.id, propertyId: eventDate, color: "red" }];
+  const configs = [
+    { kind: "databaseRows", ...commonWidget, limit: 5 },
+    { kind: "progressBar", ...commonWidget, checkbox: completed, label: "Synthetic completion" },
+    { kind: "chart", ...commonWidget, chartType: "donut", groupBy: category, measure: pubScore },
+    { kind: "calendarBlock", sources, mode: "week" },
+    { kind: "upcomingEvents", sources, days: 14 },
+    { kind: "quoteOfDay", ...commonWidget, authorProp: null },
+  ];
+  const patches = [{ kind: "databaseRows", limit: 3 }, { kind: "progressBar", label: "Synthetic progress" }, { kind: "chart", chartType: "bar" }, { kind: "calendarBlock", mode: "month" }, { kind: "upcomingEvents", days: 7 }, { kind: "quoteOfDay", authorProp: category }];
+  const widgetIds: string[] = [];
+  for (const [i, configuration] of configs.entries()) {
+    const expectedRevision = (await widgetList()).revision;
+    const blockId = randomUUID();
+    widgetIds.push(blockId);
+    await call("create_dashboard_widget", { pageId: widgetsPage.id, blockId, expectedRevision, config: configuration, ...(i === 0 ? { placement: { index: 1, expectedRevision } } : {}) });
+    await call("update_dashboard_widget", { pageId: widgetsPage.id, blockId, expectedRevision: (await widgetList()).revision, config: patches[i] });
+  }
+  const expectedWidgets = (await widgetList()).blocks;
+  assert.equal(expectedWidgets.length, 6);
   const cookie = admin.cookie;
   await client.close();
   client = undefined;
@@ -109,7 +140,10 @@ try {
   assert.deepEqual(rows.rows.find((r: { id: string }) => r.id === row.id).values.Image, ["invoice.png"]);
   console.log("MCP attachment and row association survived database/server restart.");
   assert.deepEqual((await call("list_linked_database_views", { pageId: pubDashboard.id })).blocks, expectedLinked);
-  assert.deepEqual(await call("list_database_views", { databaseId: publications.id }), pubOriginal);
+  assert.deepEqual(await call("list_database_views", { databaseId: publications.id }), expectedPubViews);
+  assert.deepEqual(expectedPubViews.filter((v: { id: string }) => v.id !== widgetView.id), pubOriginal);
+  assert.deepEqual((await widgetList()).blocks, expectedWidgets);
+  console.log("All six native widget identities and configurations survived database/server restart.");
   console.log("Linked block identities and independent local tabs survived database/server restart.");
 
   browser = spawn(process.env.CHROME_BIN ?? "google-chrome", ["--headless", "--window-size=1280,900", "--no-sandbox", "--disable-dev-shm-usage", "--disable-background-networking", "--remote-debugging-port=0", "--user-data-dir=" + profile, "about:blank"], { stdio: "ignore" });
@@ -152,7 +186,7 @@ try {
         const result = await cdp("Runtime.evaluate", { expression, returnByValue: true });
         return result.result.value === true ? true : undefined;
       } catch { return undefined; }
-    }, "Expected browser rendering was not observed");
+    }, "Expected browser rendering was not observed: " + expression);
   }
   await visible("Array.from(document.querySelectorAll('a')).some(a => a.getAttribute('href') === " + JSON.stringify(href) + " && a.textContent.includes('invoice.png') && a.getBoundingClientRect().width > 0)");
   await cdp("Page.navigate", { url: base + href });
@@ -196,6 +230,32 @@ try {
   await linkedTab("Publication timeline");
   await linkedHas('[data-timeline] [data-row="' + recent.id + '"]');
   console.log("Chromium verified all six native linked view types, source sharing, local filters, date configuration and editorial preservation.");
+  await cdp("Page.navigate", { url: base + "/page/" + widgetsPage.id });
+  await visible("(() => { const w = document.querySelector('[data-widget=rows]'); return !!w && w.textContent.includes('Recent article') && !w.textContent.includes('Omitted article') && !w.textContent.includes('Earlier article'); })()");
+  await visible("!!document.querySelector('[data-widget=progress] [data-progress=\"0\"]')");
+  await visible("(() => { const c = document.querySelector('[data-chart=bar]'); return !!c && /A/.test(c.textContent) && /9/.test(c.textContent); })()");
+  const recentSelector = "[data-row=\"" + recent.id + "\"]";
+  const eventSelector = "[data-row=\"" + eventRow.id + "\"]";
+  for (const selector of ["[data-calendar-block]", "[data-widget=upcoming]"]) {
+    await visible("!!document.querySelector(" + JSON.stringify(selector + " " + recentSelector) + ") && !!document.querySelector(" + JSON.stringify(selector + " " + eventSelector) + ")");
+  }
+  await visible("(() => { const q = document.querySelector('[data-widget=quote] [data-quote]'); return !!q && q.textContent.includes('Recent article') && q.querySelector('figcaption')?.textContent.includes('A'); })()");
+  await visible("document.body.textContent.includes('Widgets introduction.') && document.body.textContent.includes('Widgets conclusion.')");
+  // Exercise an attribute-only update while the native editor is open.
+  await call("update_dashboard_widget", { pageId: widgetsPage.id, blockId: widgetIds[1], expectedRevision: (await widgetList()).revision, config: { kind: "progressBar", label: "Live widget edit" } });
+  await visible("document.querySelector('[data-widget=progress]')?.textContent.includes('Live widget edit') === true");
+  await call("update_database_row", { databaseId: publications.id, rowId: recent.id, values: { Completed: true, Score: 11 } });
+  await cdp("Page.reload");
+  await visible("!!document.querySelector('[data-widget=progress] [data-progress=\"100\"]')");
+  await visible("(() => { const c = document.querySelector('[data-chart=bar]'); return !!c && /11/.test(c.textContent); })()");
+  console.log("Chromium verified all six database-backed native widgets, two calendar sources, filtered rendering, targeted live edit and recalculation.");
+  // A later deletion must not silently switch a configured widget to the default view.
+  const deletedView = await app.inject({ method: "DELETE", url: "/api/databases/" + publications.id + "/views/" + widgetView.id, headers: { cookie } });
+  assert.equal(deletedView.statusCode, 200, deletedView.body);
+  await cdp("Page.reload");
+  await visible("document.querySelectorAll('[data-widget-invalid-view]').length === 4 && !document.querySelector('[data-widget=rows] [data-row]') && !document.querySelector('[data-chart=bar]') && !document.querySelector('[data-progress]') && !document.querySelector('[data-quote]')");
+  assert.equal((await widgetList()).blocks.filter((b: { valid: boolean }) => !b.valid).length, 4);
+  console.log("Deleted explicit ordinary view fails closed in all four widgets and MCP discovery.");
 
 } finally {
   socket?.close();

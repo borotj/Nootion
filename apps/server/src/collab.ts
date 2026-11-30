@@ -270,6 +270,38 @@ export async function insertPageBlock(collab: Collab, db: Db, pageId: string, no
   }));
 }
 
+/** Patch one physical native element, preserving its Yjs identity, children and all other attributes.
+ * Resolve a ProseMirror path inside the same transaction. Text runs can represent multiple
+ * ProseMirror children, so use their actual JSON lengths rather than assuming equal indices.
+ */
+export async function updatePageBlockAttributes(collab: Collab, db: Db, pageId: string, resolve: (doc: ProseMirrorNode) => { path: number[]; attrs: Record<string, unknown> } | null) {
+  await editContent(collab, db, pageId, d => d.transact(() => {
+    const target = resolve(yDocToProsemirrorJSON(d));
+    if (!target) return;
+    let parent: Y.XmlFragment | Y.XmlElement = d.getXmlFragment(CONTENT_FIELD);
+    let element: Y.XmlElement | undefined;
+    for (const index of target.path) {
+      let offset = 0;
+      element = undefined;
+      for (const item of parent.toArray()) {
+        const length = yToJson(item as Y.XmlElement | Y.XmlText).length;
+        if (index >= offset && index < offset + length) {
+          if (item instanceof Y.XmlElement && index === offset && length === 1) element = item;
+          break;
+        }
+        offset += length;
+      }
+      if (!element) throw new Error("Invalid physical block path.");
+      parent = element;
+    }
+    if (!element) throw new Error("A block path is required.");
+    for (const [key, value] of Object.entries(target.attrs)) {
+      if (value === null || value === undefined) element.removeAttribute(key);
+      else element.setAttribute(key, value as string);
+    }
+  }));
+}
+
 /** Replaces a page's content. */
 export async function writeContent(collab: Collab, db: Db, pageId: string, doc: ProseMirrorNode) {
   await editContent(collab, db, pageId, (d) => setProsemirrorJSON(d, doc));

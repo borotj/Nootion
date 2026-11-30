@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
@@ -51,7 +51,7 @@ describe("MCP server", () => {
   it("gives read-only tokens the reading tools only", async () => {
     const client = await connect(await token([personal], true));
     const names = (await client.listTools()).tools.map((t) => t.name);
-    const readTools = ["search", "list_spaces", "list_pages", "read_page", "list_databases", "get_database", "get_database_schema", "query_database", "download_attachment", "list_database_views", "list_database_charts", "list_linked_database_views"];
+    const readTools = ["search", "list_spaces", "list_pages", "read_page", "list_databases", "get_database", "get_database_schema", "query_database", "download_attachment", "list_database_views", "list_database_charts", "list_linked_database_views", "list_dashboard_widgets"];
     const writeTools = [
       "create_page",
       "capture_to_inbox",
@@ -66,6 +66,8 @@ describe("MCP server", () => {
       "create_database_view",
       "update_database_view",
       "append_database_chart",
+      "create_dashboard_widget",
+      "update_dashboard_widget",
       "create_linked_database_view",
       "add_linked_database_view",
       "update_linked_database_view",
@@ -95,7 +97,7 @@ describe("MCP server", () => {
       const client = await connect(await token([personal], readOnly));
       try {
         const { tools } = await client.listTools();
-        expect(tools).toHaveLength(readOnly ? 12 : 31);
+        expect(tools).toHaveLength(readOnly ? 13 : 34);
         for (const tool of tools) checkPatterns(tool.inputSchema, tool.name);
         if (!readOnly) {
           for (const name of ["create_database_property", "update_database_property"]) {
@@ -325,6 +327,183 @@ describe("MCP server", () => {
     expect((await call(client, "read_page", { pageId: page.id })).text).toContain("Keep this text.");
   });
 
+  it("creates and edits all six native database-backed widgets with guarded identity", async () => {
+    const client = await connect(await token([personal], false));
+    const invoke = async (name: string, args: Record<string, unknown>) => {
+      const result = await call(client, name, args);
+      expect(result.error, result.text).toBe(false);
+      return result.json();
+    };
+    try {
+      const columns = [{ name: "Date", type: "date" }, { name: "Done", type: "checkbox" }, { name: "Score", type: "number" }, { name: "Author", type: "text" }];
+      const db = await invoke("create_database", { spaceId: personal, title: "Synthetic widgets", columns });
+      const other = await invoke("create_database", { spaceId: personal, title: "Synthetic events", columns });
+      const remote = await invoke("create_database", { spaceId: personal, title: "Synthetic different source", columns });
+      const id = (d: typeof db, name: string) => d.columns.find((p: { name: string }) => p.name === name).id;
+      const view = await invoke("create_database_view", { databaseId: db.id, name: "Filtered", type: "table" });
+      await invoke("update_database_view", { databaseId: db.id, viewId: view.id, config: { filters: [{ propertyId: id(db, "Score"), operator: "gt", value: 5 }] } });
+      const originalViews = await invoke("list_database_views", { databaseId: db.id });
+      const page = await invoke("create_page", { spaceId: personal, title: "Synthetic dashboard", markdown: "Editorial first.\n\nEditorial last." });
+      const pageId = page.id;
+      const list = () => invoke("list_dashboard_widgets", { pageId });
+      const sources = [{ databaseId: db.id, propertyId: id(db, "Date"), color: "blue" }, { databaseId: other.id, propertyId: id(other, "Date"), color: "red" }];
+      const configs = [
+        { kind: "databaseRows", databaseId: db.id, viewId: view.id, limit: 3 },
+        { kind: "progressBar", databaseId: db.id, viewId: view.id, checkbox: id(db, "Done"), label: "Completed" },
+        { kind: "chart", databaseId: db.id, viewId: view.id, chartType: "bar", groupBy: id(db, "Author"), measure: id(db, "Score") },
+        { kind: "calendarBlock", sources, mode: "week" },
+        { kind: "upcomingEvents", sources, days: 30 },
+        { kind: "quoteOfDay", databaseId: db.id, viewId: view.id, authorProp: id(db, "Author") },
+      ];
+      const first = await list();
+      expect(first.blocks).toEqual([]);
+      const ids: string[] = [];
+      for (const [i, config] of configs.entries()) {
+        const revision = (await list()).revision;
+        const blockId = randomUUID();
+        ids.push(blockId);
+        const args = { pageId, blockId, expectedRevision: revision, config, ...(i === 0 ? { placement: { index: 1, expectedRevision: revision } } : {}) };
+        const created = await invoke("create_dashboard_widget", args);
+        expect(created).toMatchObject({ blockId, config });
+        expect(await invoke("create_dashboard_widget", args)).toEqual(created);
+      }
+      const before = await list();
+      expect(before.blocks.map((b: { blockId: string }) => b.blockId)).toEqual(ids);
+      expect(await list()).toEqual(before);
+      const patches = [{ kind: "databaseRows", limit: 10 }, { kind: "progressBar", label: "Revised" }, { kind: "chart", chartType: "donut" }, { kind: "calendarBlock", mode: "month" }, { kind: "upcomingEvents", days: 7 }, { kind: "quoteOfDay", authorProp: null }];
+      for (const [i, config] of patches.entries()) {
+        const revision = (await list()).revision;
+        expect(await invoke("update_dashboard_widget", { pageId, blockId: ids[i], expectedRevision: revision, config })).toMatchObject({ blockId: ids[i], config: { ...configs[i], ...config } });
+      }
+      const after = await list();
+      expect(after.blocks).toHaveLength(6);
+      expect((await invoke("list_database_charts", { pageId }))[0]).toMatchObject({ databaseId: db.id, kind: "donut", viewId: view.id });
+      expect(await invoke("list_database_views", { databaseId: db.id })).toEqual(originalViews);
+      expect((await call(client, "read_page", { pageId })).text).toContain("Editorial first.");
+      expect((await call(client, "read_page", { pageId })).text).toContain("Editorial last.");
+      const bad = async (name: string, args: Record<string, unknown>) => expect((await call(client, name, args)).error).toBe(true);
+      await bad("update_dashboard_widget", { pageId, blockId: ids[0], expectedRevision: before.revision, config: { kind: "databaseRows", limit: 5 } });
+      await bad("update_dashboard_widget", { pageId, blockId: ids[0], expectedRevision: after.revision, config: { kind: "databaseRows", viewId: "missing" } });
+      await bad("update_dashboard_widget", { pageId, blockId: ids[1], expectedRevision: after.revision, config: { kind: "progressBar", checkbox: id(db, "Score") } });
+      await bad("update_dashboard_widget", { pageId, blockId: ids[3], expectedRevision: after.revision, config: { kind: "calendarBlock", sources: [{ databaseId: db.id, propertyId: id(db, "Score"), color: "blue" }] } });
+      await bad("create_dashboard_widget", { pageId, blockId: randomUUID(), expectedRevision: after.revision, config: { kind: "databaseRows", databaseId: remote.id, viewId: view.id } });
+      const linked = await invoke("create_linked_database_view", { pageId, databaseId: db.id, linkId: "local-tab" });
+      await bad("update_dashboard_widget", { pageId, blockId: ids[0], expectedRevision: (await list()).revision, config: { kind: "databaseRows", viewId: linked.views[0].id } });
+      const readonly = await connect(await token([personal], true));
+      try {
+        expect((await call(readonly, "list_dashboard_widgets", { pageId })).json().blocks).toHaveLength(6);
+        expect((await readonly.listTools()).tools.map(t => t.name)).not.toContain("update_dashboard_widget");
+      } finally { await readonly.close(); }
+      await boris.patch("/api/pages/" + pageId, { locked: true });
+      await bad("update_dashboard_widget", { pageId, blockId: ids[0], expectedRevision: (await list()).revision, config: { kind: "databaseRows", limit: 5 } });
+    } finally { await client.close(); }
+  });
+
+  it("adopts only guarded legacy widgets and rejects inaccessible or ambiguous sources and identities", async () => {
+    const local = (await boris.post("/api/databases", { workspaceId: personal, title: "Synthetic local" })).json().database;
+    const remote = (await boris.post("/api/databases", { workspaceId: team, title: "Synthetic remote" })).json().database;
+    const pageId = await boris.createPage(personal, "Synthetic widget dashboard");
+    const remotePageId = await boris.createPage(team, "Synthetic remote dashboard");
+    const dateResponse = await boris.post("/api/databases/" + local.id + "/properties", { name: "Synthetic date", type: "date" });
+    expect(dateResponse.statusCode, dateResponse.body).toBe(200);
+    const dateId = dateResponse.json().property.id;
+    const duplicate = randomUUID();
+    const hidden = randomUUID();
+    const feedId = randomUUID();
+    const invalidId = randomUUID();
+    const calendarId = randomUUID();
+    const text = { type: "paragraph", content: [{ type: "text", text: "Preserved editorial marker." }] };
+    const source = { databaseId: local.id, propertyId: dateId, color: "blue", futureSourceField: "preserve" };
+    await writeContent(app.collab, app.db, pageId, { type: "doc", content: [
+      { type: "callout", content: [text, { type: "chart", attrs: { databaseId: local.id, viewId: local.views[0].id, kind: "bar", measure: "count", futureSetting: "preserve" } }] },
+      { type: "calendarBlock", attrs: { id: feedId, blockId: hidden, sources: [source, { databaseId: remote.id, propertyId: null, color: "red" }], mode: "month" } },
+      { type: "databaseRows", attrs: { blockId: duplicate, databaseId: local.id, limit: 5 } },
+      { type: "paragraph", attrs: { blockId: duplicate } },
+      { type: "quoteOfDay", attrs: { blockId: invalidId, databaseId: local.id, viewId: "removed-view" } },
+      { type: "calendarBlock", attrs: { id: randomUUID(), blockId: calendarId, sources: [source], mode: "month" } },
+      { type: "progressBar", attrs: { mode: "year" } },
+      { type: "quoteOfDay" },
+    ] });
+    const bearer = await token([personal], false);
+    const client = await connect(bearer);
+    const endpoint = "/api/pages/" + pageId + "/dashboard-widgets";
+    const content = async () => (await boris.get("/api/pages/" + pageId + "/content")).json().content.content;
+    try {
+      const initialContent = await content();
+      const list = async () => {
+        const r = await call(client, "list_dashboard_widgets", { pageId });
+        expect(r.error, r.text).toBe(false);
+        return r.json();
+      };
+      const initial = await list();
+      expect(initial.blocks).toEqual([
+        expect.objectContaining({ kind: "chart", blockId: null, path: [0, 1], valid: true }),
+        expect.objectContaining({ kind: "quoteOfDay", blockId: invalidId, config: null, valid: false }),
+        expect.objectContaining({ kind: "calendarBlock", blockId: calendarId, valid: true }),
+      ]);
+      // Discovery neither assigns an ID to the legacy chart nor changes any saved widget.
+      expect(await content()).toEqual(initialContent);
+      const blockId = randomUUID();
+      const adopt = { pageId, blockId, expectedRevision: initial.revision, legacyPath: [0, 1], config: { kind: "chart", chartType: "line" } };
+      const adopted = await call(client, "update_dashboard_widget", adopt);
+      expect(adopted.error, adopted.text).toBe(false);
+      expect(adopted.json()).toMatchObject({ blockId, path: [0, 1], config: { kind: "chart", chartType: "line", measure: "count", viewId: local.views[0].id } });
+      const updated = await content();
+      expect(updated[0].content[0]).toEqual(initialContent[0].content[0]);
+      expect(updated[0].content[1].attrs).toMatchObject({ futureSetting: "preserve", blockId, kind: "line" });
+      expect(updated.slice(1)).toEqual(initialContent.slice(1));
+      expect((await call(client, "update_dashboard_widget", adopt)).error).toBe(true);
+      const revision = (await list()).revision;
+      const reject = async (name: string, args: Record<string, unknown>) => expect((await call(client, name, args)).error).toBe(true);
+      await reject("update_dashboard_widget", { pageId, blockId: hidden, expectedRevision: revision, config: { kind: "calendarBlock", sources: [{ databaseId: local.id, propertyId: null, color: "blue" }] } });
+      await reject("update_dashboard_widget", { pageId, blockId: duplicate, expectedRevision: revision, config: { kind: "databaseRows", limit: 10 } });
+      await reject("create_dashboard_widget", { pageId, blockId: randomUUID(), expectedRevision: revision, config: { kind: "databaseRows", databaseId: remote.id } });
+      await reject("create_dashboard_widget", { pageId, blockId: randomUUID(), expectedRevision: revision, config: { kind: "calendarBlock", sources: [{ databaseId: remote.id, propertyId: null, color: "red" }] } });
+      await reject("create_dashboard_widget", { pageId: remotePageId, blockId: randomUUID(), expectedRevision: revision, config: { kind: "databaseRows", databaseId: local.id } });
+      const repaired = await call(client, "update_dashboard_widget", { pageId, blockId: invalidId, expectedRevision: revision, config: { kind: "quoteOfDay", viewId: null } });
+      expect(repaired.error, repaired.text).toBe(false);
+      expect(repaired.json().config.viewId).toBe(null);
+      const calendar = await call(client, "update_dashboard_widget", { pageId, blockId: calendarId, expectedRevision: (await list()).revision, config: { kind: "calendarBlock", sources: [{ databaseId: local.id, propertyId: dateId, color: "green" }] } });
+      expect(calendar.error, calendar.text).toBe(false);
+      const currentContent = await content();
+      expect(currentContent[5].attrs.id).toBe(initialContent[5].attrs.id);
+      expect(currentContent[5].attrs.sources).toEqual([{ ...source, color: "green" }]);
+      const readBearer = await token([personal], true);
+      const refused = await app.inject({ method: "PATCH", url: endpoint, headers: { authorization: "Bearer " + readBearer }, payload: { blockId, expectedRevision: (await list()).revision, config: { kind: "chart", chartType: "bar" } } });
+      expect(refused.statusCode).toBe(403);
+      expect((await call(client, "list_dashboard_widgets", { pageId: remotePageId })).error).toBe(true);
+    } finally { await client.close(); }
+  });
+
+  it("guards widget insertion and competing partial writes at the exact current revision", async () => {
+    const db = (await boris.post("/api/databases", { workspaceId: personal, title: "Synthetic source" })).json().database;
+    const pageId = await boris.createPage(personal, "Synthetic guarded dashboard");
+    const endpoint = "/api/pages/" + pageId + "/dashboard-widgets";
+    const list = async () => (await boris.get(endpoint)).json();
+    const initial = await list();
+    const blockId = randomUUID();
+    const args = { blockId, expectedRevision: initial.revision, config: { kind: "databaseRows", databaseId: db.id, limit: 5 } };
+    const [one, two] = await Promise.all([boris.post(endpoint, args), boris.post(endpoint, args)]);
+    expect(one.statusCode, one.body).toBe(200);
+    expect(two.statusCode, two.body).toBe(200);
+    expect(one.json()).toEqual(two.json());
+    const revision = (await list()).revision;
+    const secondId = randomUUID();
+    expect((await boris.post(endpoint, { ...args, blockId: secondId, expectedRevision: revision, placement: { beforeBlockId: blockId } })).statusCode).toBe(200);
+    expect((await list()).blocks.map((b: { blockId: string }) => b.blockId)).toEqual([secondId, blockId]);
+    expect((await boris.post(endpoint, { ...args, config: { ...args.config, limit: 10 } })).statusCode).toBe(409);
+    expect((await boris.post(endpoint, { ...args, blockId: randomUUID() })).statusCode).toBe(409);
+    const latest = (await list()).revision;
+    const update = { blockId, expectedRevision: latest };
+    const results = await Promise.all([
+      boris.patch(endpoint, { ...update, config: { kind: "databaseRows", limit: 10 } }),
+      boris.patch(endpoint, { ...update, config: { kind: "databaseRows", limit: 20 } }),
+    ]);
+    expect(results.map(r => r.statusCode).sort()).toEqual([200, 409]);
+    expect((await list()).blocks[0].config.limit).toBe(5);
+    expect((await list()).blocks[1].config.limit).toBe(results.find(r => r.statusCode === 200)!.json().config.limit);
+  });
+
   it("creates independent native linked blocks and tabs without replacing content", async () => {
     const client = await connect(await token([personal], false));
     const invoke = async (name: string, args: Record<string, unknown>) => {
@@ -419,26 +598,43 @@ describe("MCP server", () => {
     const bearer = (await member.post("/api/tokens", { name: "Synthetic agent", workspaceIds: [team], readOnly: false, expiresInDays: null })).json().token;
     const client = await connect(bearer);
     const common = { pageId, databaseId: db.id, linkId: "shared-block" };
+    const widgetId = randomUUID();
+    const widgetConfig = { kind: "databaseRows", databaseId: db.id, limit: 5 };
+    const listWidgets = async () => {
+      const result = await call(client, "list_dashboard_widgets", { pageId });
+      expect(result.error, result.text).toBe(false);
+      return result.json();
+    };
+    expect((await listWidgets()).canEdit).toBe(false);
+    expect((await call(client, "create_dashboard_widget", { pageId, blockId: widgetId, expectedRevision: (await listWidgets()).revision, config: widgetConfig })).error).toBe(true);
     expect((await call(client, "create_linked_database_view", common)).error).toBe(true);
     expect((await boris.put("/api/pages/" + pageId + "/shares", { userId: memberId, role: "editor" })).statusCode).toBe(200);
+    const widget = await call(client, "create_dashboard_widget", { pageId, blockId: widgetId, expectedRevision: (await listWidgets()).revision, config: widgetConfig });
+    expect(widget.error, widget.text).toBe(false);
+    expect(widget.json().blockId).toBe(widgetId);
+    const patchWidget = async () => call(client, "update_dashboard_widget", { pageId, blockId: widgetId, expectedRevision: (await listWidgets()).revision, config: { kind: "databaseRows", limit: 10 } });
     const created = await call(client, "create_linked_database_view", { ...common, name: "Shared table", type: "table" });
     expect(created.error, created.text).toBe(false);
     const viewId = created.json().views[0].id;
     const edit = { ...common, viewId, name: "Shared table renamed" };
     expect((await boris.patch("/api/pages/" + db.id, { locked: true })).statusCode).toBe(200);
     expect((await call(client, "update_linked_database_view", edit)).error).toBe(false);
+    expect((await patchWidget()).error).toBe(false);
     expect((await call(client, "update_database_view", { databaseId: db.id, viewId: db.views[0].id, name: "Forbidden" })).error).toBe(true);
     expect((await boris.put("/api/pages/" + pageId + "/shares", { userId: memberId, role: "viewer" })).statusCode).toBe(200);
     expect((await call(client, "update_linked_database_view", edit)).error).toBe(true);
     expect((await boris.put("/api/pages/" + db.id + "/shares", { userId: memberId, role: "editor" })).statusCode).toBe(200);
     expect((await call(client, "update_linked_database_view", { ...edit, name: "Source editor" })).error).toBe(false);
     expect((await call(client, "create_linked_database_view", { ...common, linkId: "host-viewer" })).error).toBe(true);
+    expect((await listWidgets()).blocks).toHaveLength(1);
+    expect((await patchWidget()).error).toBe(true);
     expect((await boris.patch("/api/pages/" + pageId, { locked: true })).statusCode).toBe(200);
     expect((await call(client, "update_linked_database_view", edit)).error).toBe(true);
     await boris.delete("/api/workspaces/" + team + "/members/" + memberId);
     await boris.delete("/api/pages/" + db.id + "/shares/" + memberId);
     await boris.delete("/api/pages/" + pageId + "/shares/" + memberId);
     expect((await call(client, "list_linked_database_views", { pageId })).error).toBe(true);
+    expect((await call(client, "list_dashboard_widgets", { pageId })).error).toBe(true);
     await client.close();
   });
 
@@ -575,6 +771,9 @@ describe("OAuth", () => {
     expect(names).not.toContain("create_page");
     expect(names).toContain("list_linked_database_views");
     expect(names).not.toContain("create_linked_database_view");
+    expect(names).toContain("list_dashboard_widgets");
+    expect(names).not.toContain("create_dashboard_widget");
+    expect(names).not.toContain("update_dashboard_widget");
     expect((await call(client, "list_spaces")).json()).toHaveLength(1);
 
     const listed = (await boris.get("/api/tokens")).json().tokens;

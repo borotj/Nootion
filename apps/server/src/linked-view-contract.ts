@@ -7,7 +7,7 @@ export const linkedIdentity = z.object({
   databaseId: key.describe("Source database ID."),
   linkId: key.describe("Stable, page-local linked block ID; use a new unique ID for a new block."),
 }).strict();
-const placement = z.object({
+export const placement = z.object({
   index: z.number().int().min(0).optional().describe("Zero-based top-level block position; requires expectedRevision."),
   expectedRevision: z.string().min(1).max(64).optional().describe("Revision from list_linked_database_views."),
   beforeBlockId: key.optional(),

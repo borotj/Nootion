@@ -60,6 +60,8 @@ Agents that only know OAuth connect as Claude does above.
 | `list_database_views`, `list_database_charts` | Reads native view configuration and top-level charts on a page (downstream). |
 | `list_linked_database_views` | Discovers accessible linked database blocks, saved local views and placement revision (downstream). |
 | `create_linked_database_view`, `add_linked_database_view`, `update_linked_database_view` | Inserts a linked block, adds local tabs or updates one local view (downstream). |
+| `list_dashboard_widgets` | Discovers accessible database-backed native widgets and a placement revision (downstream). |
+| `create_dashboard_widget`, `update_dashboard_widget` | Inserts or patches one typed native widget without replacing the page (downstream). |
 | `create_database_view`, `update_database_view` | Creates and configures ordinary database views (downstream). |
 | `append_database_chart` | Appends a native dynamic chart to an authorized page (downstream). |
 | `query_database` | Rows filtered and sorted, with their values by column name. |
@@ -93,7 +95,7 @@ For `unique_id`, `config.prefix` accepts up to 20 Unicode letters, numbers or un
 
 Use `list_database_views` to read saved configuration. `create_database_view` creates a named table, board, list, gallery, calendar or timeline; configure it separately with `update_database_view` using its ID and a partial `config` (filters, sorts, grouping, columns, calculations, layout). Supplied arrays replace the previous array; omitted settings are preserved. Use stable property IDs from `get_database_schema`. Creation and update are separate native writes. View deletion is not exposed.
 
-`append_database_chart` adds a dynamic native chart to a page without replacing its existing content: `pageId`, `databaseId`, optional `viewId`, `kind` (bar, column, line, donut), optional `groupBy` property ID, and `measure` (count or numeric property ID). `list_database_charts` reads accessible top-level chart configurations. Editing existing charts and other widget types is not exposed.
+`append_database_chart` adds a dynamic native chart to a page without replacing its existing content: `pageId`, `databaseId`, optional `viewId`, `kind` (bar, column, line, donut), optional `groupBy` property ID, and `measure` (count or numeric property ID). `list_database_charts` reads accessible top-level chart configurations. Use the widget tools below for stable chart identity, placement and editing. The legacy chart tools retain their existing inputs and outputs.
 
 ### Downstream linked database views
 
@@ -104,6 +106,29 @@ Use `create_linked_database_view` with `pageId`, `databaseId`, a new unique `lin
 The initial tab inherits the source's first-view defaults, with explicit name/type/settings overriding those defaults. The operation returns the actual block and saved local views. Use `add_linked_database_view` with the same host/source/link IDs, a unique `requestId`, name, type and optional config to add a tab. Use `update_linked_database_view` with those three IDs and the local `viewId`, plus name/type/partial config. All property references are stable source property IDs; use `get_database_schema`. Supplied arrays replace old arrays; omitted settings and unknown native settings remain intact. Explicit null clears grouping/date selection and lets the native UI choose its default.
 
 For retry, reuse the same creation key and settings. Existing matching state is returned without creating another block/tab or overwriting settings; after intervening changes, list and reconcile instead of blindly retrying. Creation spans the view store and collaborative document. If an initial view exists without its block, normal retry refuses to recreate it silently. Only after listing and reconciling, use the same creation key/settings with `recoverPending: true` and a fresh guarded placement including `expectedRevision`. Conflicting or orphan-marked state is refused. This is not a general transactional or indefinite idempotency guarantee. The block's source, original database views, rows and unrelated page content remain untouched. Host editor permission is required for insertion; local tab editing follows native linked-view roles (host editor with source read, or source editor with host read), with host lock enforced. Read-only tokens get discovery only. No deletion, arbitrary block writes or cross-page relocation.
+
+### Downstream database-backed dashboard widgets
+
+`list_dashboard_widgets(pageId)` returns a page `revision`, `topLevelBlockCount`, `canEdit`, and physical nested widget `blocks` with `blockId` (null for legacy content), zero-based `path`, native `kind`, `valid` and typed `config`. Inaccessible or ambiguous widgets are omitted as a whole; authorized widgets with invalid stored configuration have `valid: false` and null config. No rows, arbitrary attributes, feed credentials or synced-block traversal. Unconfigured and non-database modes are not exposed.
+
+`create_dashboard_widget` takes `pageId`, a new client-generated UUID `blockId`, the fresh `expectedRevision` from listing, a typed `config`, and optional #17 `placement` (append by default, top-level index, or a unique before/after block ID). A matching retry with the same ID and configuration returns the same block; conflicting reuse or a stale revision for a missing block fails. Placement cannot relocate an existing block. List and reconcile after ambiguous responses; no indefinite idempotency guarantee.
+
+`update_dashboard_widget` takes `pageId`, `blockId`, fresh `expectedRevision` and a partial `config` with the same `kind`. Only supplied fields change; arrays replace membership and retain unknown attributes on retained source entries. To explicitly adopt an unaddressed legacy widget, supply its listed `legacyPath` and a fresh UUID as `blockId`. Adoption and the patch are one targeted Yjs change. No read-side identity assignment. Do not retry stale updates or reuse an adoption path without listing again.
+
+| config.kind | Supported fields (create defaults when omitted) |
+| --- | --- |
+| databaseRows | databaseId, viewId (null), limit (5; choices 3/5/10/20) |
+| progressBar | databaseId, viewId (null), checkbox (null = first checkbox), label (empty); database mode only |
+| chart | databaseId, viewId (null), chartType (bar, column, line, donut; bar), groupBy (null = native default), measure (count or numeric property ID; count) |
+| calendarBlock | sources (1–20 unique databases), mode (month or week; month) |
+| upcomingEvents | sources (same as calendar), days (14; choices 7/14/30/90) |
+| quoteOfDay | databaseId, viewId (null), authorProp (null or text/select/status property ID); database mode only |
+
+A calendar source is `{ databaseId, propertyId, color }`, with propertyId null for the native default date property and a native option color (gray, brown, orange, yellow, green, blue, purple, pink, red). Calendar date properties can be date, created time or last edited time. Explicit property/view IDs must exist and match the native type. Use ordinary database views, not local linked views. Null viewId selects the first ordinary view; an invalid explicit view is rejected, not substituted. Calendar and upcoming widgets use their native database/date source semantics, not saved-view filters.
+
+Example creation configuration: `{ "kind": "progressBar", "databaseId": "<source-id>", "viewId": "<ordinary-view-id>", "checkbox": "<checkbox-id>", "label": "Completed" }`. Use property IDs from `get_database_schema` and views from `list_database_views`. The update configuration can be as small as `{ "kind": "progressBar", "label": "New label" }`.
+
+Host viewer and reader access to **all** sources are required for discovery. Writes require an unlocked host with editor rights, and reader access to all old and new sources within the token scope. Read-only agents receive listing only. No change to source databases, rows, view configuration, calendar feeds, widget actions, nested layout insertion or kind conversion. Existing native browser computation remains authoritative.
 
 ## Keeping an eye on agents
 

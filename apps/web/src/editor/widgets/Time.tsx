@@ -48,7 +48,7 @@ export function ProgressView({ node, updateAttributes, editor, extension }: Node
   const settings = useSettings();
   const now = useNow(60_000);
   const fromDb = a.mode === "database" && !isPublic(extension);
-  const { data, rows } = useViewRows(fromDb ? a.databaseId : null, a.viewId);
+  const { data, rows, invalidView } = useViewRows(fromDb ? a.databaseId : null, a.viewId);
   const check = data?.properties.find((p) => p.id === a.checkbox) ?? data?.properties.find((p) => p.type === "checkbox");
 
   let share = 0;
@@ -70,7 +70,9 @@ export function ProgressView({ node, updateAttributes, editor, extension }: Node
 
   return (
     <Widget name="progress" icon={<Gauge size={14} />} title={label} tools={editable && settings.button}>
-      {a.mode === "database" && !a.databaseId ? (
+      {invalidView ? (
+        <p role="alert" data-widget-invalid-view className={empty}>{t("widget.view")}: {t("error.notFound")}</p>
+      ) : a.mode === "database" && !a.databaseId ? (
         <p className={empty}>{t("widget.progressChoose")}</p>
       ) : (
         <div className={box} data-progress={pct}>
