@@ -1,0 +1,43 @@
+# Downstream governance
+
+Owner: repository maintainers. Scope: minimal MCP extension and its maintenance, not deployment.
+The epic (#1) owns sequencing; individual issues own objectives, acceptance criteria, dependencies and delivery evidence.
+Use issue comments for lightweight specs/plans; store substantial specifications here only when needed.
+ADRs record durable architecture decisions, not routine implementation choices.
+
+## Canonical ownership
+
+| Concern | Authority |
+| --- | --- |
+| Scope, status, acceptance and review | GitHub issues and pull requests |
+| Native behavior and validation | apps/server, packages/shared, existing API/MCP docs |
+| Behavioral contracts | Existing Vitest suites, especially apps/server/test/mcp.test.ts |
+| Release and provenance | RELEASE.md, baseline.json, CI runs, image digests and attestations |
+| License and upstream policy | LICENSE, upstream CONTRIBUTING.md and SECURITY.md |
+
+## Lifecycle
+
+Resolve base and upstream refs, inspect concurrent work, and link one issue. Specify behavior and failure modes;
+plan the smallest patch. Use feature/<slug>, fix/<slug>, sync/upstream-<version>, release/<version> or hotfix/<slug>.
+Use Conventional Commits and English for new source comments, docs, tests, issues and handoffs.
+Add behavioral tests first where practical, then implement and run the native checks.
+Review the complete diff and exact tested revision; a green check does not authorize merge or publication.
+Preserve history; no force pushes or direct integration/release pushes. The owner approves merge and release.
+Record results, exact revisions, limitations and next steps in the issue; close only when all gates are met.
+
+## Public-data hygiene
+
+Use synthetic data and example.org placeholders. Never add personal or workspace data, production configuration,
+private repository links, private endpoints, real credentials or unredacted logs to any public artifact.
+Keep secrets in ignored local configuration; do not add deployment secrets to CI.
+Inspect diffs, fixtures, logs, screenshots and artifacts before publication. Report vulnerabilities privately via
+the repository Security tab when available; if private reporting is unavailable, ask the owner for a private channel.
+Do not put exploitable details in a public issue.
+
+## Upstream compatibility
+
+Keep original license and attribution, and make the exact corresponding modified source available under AGPL-3.0.
+Upstream does not accept code PRs; do not send unsolicited ones. Existing upstream documentation remains attribution
+and reference material, not downstream release instructions. Follow RELEASE.md for the fork.
+Track upstream equivalents per feature; remove redundant patches only after compatibility and security tests pass.
+Keep the native server and shared validation; no parallel identity boundary or unrestricted REST proxy.

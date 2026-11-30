@@ -1,0 +1,38 @@
+# Downstream release policy
+
+## Baseline and branches
+
+See [baseline.json](baseline.json) for the immutable upstream stable revision and initial develop base.
+At bootstrap the fork had only develop, one commit ahead of stable. Preserve that history.
+Develop is the integration branch. Feature/fix/sync PRs target develop. Proposed main is the stable release
+branch, initialized at the recorded upstream stable commit after owner approval and protection setup.
+Release and hotfix PRs target main; merge with history intact and merge back into develop via PR.
+Do not create main from a mutable upstream ref or pretend it already exists.
+
+Use distinct downstream release identifiers, e.g. 4.3.1-downstream.1, and tags downstream-v4.3.1-1
+only after the owner approves the stable release procedure. Keep upstream tags and version metadata intact.
+Candidate images are identified by full downstream commit SHA, never by latest, and consumers must use
+the verified registry digest rather than rely on a mutable tag. No upstream registry writes.
+
+## Candidate delivery
+
+CI must validate typecheck, lint, translations, production dependency audit, all upstream tests (including
+native MCP/OAuth), build, container health and image vulnerability checks. No skipped or failed check counts
+as success. PR execution is read-only and never publishes. Publication is an explicit owner dispatch from
+the reviewed integration revision with matching full SHA; the same workflow must test/build/scan before
+publishing. The initial candidate targets linux/amd64; arm64 is not certified by this foundation.
+Do not publish Desktop installers, request upstream signing, deploy Pages or deploy any environment.
+
+Record the exact source SHA, upstream stable base, image digest, workflow run and provenance.
+Include the license in the image and point OCI source/revision labels at the public corresponding source.
+For any future network deployment ensure users can obtain that modified source (AGPL section 13).
+Do not claim a public package until its visibility and digest have actually been verified.
+
+## Administration gate
+
+Before merge, owner must enable fork Actions if needed, require the CI test and container checks on develop
+and future main, prevent direct/force pushes and require review. At bootstrap branch listing showed develop
+unprotected, rulesets empty and the protection endpoint returned 403. The integration cannot administer
+these settings. Before publication, verify GHCR package visibility and review the candidate workflow permissions.
+A first GHCR package can be private; the owner may need to make it public. Never add personal registry tokens
+or deployment credentials. The owner explicitly authorizes each release; issue #6 owns automated synchronization.

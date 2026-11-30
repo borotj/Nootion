@@ -50,10 +50,22 @@ describe("MCP server", () => {
   it("gives read-only tokens the reading tools only", async () => {
     const client = await connect(await token([personal], true));
     const names = (await client.listTools()).tools.map((t) => t.name);
-    expect(names).toEqual(expect.arrayContaining(["search", "list_spaces", "list_pages", "read_page", "list_databases", "get_database", "query_database"]));
-    expect(names).not.toContain("create_page");
+    const readTools = ["search", "list_spaces", "list_pages", "read_page", "list_databases", "get_database", "query_database"];
+    const writeTools = [
+      "create_page",
+      "capture_to_inbox",
+      "update_page",
+      "append_to_page",
+      "replace_page_content",
+      "move_page",
+      "trash_page",
+      "create_database",
+      "add_database_row",
+      "update_database_row",
+    ];
+    expect(names.sort()).toEqual([...readTools].sort());
     const full = await connect(await token([personal], false));
-    expect((await full.listTools()).tools.map((t) => t.name)).toEqual(expect.arrayContaining(["create_page", "append_to_page", "add_database_row"]));
+    expect((await full.listTools()).tools.map((t) => t.name).sort()).toEqual([...readTools, ...writeTools].sort());
   });
 
   it("lists, creates, reads and writes pages within the token's spaces", async () => {

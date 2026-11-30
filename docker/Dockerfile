@@ -35,6 +35,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends poppler-utils tesseract-ocr tesseract-ocr-fra tesseract-ocr-eng \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /out /app
+COPY LICENSE /app/LICENSE
 RUN mkdir -p /data && chown node:node /data
 USER node
 VOLUME /data
