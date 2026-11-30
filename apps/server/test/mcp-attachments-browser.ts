@@ -199,12 +199,23 @@ try {
 
 } finally {
   socket?.close();
-  if (browser && browser.exitCode === null) {
+  if (browser && browser.exitCode === null && browser.signalCode === null) {
+    const exited = once(browser, "exit");
     browser.kill("SIGTERM");
-    await Promise.race([once(browser, "exit"), sleep(3000)]).catch(() => {});
+    await Promise.race([exited, sleep(3000)]);
+    if (browser.exitCode === null && browser.signalCode === null) {
+      browser.kill("SIGKILL");
+      await exited;
+    }
   }
   await client?.close();
+  // Chromium's last collaborative session may still be flushing its document after the
+  // process exits. Keep SQLite and the server alive until Hocuspocus has finished storing
+  // and unloading every document, including its final history snapshot.
+  await eventually(async () => app.collab.documents.size === 0 && app.collab.sockets.size === 0 ? true : undefined,
+    "Collaborative documents did not unload before database shutdown");
   await app.close();
   app.db.$client.close();
   await fs.rm(root, { recursive: true, force: true });
+  console.log("Browser, collaborative documents and database shut down cleanly.");
 }
