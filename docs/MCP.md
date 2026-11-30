@@ -151,6 +151,59 @@ together; an interruption before that boundary may leave a core write without a 
 from backup may remove later receipts; reconcile those operations from authoritative data rather than retrying.
 See [API notes](API.md#downstream-bulk-row-receipts) for migration and rollback constraints.
 
+#### Worked example: preserve operation identity when a batch reply is lost
+
+Assume a synthetic database whose native ID is `<database-id>` with a number column named Score.
+Replace the placeholder with the actual ID obtained from database discovery. The UUIDs below are
+illustrative: generate fresh UUIDs for a new workload, then keep the exact argument values and
+keys until the results have been reconciled.
+
+Call `add_database_rows` with:
+
+```json
+{
+  "databaseId": "<database-id>",
+  "items": [
+    {"operationId": "59d07b68-2725-4db4-b482-e708632ec501", "values": {"Score": 10}},
+    {"operationId": "59d07b68-2725-4db4-b482-e708632ec502", "values": {"Score": 20}}
+  ]
+}
+```
+
+If the reply is lost, resubmit the same arguments, not a new pair of UUIDs. A confirmed item
+returns `replayed` with its original row ID; a pending item may return `indeterminate`.
+If the first item is indeterminate, the second may be `not_attempted` in that retry.
+Retain confirmed row IDs and their historical revisions in the local operation ledger; do not
+assume the historical revisions still describe current state. Reconcile indeterminate items
+against authorized native reads and the operator's evidence before considering any replacement
+mutation. A fresh key is not a recovery mechanism for an uncertain creation.
+
+For an intended update, query the database with `includeRowRevision: true`, find the exact
+row ID in the results (paginate when necessary), and copy its current revision. For example,
+call `update_database_rows` with:
+
+```json
+{
+  "databaseId": "<database-id>",
+  "items": [
+    {
+      "operationId": "59d07b68-2725-4db4-b482-e708632ec503",
+      "rowId": "<confirmed-row-id>",
+      "expectedRevision": "<current-query-revision>",
+      "values": {"Score": 15}
+    }
+  ]
+}
+```
+
+If a stale revision produces a conflict, read the current row again and compare the actual
+values with the intended change. Do not silently substitute the new revision into the already
+reserved operation key. Only after resolving the conflict should a newly intended patch receive
+a fresh operation UUID and the newly read revision. If another confirmed item needs no further
+change, omit it from that patch. Verify the resulting data with a bounded query rather than
+mandatory per-item readback. This example does not bypass token scope, request limits, or the
+need for separate authorization to write the database.
+
 ### Downstream attachment transfer
 
 `upload_attachment` accepts a page/row ID, filename, MIME type (PNG, JPEG, GIF, WebP, PDF or plain text) and canonical base64 bytes, up to 1 MiB and the server's configured limit. It returns the native attachment ID, filename, size and SHA-256. To associate it with a row's file property, use `update_database_row` with a value such as `[{ "id": "<attachment-id>", "name": "image.png" }]`. This replaces that cell's value; preserve any existing files. Upload and association are separate operations; do not blindly retry after partial failure.
