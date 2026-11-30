@@ -249,6 +249,13 @@ try {
   await visible("!!document.querySelector('[data-widget=progress] [data-progress=100]')");
   await visible("(() => { const c = document.querySelector('[data-chart=bar]'); return !!c && /11/.test(c.textContent); })()");
   console.log("Chromium verified all six database-backed native widgets, two calendar sources, filtered rendering, targeted live edit and recalculation.");
+  // A later deletion must not silently switch a configured widget to the default view.
+  const deletedView = await app.inject({ method: "DELETE", url: "/api/databases/" + publications.id + "/views/" + widgetView.id, headers: { cookie } });
+  assert.equal(deletedView.statusCode, 200, deletedView.body);
+  await cdp("Page.reload");
+  await visible("document.querySelectorAll('[data-widget-invalid-view]').length === 4 && !document.querySelector('[data-widget=rows] [data-row]') && !document.querySelector('[data-chart=bar]') && !document.querySelector('[data-progress]') && !document.querySelector('[data-quote]')");
+  assert.equal((await widgetList()).blocks.filter((b: { valid: boolean }) => !b.valid).length, 4);
+  console.log("Deleted explicit ordinary view fails closed in all four widgets and MCP discovery.");
 
 } finally {
   socket?.close();

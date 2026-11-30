@@ -65,9 +65,10 @@ export function DatabaseFields({
           ))}
         </select>
       </Field>
-      {databaseId && db.data && db.data.views.length > 1 && (
+      {databaseId && db.data && (db.data.views.length > 1 || (viewId != null && !db.data.views.some(v => v.id === viewId))) && (
         <Field label={t("widget.view")}>
           <select className={field} value={viewId ?? db.data.views[0]!.id} onChange={(e) => onChange({ viewId: e.target.value })}>
+            {viewId != null && !db.data.views.some(v => v.id === viewId) && <option value={viewId} disabled>{t("widget.view")}: {t("error.notFound")}</option>}
             {db.data.views.map((v) => (
               <option key={v.id} value={v.id}>
                 {v.name}
@@ -85,10 +86,11 @@ export function useViewRows(databaseId: string | null, viewId: string | null) {
   const db = useDatabase(databaseId ?? "");
   const me = useSession().user?.id ?? null;
   const data = databaseId ? db.data : undefined;
-  const view = data?.views.find((v) => v.id === viewId) ?? data?.views[0];
+  const view = viewId == null ? data?.views[0] : data?.views.find(v => v.id === viewId);
+  const invalidView = !!data && viewId != null && !view;
   const ctx: ViewContext | null = useMemo(() => (data ? { ...data, me } : null), [data, me]);
-  const rows = useMemo(() => (ctx ? applyView(ctx, view?.config ?? {}) : []), [ctx, view?.config]);
-  return { db, data, view, rows };
+  const rows = useMemo(() => (ctx && !invalidView ? applyView(ctx, view?.config ?? {}) : []), [ctx, invalidView, view?.config]);
+  return { db, data, view, rows, invalidView };
 }
 
 /** Re-renders every `ms` milliseconds; returns the current time. */
