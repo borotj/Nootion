@@ -728,8 +728,11 @@ describe("MCP server", () => {
     // Simulate the documented distinct interrupted-store state with the same physical layout and local view.
     await writeContent(app.collab, app.db, pageId, { type: "doc", content: [
       { type: "columns", attrs: { blockId: groupId }, content: columnIds.map(blockId => ({ type: "column", attrs: { blockId }, content: [{ type: "paragraph" }] })) },
+      { type: "paragraph", content: [{ type: "text", text: "Synthetic concurrent change" }] },
     ] });
     const current = (await boris.get(layout)).json().revision;
+    // The existing revision is a canonical content hash, not a monotonic counter.
+    expect(current).not.toBe(revision);
     const recovery = { ...args, recoverPending: true, placement: { ...args.placement, expectedRevision: current } };
     expect((await boris.post(endpoint, recovery)).statusCode).toBe(409);
     app.db.$client.prepare("UPDATE database_views SET orphaned_at = NULL WHERE id = ?").run(saved);
