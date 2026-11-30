@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyPluginAsync, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -160,6 +160,58 @@ async function checkSchemaTarget(call: Call, type: PropertyType, config: Propert
   }
 }
 
+const MAX_ATTACHMENT_UPLOAD = 1024 * 1024;
+const MAX_ATTACHMENT_CHUNK = 256 * 1024;
+const attachmentMimeTypes = ["image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf", "text/plain"] as const;
+type AttachmentMime = (typeof attachmentMimeTypes)[number];
+const sha256 = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+
+function decodeAttachment(data: string, mimeType: AttachmentMime) {
+  const bytes = Buffer.from(data, "base64");
+  if (!bytes.length || bytes.length > MAX_ATTACHMENT_UPLOAD || bytes.toString("base64") !== data) throw new ApiError("Invalid or oversized base64 attachment.");
+  const starts = (hex: string) => bytes.subarray(0, hex.length / 2).equals(Buffer.from(hex, "hex"));
+  const matches = mimeType === "image/png" ? starts("89504e470d0a1a0a")
+    : mimeType === "image/jpeg" ? starts("ffd8ff")
+    : mimeType === "image/gif" ? starts("474946383761") || starts("474946383961")
+    : mimeType === "image/webp" ? starts("52494646") && bytes.subarray(8, 12).toString("ascii") === "WEBP"
+    : mimeType === "application/pdf" ? starts("255044462d")
+    : !bytes.includes(0) && Buffer.from(bytes.toString("utf8"), "utf8").equals(bytes);
+  if (!matches) throw new ApiError("Attachment bytes do not match the declared file type.");
+  return bytes;
+}
+
+function attachmentTransfer(app: FastifyInstance, req: FastifyRequest) {
+  const authorization = req.headers.authorization!;
+  async function upload(pageId: string, filename: string, mimeType: AttachmentMime, data: string) {
+    if (/[\x00-\x1f\x7f"\\/]/.test(filename) || filename === "." || filename === "..") throw new ApiError("Invalid attachment filename.");
+    const bytes = decodeAttachment(data, mimeType);
+    if (bytes.length > app.config.maxUploadMb * 1024 * 1024) throw new ApiError("Attachment exceeds the server upload limit.");
+    const boundary = "nootion-" + randomUUID();
+    const payload = Buffer.concat([
+      Buffer.from("--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" + filename + "\"\r\nContent-Type: " + mimeType + "\r\n\r\n"),
+      bytes, Buffer.from("\r\n--" + boundary + "--\r\n"),
+    ]);
+    const res = await app.inject({ method: "POST", url: "/api/pages/" + encodeURIComponent(pageId) + "/attachments", headers: { authorization, "content-type": "multipart/form-data; boundary=" + boundary }, payload });
+    if (res.statusCode !== 200) throw new ApiError("Attachment upload refused (HTTP " + res.statusCode + ").");
+    return { ...res.json().attachment, sha256: sha256(bytes) };
+  }
+  async function download(attachmentId: string, offset: number, length: number) {
+    const res = await app.inject({
+      method: "GET", url: "/api/attachments/" + encodeURIComponent(attachmentId) + "?download",
+      headers: { authorization, range: "bytes=" + offset + "-" + (offset + length - 1) },
+    });
+    if (res.statusCode >= 300 && res.statusCode < 400) throw new ApiError("Storage redirects are not followed by MCP; use the authorized REST download.");
+    if (res.statusCode !== 206) throw new ApiError("Attachment range unavailable (HTTP " + res.statusCode + ").");
+    const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(String(res.headers["content-range"] ?? ""));
+    const bytes = res.rawPayload;
+    if (!range || Number(range[1]) !== offset || bytes.length > length || Number(range[2]) - offset + 1 !== bytes.length || Number(range[3]) <= Number(range[2])) throw new ApiError("Invalid attachment range response.");
+    const total = Number(range[3]);
+    const next = offset + bytes.length;
+    return { attachmentId, offset, total, data: bytes.toString("base64"), sha256: sha256(bytes), nextOffset: next < total ? next : null };
+  }
+  return { upload, download };
+}
+
 const viewSettings = viewConfigSchema.pick({
   columns: true, calculations: true, filters: true, filterMode: true, simpleFilters: true, sorts: true,
   groupBy: true, dateProperty: true, calendarMode: true, timelineScale: true, showPreview: true, cardSize: true,
@@ -198,7 +250,7 @@ const chartSettings = z.object({
 const chartGroupTypes = ["title", "status", "select", "multi_select", "checkbox", "person", "created_by", "last_edited_by", "date", "created_time", "last_edited_time", "text", "url", "email", "number"];
 
 /** The tools a token gets: reading always, writing unless it is read-only. */
-function buildServer(call: Call, scope: TokenScope): McpServer {
+function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof attachmentTransfer>): McpServer {
   const server = new McpServer({ name: "nootion", version: VERSION }, { instructions: INSTRUCTIONS });
   const read: ToolAnnotations = { readOnlyHint: true, openWorldHint: false };
   const write: ToolAnnotations = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
@@ -380,6 +432,17 @@ function buildServer(call: Call, scope: TokenScope): McpServer {
   );
 
   tool(
+    "download_attachment",
+    {
+      title: "Download attachment bytes",
+      description: "Returns a bounded base64 chunk of an authorized attachment, with SHA-256 and nextOffset. The hash covers this chunk, not the whole file. Does not follow storage redirects.",
+      inputSchema: { attachmentId: id("attachment"), offset: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - MAX_ATTACHMENT_CHUNK).default(0), length: z.number().int().min(1).max(MAX_ATTACHMENT_CHUNK).default(MAX_ATTACHMENT_CHUNK) },
+      annotations: read,
+    },
+    async ({ attachmentId, offset, length }) => json(await transfer.download(attachmentId, offset, length)),
+  );
+
+  tool(
     "list_database_views",
     {
       title: "List database views",
@@ -476,6 +539,19 @@ function buildServer(call: Call, scope: TokenScope): McpServer {
     },
   );
 
+
+
+
+  tool(
+    "upload_attachment",
+    {
+      title: "Upload an attachment",
+      description: "Attaches up to 1 MiB of base64-encoded file bytes to a page or database row. Returns the attachment ID and SHA-256. No URL or local path input. Use update_database_row to associate the ID with a file property.",
+      inputSchema: { pageId: id("page"), filename: z.string().min(1).max(255), mimeType: z.enum(attachmentMimeTypes), data: z.string().min(4).max(4 * Math.ceil(MAX_ATTACHMENT_UPLOAD / 3)) },
+      annotations: write,
+    },
+    async ({ pageId, filename, mimeType, data }) => json(await transfer.upload(pageId, filename, mimeType, data)),
+  );
 
   tool(
     "create_page",
@@ -736,7 +812,7 @@ export const mcpRoutes: FastifyPluginAsync = async (app) => {
         .header("www-authenticate", `Bearer resource_metadata="${metadata}"${bearer ? ', error="invalid_token"' : ""}`)
         .send(rpcError(-32001, "Unauthorized"));
     }
-    const server = buildServer(apiCaller(app, req), found.scope);
+    const server = buildServer(apiCaller(app, req), found.scope, attachmentTransfer(app, req));
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     reply.raw.on("close", () => {
       void transport.close();

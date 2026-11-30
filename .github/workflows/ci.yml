@@ -71,6 +71,9 @@ jobs:
           packages: poppler-utils tesseract-ocr tesseract-ocr-fra tesseract-ocr-eng
       - run: pnpm test
       - run: pnpm build
+      - name: Verify MCP persistence and native browser rendering
+        timeout-minutes: 3
+        run: pnpm --filter @nootion/server exec tsx test/mcp-attachments-browser.ts
 
   container:
     needs: test
