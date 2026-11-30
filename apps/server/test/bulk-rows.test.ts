@@ -10,7 +10,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { buildApp } from "../src/app.js";
 import { openDb } from "../src/db/index.js";
 import { loadConfig } from "../src/config.js";
-import { Client, inviteUser, makeApp, setupAdmin } from "./helpers.js";
+import { inviteUser, makeApp, setupAdmin } from "./helpers.js";
 
 const apps: FastifyInstance[] = [];
 const clients: McpClient[] = [];
