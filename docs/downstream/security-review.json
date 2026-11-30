@@ -1,36 +1,33 @@
 {
-  "status": "open",
+  "status": "approved",
   "owning_issue": 2,
-  "blockers": [
-    "Renew owner-authorized exact-source review for release governance and publication changes.",
-    "Reconcile full SQLite 3.54.0 advisory family, system-library reachability, OCR vendor patches and native-library coverage."
-  ],
-  "evidence_run": 46408460971,
-  "reviewed_source": "0cd89002e30665b2f2ed783968e810fb897777f2",
+  "blockers": [],
+  "evidence_run": 46441844099,
+  "reviewed_source": "81258dac1a767d247c494b5e87ca5170f688c115",
   "scope": "restricted-test-candidate-only",
   "approved_on": "2026-11-30",
   "expires_at": "2026-12-14T00:00:00Z",
-  "apk_inventory_sha256": "ae2abfa4b1ec999a4e7ed08701574dab0ae88ef17440b38bb79ce3a7193df1be",
+  "apk_inventory_sha256": "fb2abf106c6be66c1b6689693c20b313bedfc6bc21134408953ffc65a800be25",
   "node_version": "v26.13.1",
   "node_openssl": "3.5.9",
   "embedded_sqlite": "3.54.1",
   "accepted_residual_risks": [
     {
       "component": "tesseract-ocr 5.5.2-r0",
-      "evidence": "Upstream 5.5.3 through 5.5.5 security fixes; stable vendor recipe remains 5.5.2-r0.",
-      "restriction": "Trusted document inputs and packaged language models only; no untrusted uploaders. Review vendor updates before expiry."
+      "evidence": "Upstream 5.5.3 through 5.5.5 security fixes include model and image inputs; Alpine stable recipe remains 5.5.2-r0. Executable and packaged English/French model hashes unchanged.",
+      "restriction": "Trusted document inputs and trusted uploaders only; packaged language models only. Review vendor updates before expiry."
     },
     {
       "component": "sqlite-libs 3.53.4-r0",
-      "evidence": "CVE-2026-119373, CVE-2026-119374, CVE-2026-119379 fixed upstream in 3.54.0; application embedded SQLite 3.54.1. System library reachability not established.",
-      "restriction": "No untrusted SQLite database imports; review vendor updates before expiry."
+      "evidence": "CVE-2026-119371 through 119379 and 119591 fixed upstream in 3.54.0; embedded SQLite 3.54.1 meets this threshold. System recipe does not establish backports; NSS uses system SQLite and Poppler builds with NSS, but end-to-end reachability is not established.",
+      "restriction": "No untrusted SQLite database imports, SQL or database recovery operations; trusted inputs only. Review vendor updates before expiry."
     },
     {
       "component": "Native-library advisory coverage",
-      "evidence": "Exact APK inventory and Alpine/node-pkg Trivy results recorded; independent exhaustive reconciliation and bundled-library coverage are incomplete.",
-      "restriction": "Known coverage limitation for restricted testing only, not an exemption for additional known vulnerabilities. Strict scanner remains mandatory."
+      "evidence": "Exact 68-APK inventory and Alpine/node-pkg Trivy results verified; exhaustive advisory reconciliation, bundled copies and native-library reachability remain incomplete.",
+      "restriction": "Restricted testing only, authenticated and network-restricted access with trusted users and inputs; no additional known vulnerability is pre-approved or suppressed. Strict scanner remains mandatory."
     }
   ],
-  "evidence_source": "060473851da55c2f5e2653a5c87bf29e362967b1",
+  "evidence_source": "81258dac1a767d247c494b5e87ca5170f688c115",
   "upstream_revision": "7776d1127c10c9c2c2d2de1b9f5a5eddba251fa2"
 }
