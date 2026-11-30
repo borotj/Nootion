@@ -57,6 +57,9 @@ Agents that only know OAuth connect as Claude does above.
 | `get_database_schema` | Property IDs, types, positions and native configuration, without row values (downstream). |
 | `download_attachment` | Reads an authorized attachment as bounded base64 chunks with SHA-256 (downstream). |
 | `upload_attachment` | Uploads bounded base64 file bytes to a page or row (downstream). |
+| `list_database_views`, `list_database_charts` | Reads native view configuration and top-level charts on a page (downstream). |
+| `create_database_view`, `update_database_view` | Creates and configures ordinary database views (downstream). |
+| `append_database_chart` | Appends a native dynamic chart to an authorized page (downstream). |
 | `query_database` | Rows filtered and sorted, with their values by column name. |
 | `create_page` | A new page, with its content in Markdown. |
 | `capture_to_inbox` | Drops a quick note in your inbox, to file later. |
@@ -81,6 +84,12 @@ Use `update_database_property` with `databaseId`, `propertyId`, and a new `name`
 `upload_attachment` accepts a page/row ID, filename, MIME type (PNG, JPEG, GIF, WebP, PDF or plain text) and canonical base64 bytes, up to 1 MiB and the server's configured limit. It returns the native attachment ID, filename, size and SHA-256. To associate it with a row's file property, use `update_database_row` with a value such as `[{ "id": "<attachment-id>", "name": "image.png" }]`. This replaces that cell's value; preserve any existing files. Upload and association are separate operations; do not blindly retry after partial failure.
 
 `download_attachment` takes an attachment ID, optional byte offset and length (at most 256 KiB). It returns base64 data, chunk SHA-256, total length and nextOffset (null when complete). Empty files and storage redirects are not supported by this MCP transfer; use the authorized REST API for those or larger uploads. No arbitrary URL or host path is accepted. The file type check is a basic signature check, not malware detection. Clients need actual byte access and base64 support; SDK compatibility does not imply that every chat client can access uploaded files.
+
+### Downstream views and charts
+
+Use `list_database_views` to read saved configuration. `create_database_view` creates a named table, board, list, gallery, calendar or timeline; configure it separately with `update_database_view` using its ID and a partial `config` (filters, sorts, grouping, columns, calculations, layout). Supplied arrays replace the previous array; omitted settings are preserved. Use stable property IDs from `get_database_schema`. Creation and update are separate native writes. Linked-view creation and view deletion are not exposed.
+
+`append_database_chart` adds a dynamic native chart to a page without replacing its existing content: `pageId`, `databaseId`, optional `viewId`, `kind` (bar, column, line, donut), optional `groupBy` property ID, and `measure` (count or numeric property ID). `list_database_charts` reads accessible top-level chart configurations. Editing existing charts, other widget types and linked dashboard views are not exposed.
 
 ## Keeping an eye on agents
 

@@ -53,12 +53,21 @@ try {
     return JSON.parse(response.content[0]!.text);
   }
   client = await connect();
-  const database = await call("create_database", { spaceId: workspaceId, title: "Synthetic attachments", columns: [{ name: "Image", type: "file" }] });
+  const database = await call("create_database", { spaceId: workspaceId, title: "Synthetic attachments", columns: [{ name: "Image", type: "file" }, { name: "Score", type: "number" }, { name: "Group", type: "text" }] });
   const title = database.columns.find((p: { type: string }) => p.type === "title").name;
-  const row = await call("add_database_row", { databaseId: database.id, values: { [title]: "Synthetic row" } });
+  const row = await call("add_database_row", { databaseId: database.id, values: { [title]: "Synthetic row", Score: 10, Group: "A" } });
   const bytes = await fs.readFile(path.join(import.meta.dirname, "fixtures/invoice.png"));
   const attachment = await call("upload_attachment", { pageId: row.id, filename: "invoice.png", mimeType: "image/png", data: bytes.toString("base64") });
   await call("update_database_row", { databaseId: database.id, rowId: row.id, values: { Image: [{ id: attachment.id, name: attachment.filename }] } });
+  const score = database.columns.find((p: { name: string }) => p.name === "Score").id;
+  const group = database.columns.find((p: { name: string }) => p.name === "Group").id;
+  const low = await call("add_database_row", { databaseId: database.id, values: { [title]: "Low score row", Score: 2, Group: "B" } });
+  const filtered = await call("create_database_view", { databaseId: database.id, name: "High scores", type: "table" });
+  await call("update_database_view", { databaseId: database.id, viewId: filtered.id, config: { filters: [{ propertyId: score, operator: "gt", value: 5 }] } });
+  const gallery = await call("create_database_view", { databaseId: database.id, name: "Gallery", type: "gallery" });
+  await call("update_database_view", { databaseId: database.id, viewId: gallery.id, config: { cardSize: "large", showPreview: true } });
+  const dashboard = await call("create_page", { spaceId: workspaceId, title: "Synthetic dashboard" });
+  await call("append_database_chart", { pageId: dashboard.id, databaseId: database.id, viewId: filtered.id, kind: "bar", groupBy: group, measure: score });
   const cookie = admin.cookie;
   await client.close();
   client = undefined;
@@ -76,7 +85,7 @@ try {
   assert.deepEqual(rows.rows.find((r: { id: string }) => r.id === row.id).values.Image, ["invoice.png"]);
   console.log("MCP attachment and row association survived database/server restart.");
 
-  browser = spawn(process.env.CHROME_BIN ?? "google-chrome", ["--headless", "--no-sandbox", "--disable-dev-shm-usage", "--disable-background-networking", "--remote-debugging-port=0", "--user-data-dir=" + profile, "about:blank"], { stdio: "ignore" });
+  browser = spawn(process.env.CHROME_BIN ?? "google-chrome", ["--headless", "--window-size=1280,900", "--no-sandbox", "--disable-dev-shm-usage", "--disable-background-networking", "--remote-debugging-port=0", "--user-data-dir=" + profile, "about:blank"], { stdio: "ignore" });
   browser.on("error", () => {});
   const port = await eventually(async () => {
     try { return (await fs.readFile(path.join(profile, "DevToolsActivePort"), "utf8")).split("\n")[0]; } catch { return undefined; }
@@ -122,6 +131,23 @@ try {
   await cdp("Page.navigate", { url: base + href });
   await visible("Array.from(document.images).some(i => i.complete && i.naturalWidth > 0 && i.naturalHeight > 0 && i.getBoundingClientRect().width > 0)");
   console.log("Chromium rendered the native file cell and decoded the original PNG.");
+  await cdp("Page.navigate", { url: base + "/page/" + database.id });
+  async function selectTab(name: string) {
+    await visible("(() => { const t = Array.from(document.querySelectorAll('[role=tab]')).find(t => t.textContent.trim() === " + JSON.stringify(name) + "); if (!t) return false; if (t.getAttribute('aria-selected') !== 'true') t.click(); return true; })()");
+  }
+  await selectTab("High scores");
+  const highSelector = '[data-row-id="' + row.id + '"]';
+  const lowSelector = '[data-row-id="' + low.id + '"]';
+  await visible("!!document.querySelector(" + JSON.stringify(highSelector) + ") && !document.querySelector(" + JSON.stringify(lowSelector) + ")");
+  await selectTab("Gallery");
+  await visible("!!document.querySelector('[data-card-size=large] article[aria-label=\"Synthetic row\"] [data-preview]') && !!document.querySelector('[data-card-size=large] article[aria-label=\"Low score row\"]')");
+  await cdp("Page.navigate", { url: base + "/page/" + dashboard.id });
+  await visible("(() => { const c = document.querySelector('[data-chart=bar]'); return !!c && /A/.test(c.textContent) && /10/.test(c.textContent) && !/B/.test(c.textContent); })()");
+  await call("update_database_row", { databaseId: database.id, rowId: row.id, values: { Score: 13 } });
+  await cdp("Page.reload");
+  await visible("(() => { const c = document.querySelector('[data-chart=bar]'); return !!c && /A/.test(c.textContent) && /13/.test(c.textContent); })()");
+  console.log("Chromium verified filtered table, gallery layout and recalculated native chart.");
+
 } finally {
   socket?.close();
   if (browser && browser.exitCode === null) {

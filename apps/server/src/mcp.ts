@@ -4,7 +4,7 @@ import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
-import { OPTION_COLORS, SEARCH_KINDS, propertyConfigSchema, uniqueIdText, type PropertyConfig, type PropertyType, type CellValue, type DatabaseProperty, type RelatedRow, type WorkspaceSummary } from "@nootion/shared";
+import { OPTION_COLORS, SEARCH_KINDS, VIEW_TYPES, isActiveFilter, viewConfigSchema, propertyConfigSchema, type DatabaseRow, type DatabaseViewInfo, uniqueIdText, type PropertyConfig, type PropertyType, type CellValue, type DatabaseProperty, type RelatedRow, type WorkspaceSummary } from "@nootion/shared";
 import { findTokenUser, type TokenScope } from "./api-tokens.js";
 
 const VERSION = "1.2.0";
@@ -82,7 +82,7 @@ const columns = (properties: DatabaseProperty[]) =>
   properties.map((p) => ({ id: p.id, name: p.name, type: p.type, ...(p.config.options ? { options: p.config.options.map((o) => o.name) } : {}) }));
 
 interface DatabaseAnswer {
-  database: { id: string; title: string; properties: DatabaseProperty[]; views: { id: string; name: string; type: string }[]; rows: unknown[] };
+  database: { id: string; title: string; properties: DatabaseProperty[]; views: DatabaseViewInfo[]; rows: DatabaseRow[] };
 }
 interface QueryAnswer {
   properties: DatabaseProperty[];
@@ -211,6 +211,43 @@ function attachmentTransfer(app: FastifyInstance, req: FastifyRequest) {
   }
   return { upload, download };
 }
+
+const viewSettings = viewConfigSchema.pick({
+  columns: true, calculations: true, filters: true, filterMode: true, simpleFilters: true, sorts: true,
+  groupBy: true, dateProperty: true, calendarMode: true, timelineScale: true, showPreview: true, cardSize: true,
+}).strict();
+
+function validateViewSettings(database: DatabaseAnswer["database"], settings: z.infer<typeof viewSettings>) {
+  const ids = new Set(database.properties.map(p => p.id));
+  const referenced = [
+    ...(settings.columns ?? []).map(c => c.propertyId),
+    ...Object.keys(settings.calculations ?? {}),
+    ...(settings.filters ?? []).map(f => f.propertyId),
+    ...(settings.simpleFilters ?? []).map(f => f.propertyId),
+    ...(settings.sorts ?? []).map(s => s.propertyId),
+    ...(settings.groupBy ? [settings.groupBy] : []),
+    ...(settings.dateProperty ? [settings.dateProperty] : []),
+  ];
+  if (referenced.some(id => !ids.has(id))) throw new ApiError("A view setting refers to an unknown property.");
+  for (const filter of [...(settings.filters ?? []), ...(settings.simpleFilters ?? [])]) {
+    const prop = database.properties.find(p => p.id === filter.propertyId)!;
+    // A computed column without a value has no inferred filter kind yet.
+    if ((prop.type === "formula" || prop.type === "rollup") && !database.rows.length) continue;
+    if (!isActiveFilter(filter, database)) throw new ApiError("Invalid or incomplete view filter.");
+  }
+  if (settings.dateProperty && !database.properties.some(p => p.id === settings.dateProperty && ["date", "created_time", "last_edited_time"].includes(p.type))) {
+    throw new ApiError("The date property must contain dates.");
+  }
+}
+
+const chartSettings = z.object({
+  databaseId: id("database"),
+  viewId: id("view").nullable().default(null),
+  kind: z.enum(["bar", "column", "line", "donut"]).default("bar"),
+  groupBy: id("grouping property").nullable().default(null),
+  measure: z.string().min(1).max(200).default("count"),
+}).strict();
+const chartGroupTypes = ["title", "status", "select", "multi_select", "checkbox", "person", "created_by", "last_edited_by", "date", "created_time", "last_edited_time", "text", "url", "email", "number"];
 
 /** The tools a token gets: reading always, writing unless it is read-only. */
 function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof attachmentTransfer>): McpServer {
@@ -405,7 +442,105 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     async ({ attachmentId, offset, length }) => json(await transfer.download(attachmentId, offset, length)),
   );
 
+  tool(
+    "list_database_views",
+    {
+      title: "List database views",
+      description: "Reads the database's native views, including IDs, filters, sorts and layout configuration.",
+      inputSchema: { databaseId: id("database") },
+      annotations: read,
+    },
+    async ({ databaseId }) => json((await readSchema(call, databaseId)).views),
+  );
+
+  tool(
+    "list_database_charts",
+    {
+      title: "List database charts on a page",
+      description: "Reads top-level native chart configuration from a page for source databases this token can read.",
+      inputSchema: { pageId: id("page") },
+      annotations: read,
+    },
+    async ({ pageId }) => {
+      const { content } = await call<{ content: { content?: { type: string; attrs?: unknown }[] } }>("GET", "/pages/" + encodeURIComponent(pageId) + "/content");
+      const charts = [];
+      for (const node of content.content ?? []) {
+        if (node.type !== "chart") continue;
+        const parsed = chartSettings.safeParse(node.attrs);
+        if (!parsed.success) continue;
+        try {
+          await readSchema(call, parsed.data.databaseId);
+          charts.push(parsed.data);
+        } catch (err) {
+          if (!(err instanceof ApiError)) throw err;
+        }
+      }
+      return json(charts);
+    },
+  );
+
   if (scope.readOnly) return server;
+
+  tool(
+    "create_database_view",
+    {
+      title: "Create database view",
+      description: "Creates an ordinary database view. Configure it afterwards with update_database_view; read before retrying.",
+      inputSchema: { databaseId: id("database"), name: z.string().trim().min(1).max(100), type: z.enum(VIEW_TYPES).default("table") },
+      annotations: write,
+    },
+    async ({ databaseId, name, type }) => {
+      const database = await readSchema(call, databaseId);
+      if (database.views.some(v => v.name.toLowerCase() === name.toLowerCase())) throw new ApiError("A view with this name already exists.");
+      const { view } = await call<{ view: DatabaseViewInfo }>("POST", "/databases/" + encodeURIComponent(databaseId) + "/views", { name, type });
+      return json(view);
+    },
+  );
+
+  tool(
+    "update_database_view",
+    {
+      title: "Update database view",
+      description: "Updates a view's name, type or supported settings. Settings not supplied are preserved; arrays supplied replace their previous values.",
+      inputSchema: { databaseId: id("database"), viewId: id("view"), name: z.string().trim().min(1).max(100).optional(), type: z.enum(VIEW_TYPES).optional(), config: viewSettings.optional() },
+      annotations: write,
+    },
+    async ({ databaseId, viewId, name, type, config }) => {
+      const database = await readSchema(call, databaseId);
+      const view = database.views.find(v => v.id === viewId);
+      if (!view) throw new ApiError("View not found in this database.");
+      if (name !== undefined && database.views.some(v => v.id !== viewId && v.name.toLowerCase() === name.toLowerCase())) throw new ApiError("A view with this name already exists.");
+      if (name === undefined && type === undefined && config === undefined) throw new ApiError("Supply a name, type or configuration.");
+      if (config) validateViewSettings(database, config);
+      await call("PATCH", "/databases/" + encodeURIComponent(databaseId) + "/views/" + encodeURIComponent(viewId), {
+        ...(name !== undefined ? { name } : {}),
+        ...(type !== undefined ? { type } : {}),
+        ...(config ? { config: { ...view.config, ...config } } : {}),
+      });
+      return json((await readSchema(call, databaseId)).views.find(v => v.id === viewId));
+    },
+  );
+
+  tool(
+    "append_database_chart",
+    {
+      title: "Append a database chart",
+      description: "Appends a native dynamic chart to a page without replacing content. Use property IDs for grouping and numeric measures; count counts rows.",
+      inputSchema: { pageId: id("page"), ...chartSettings.shape },
+      annotations: write,
+    },
+    async ({ pageId, ...attrs }) => {
+      const database = await readSchema(call, attrs.databaseId);
+      if (attrs.viewId && !database.views.some(v => v.id === attrs.viewId)) throw new ApiError("Chart view not found.");
+      if (attrs.groupBy && !database.properties.some(p => p.id === attrs.groupBy && chartGroupTypes.includes(p.type))) throw new ApiError("Unsupported chart grouping property.");
+      if (attrs.measure !== "count" && !database.properties.some(p => p.id === attrs.measure && ["number", "currency", "percent"].includes(p.type))) throw new ApiError("Chart measure must be count or a numeric property.");
+      await call("POST", "/pages/" + encodeURIComponent(pageId) + "/content", { content: { type: "doc", content: [{ type: "chart", attrs }] } });
+      return json({ pageId, ...attrs });
+    },
+  );
+
+
+
 
   tool(
     "upload_attachment",
