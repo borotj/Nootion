@@ -1,0 +1,10 @@
+{
+  "status": "open",
+  "owning_issue": 2,
+  "blockers": [
+    "Tesseract source-build validation and remaining upstream advisory reconciliation",
+    "System SQLite vendor patch and applicability review",
+    "Remaining native-library advisory reconciliation and scanner coverage review"
+  ],
+  "evidence_run": 46338496909
+}

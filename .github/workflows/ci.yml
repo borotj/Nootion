@@ -47,6 +47,10 @@ jobs:
             test "$ACTOR" = "$OWNER"
             test "$TRIGGERING_ACTOR" = "$OWNER"
             test "$sha" = "$REQUESTED"
+            jq -e '.status == "approved" and .blockers == []' docs/downstream/security-review.json >/dev/null || {
+              echo "Independent security review is not approved; candidate publication blocked."
+              exit 1
+            }
           fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "Tested source: $sha" >> "$GITHUB_STEP_SUMMARY"
@@ -114,7 +118,8 @@ jobs:
           set -eu
           docker run --rm --entrypoint /bin/sh nootion-candidate:tested -ec '
             pdftotext -v
-            tesseract --version
+            tesseract --version | grep -E "^tesseract 5[.]5[.]4([[:space:]]|$)"
+            ! apk info -e tesseract-ocr
             tesseract --list-langs | grep -x eng
             tesseract --list-langs | grep -x fra
             test "$(id -u)" -ne 0
@@ -144,6 +149,10 @@ jobs:
           docker run --rm --network none --entrypoint /bin/sh nootion-candidate:tested -ec '
             cat /etc/os-release
             apk info -v | sort
+            tesseract --version
+            cat /usr/local/share/licenses/tesseract/model-packages.txt
+            sha256sum /usr/local/bin/tesseract /usr/local/share/tessdata/eng.traineddata /usr/local/share/tessdata/fra.traineddata
+            ldd /usr/local/bin/tesseract
             node --version
             node -p "process.versions.openssl"
             node -e "const Database = require(\"better-sqlite3\"); const db = new Database(\":memory:\"); console.log(db.prepare(\"SELECT sqlite_version() AS version\").get()); console.log(db.pragma(\"compile_options\")); db.close()"

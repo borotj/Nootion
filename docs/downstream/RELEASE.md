@@ -27,7 +27,7 @@ Record the exact source SHA, upstream stable base, image digest, workflow run an
 Retain the runtime package inventory and machine-readable security scan; review upstream advisories for native
 libraries and document scanner coverage gaps, distro support (including community repositories) and unresolved
 findings. A green scanner alone is not security approval. No candidate publication while a known security
-review blocker remains. See [security review](SECURITY-REVIEW.md). Refresh the pinned base through a reviewed
+review blocker remains. Owner dispatch fails closed unless [security-review.json](security-review.json) records approved status and no blockers, after a reviewed owner-authorized change. See [security review](SECURITY-REVIEW.md). Refresh the pinned base through a reviewed
 change; package repositories are mutable, so record the exact built image and package versions.
 Include the license in the image and point OCI source/revision labels at the public corresponding source.
 For any future network deployment ensure users can obtain that modified source (AGPL section 13).

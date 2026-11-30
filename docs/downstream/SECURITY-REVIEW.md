@@ -14,6 +14,18 @@ Alpine build and health passed; 76 server test files (490 tests), 13 web test fi
 
 The visible Debian 13 text log yielded 82 package/advisory rows and 37 distinct CVE IDs against 90 reported findings. Do not claim complete reconciliation. The next run must retain JSON and a full runtime inventory. No CVE exclusions or risk acceptances have been introduced.
 
+## Verified artifact — 2edc56b
+
+[CI 46338496909](https://github.com/borotj/Nootion/actions/runs/46338496909) passed all tests including isolated PDF and OCR fixtures. The [security-evidence artifact](https://github.com/borotj/Nootion/actions/runs/46338496909/artifacts/15341247948) was downloaded, inspected, and verified against SHA-256 `823fadb5ff7857190442019e73ca7b9ec7f5fad9ed21c6c1bba7b5ba0e2cc1b2`. JSON reports two result types (alpine, node-pkg) with zero findings. Image ID `sha256:fa0dfd747ceb2105e1dae1dcea149cf88e2ea91a95647a3952df98052f9d31b9`. Runtime inventory confirms Alpine 3.24.4, Node 26.13.1, OpenSSL 3.5.9, system SQLite 3.53.4-r0, and better-sqlite3 embedded SQLite 3.54.1 (FTS5 enabled; session extension not listed). libxml2 is not an installed APK; bundled copy status is not established.
+
+## Remediation candidate
+
+Tesseract 5.5.4 is available in Alpine edge, not in the tested stable package inventory. [Upstream release](https://github.com/tesseract-ocr/tesseract/releases/tag/5.5.4) includes fixes for 17 advisories; [GHSA-jrf4-mx9r-v94h](https://github.com/tesseract-ocr/tesseract/security/advisories/GHSA-jrf4-mx9r-v94h) is fixed in 5.5.4. Use a temporary isolated source build from the upstream release archive with the SHA-512 checksum from [Alpine's pinned packaging recipe](https://github.com/alpinelinux/aports/blob/8e409d95a97358028c0fc74e2668897a6b4683ec/community/tesseract-ocr/APKBUILD). Source tag resolves to 7e548e6eff172f38f97664afe7f7ce40db36c8d6. Build and runtime remain on the same stable base; only language models from signed stable APKs are copied, not the older OCR executable. Retain the upstream license, record model package versions and binary checksums, and test the actual installed version. Source-built libraries are not necessarily covered by Trivy package scanning; independent advisory review remains mandatory. Return to a supported fixed stable package when available. This is an experimental remediation, not a release approval.
+
+[SQLite upstream CVE list](https://www.sqlite.org/cves.html) records CVE-2026-119373, CVE-2026-119374 and CVE-2026-119379 as fixed in 3.54.0. The embedded SQLite 3.54.1 meets that version threshold; system SQLite 3.53.4-r0 still requires vendor patch and dependency/reachability review. Do not treat these two copies as interchangeable. Remaining advisory families and the post-5.5.4 OCR advisories are open.
+
+A fail-closed publication check now reads `security-review.json`; PR verification remains read-only and may succeed while independent review is open. Closing this gate requires reviewed evidence and owner approval through a PR, not merely a green scan.
+
 ## Independent advisory reconciliation
 
 | Family | Evidence and disposition |
