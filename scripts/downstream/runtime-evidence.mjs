@@ -44,7 +44,7 @@ export function normalizeRuntimeEvidence({ imageText, runtimeText, scan, source,
   const ocr = {};
   for (const path of ['/usr/bin/tesseract', '/usr/share/tessdata/eng.traineddata', '/usr/share/tessdata/fra.traineddata']) {
     const matches = lines.filter(l => l.endsWith('  ' + path));
-    need(matches.length === 1 && /^[0-9a-f]{64}  /.test(matches[0]), 'Missing OCR fingerprint');
+    need(matches.length === 1 && /^[0-9a-f]{64} {2}/.test(matches[0]), 'Missing OCR fingerprint');
     ocr[path] = matches[0].slice(0, 64);
   }
   const loader = sortedUnique(lines.filter(l => /^\s*\S+.*\(0x[0-9a-f]+\)$/.test(l)).map(l => l.trim().replace(/\s*\(0x[0-9a-f]+\)$/, '')), 'OCR linked libraries');

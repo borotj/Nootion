@@ -46,7 +46,9 @@ export function readMergeChain(anchor, revision) {
     need(sha(tree) && parents.length === 2 && parents.every(sha) && parents[0] === previous, 'Non-PR or ambiguous integration history');
     const paths = git('diff', '--name-only', '--no-renames', '-z', previous, commit).split('\0').filter(Boolean);
     need(paths.length > 0 && paths.every(p => !controlPaths.has(p)), 'Control record or empty integration changed');
-    const merge = { sha: commit, tree, parents, paths, protectedHash: protectedTreeFingerprint(readGitTree(commit)) };
+    const headTree = git('show', '-s', '--format=%T', parents[1]).trim();
+    need(sha(headTree) && headTree === tree, 'Integrated tree differs from reviewed PR head');
+    const merge = { sha: commit, tree, headTree, parents, paths, protectedHash: protectedTreeFingerprint(readGitTree(commit)) };
     previous = commit;
     return merge;
   });
@@ -124,7 +126,7 @@ export function verifyIntegrationHistory({ api, chain, owner, envelope, envelope
     need(matches.length === 1 && id(matches[0].number), 'Ambiguous associated pull request');
     const p = api.pr(matches[0].number);
     const pr = { number: p.number, merged: p.merged, base: p.base?.ref, base_sha: p.base?.sha,
-      head_sha: p.head?.sha, head_tree: merge.tree, merge_sha: p.merge_commit_sha,
+      head_sha: p.head?.sha, head_tree: merge.headTree, merge_sha: p.merge_commit_sha,
       merged_by: p.merged_by, repository: p.base?.repo?.full_name, merged_at: p.merged_at };
     // semanticEvidence must use independently derived immutable tree/contract data, never PR-authored flags.
     const semantic = semanticEvidence(merge);

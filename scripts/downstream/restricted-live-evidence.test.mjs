@@ -28,7 +28,7 @@ test('comment JSON cannot spoof authenticated owner or edit metadata', () => {
 });
 const semantic = { complete: true, interface_unchanged: true, authorization_unchanged: true, sensitive_inputs_unchanged: true,
   execution_unchanged: true, security_tests_preserved: true };
-const merge = { sha: sha('a'), tree: sha('b'), parents: [sha('c'), sha('d')], paths: ['apps/web/src/example.tsx'], protectedHash: hash('e') };
+const merge = { sha: sha('a'), tree: sha('b'), headTree: sha('b'), parents: [sha('c'), sha('d')], paths: ['apps/web/src/example.tsx'], protectedHash: hash('e') };
 const envelope = { id: 'fixture' }, envelopeHash = hash('f');
 const pr = { number: 5, merged: true, base: { ref: 'develop', sha: merge.parents[0], repo: { full_name: 'borotj/Nootion' } },
   head: { sha: merge.parents[1] }, merge_commit_sha: merge.sha, merged_by: owner, merged_at: '2026-11-30T12:01:00Z' };
@@ -44,6 +44,7 @@ test('live history requires exact owner PR, trusted semantic evidence and succes
   const ctx = { api: fixture(), chain: [merge], owner, envelope, envelopeHash, protectedHash: merge.protectedHash, semanticEvidence: () => semantic };
   assert.equal(verifyIntegrationHistory(ctx)[0].id, 99);
   assert.throws(() => verifyIntegrationHistory({ ...ctx, chain: [{ ...merge, protectedHash: hash('0') }] }));
+  assert.throws(() => verifyIntegrationHistory({ ...ctx, chain: [{ ...merge, headTree: sha('0') }] }));
   assert.throws(() => verifyIntegrationHistory({ ...ctx, semanticEvidence: () => ({ ...semantic, authorization_unchanged: false }) }));
   assert.throws(() => verifyIntegrationHistory({ ...ctx, api: { ...fixture(), mergedPrs: () => [pr, pr] } }));
   assert.throws(() => verifyIntegrationHistory({ ...ctx, api: { ...fixture(), jobs: () => [{ name: 'pr-gate', conclusion: 'skipped' }] } }));
