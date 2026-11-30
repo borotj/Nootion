@@ -27,7 +27,7 @@ Record the exact source SHA, upstream stable base, image digest, workflow run an
 Retain the runtime package inventory and machine-readable security scan; review upstream advisories for native
 libraries and document scanner coverage gaps, distro support (including community repositories) and unresolved
 findings. A green scanner alone is not security approval. No candidate publication while a known security
-review blocker remains. Owner dispatch fails closed unless [security-review.json](security-review.json) records approved status and no blockers, after a reviewed owner-authorized change. See [security review](SECURITY-REVIEW.md). Refresh the pinned base through a reviewed
+review blocker remains. Owner dispatch fails closed unless [security-review.json](security-review.json) records approved status and no blockers, after a reviewed owner-authorized change. A restricted test approval additionally requires its expiry, reviewed source and exact runtime inventory to match; it is not general security clearance. See [security review](SECURITY-REVIEW.md). Refresh the pinned base through a reviewed
 change; package repositories are mutable, so record the exact built image and package versions.
 Prefer supported distribution packages and upstream fixes; do not maintain a custom OCR build or mix stable
 and edge repositories without an independently reviewed architecture change. Issue #6 owns ongoing upstream

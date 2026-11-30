@@ -61,8 +61,12 @@ jobs:
                 test "$REF" = refs/heads/develop
                 test "$ACTOR" = "$OWNER"
                 test "$TRIGGERING_ACTOR" = "$OWNER"
-                jq -e '.status == "approved" and .blockers == []' docs/downstream/security-review.json >/dev/null || {
-                  echo "Independent security review is not approved; candidate publication blocked."
+                review=docs/downstream/security-review.json
+                jq -e --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '.status == "approved" and .blockers == [] and .scope == "restricted-test-candidate-only" and (.expires_at > $now) and (.accepted_residual_risks | length > 0)' "$review" >/dev/null
+                reviewed="$(jq -er '.reviewed_source | select(test("^[0-9a-f]{40}$"))' "$review")"
+                git fetch --no-tags --depth=1 origin "$reviewed"
+                git diff --quiet "$reviewed" HEAD -- . ':(exclude)docs/downstream/security-review.json' ':(exclude)docs/downstream/SECURITY-REVIEW.md' ':(exclude)docs/downstream/RELEASE.md' ':(exclude).github/workflows/ci.yml' || {
+                  echo "Reviewed source changed; a new security review is required."
                   exit 1
                 }
                 ;;
@@ -212,6 +216,17 @@ jobs:
           path: security-evidence/
           if-no-files-found: error
           retention-days: 14
+      - name: Verify approved runtime inventory
+        if: github.event_name == 'workflow_dispatch' && inputs.purpose == 'publish'
+        run: |
+          set -eu
+          review=docs/downstream/security-review.json
+          jq -e --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '.expires_at > $now' "$review" >/dev/null
+          inventory="$(docker run --rm --network none --entrypoint /bin/sh nootion-candidate:tested -ec 'apk info -v | LC_ALL=C sort' | sha256sum | cut -d' ' -f1)"
+          test "$inventory" = "$(jq -er .apk_inventory_sha256 "$review")"
+          test "$(docker run --rm --network none --entrypoint node nootion-candidate:tested --version)" = "$(jq -er .node_version "$review")"
+          test "$(docker run --rm --network none --entrypoint node nootion-candidate:tested -p 'process.versions.openssl')" = "$(jq -er .node_openssl "$review")"
+          test "$(docker run --rm --network none --entrypoint node nootion-candidate:tested -e 'const db = new (require("better-sqlite3"))(":memory:"); console.log(db.prepare("SELECT sqlite_version() AS v").get().v); db.close()')" = "$(jq -er .embedded_sqlite "$review")"
       - name: Save the verified image without rebuilding
         if: github.event_name == 'workflow_dispatch' && inputs.purpose == 'publish'
         run: |
