@@ -1,5 +1,6 @@
 {
   "schema_version": 2,
-  "mode": "v1",
-  "envelope": null
+  "mode": "v2",
+  "envelope": "restricted-20261130-0d3811ec",
+  "revoked_envelopes": []
 }
