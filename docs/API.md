@@ -317,3 +317,13 @@ for row in res.json()["rows"]:
 | `PATCH /api/pages/:id/linked-database-views/tabs` | Patch one tab: databaseId, linkId, viewId, optional name/type/config. |
 
 Use the [MCP reference](MCP.md#downstream-linked-database-views) for identity, placement, retry and permission rules. These narrow routes use native token/space authorization and preserve source ownership. Conflicting or stale placement and identity return 409; invalid settings return 400, insufficient access 404, read-only writes 403 and a locked host 423. Responses contain configuration, not row data.
+
+## Downstream native dashboard widget API
+
+| Route | Contract |
+| --- | --- |
+| `GET /api/pages/:id/dashboard-widgets` | Discover authorized physical native database-backed widgets, including legacy paths and page revision. |
+| `POST /api/pages/:id/dashboard-widgets` | Insert a typed widget: blockId, expectedRevision, config, optional placement. |
+| `PATCH /api/pages/:id/dashboard-widgets` | Patch one typed widget: blockId, expectedRevision, partial config, optional legacyPath for explicit adoption. |
+
+See the [MCP reference](MCP.md#downstream-database-backed-dashboard-widgets) for the closed six-kind schema, native defaults, supported references, and retry rules. Creation/update returns the addressed block with its path and configuration. No generic block write, row mutation or calendar-feed management. The same original bearer, source/host roles, scope and host lock rules apply. Errors: invalid configuration/reference 400, read-only write 403, missing/inaccessible source or host 404, stale revision or ambiguous identity 409, locked host 423.
