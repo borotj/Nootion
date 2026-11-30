@@ -613,3 +613,5 @@ jobs:
             test "$TEST_RESULT" = success
             test "$CONTAINER_RESULT" = success
           fi
+      - name: Deliberate negative enforcement probe (never merge this PR)
+        run: exit 1
