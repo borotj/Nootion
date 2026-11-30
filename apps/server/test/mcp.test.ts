@@ -129,6 +129,11 @@ describe("MCP server", () => {
         expect(await invoke("create_dashboard_widget", input)).toEqual(placed);
       }
       const final = await list();
+      const locked = await boris.patch("/api/pages/" + pageId, { locked: true });
+      expect(locked.statusCode).toBe(200);
+      expect((await list()).canEdit).toBe(false);
+      expect((await call(client, "create_dashboard_column_group", { ...args, expectedRevision: final.revision })).error).toBe(true);
+      expect((await boris.patch("/api/pages/" + pageId, { locked: false })).statusCode).toBe(200);
       expect(final.blocks.filter((b: { kind: string }) => b.kind === "databaseBlock")).toHaveLength(6);
       expect((await invoke("list_dashboard_widgets", { pageId })).blocks).toHaveLength(6);
       expect(await invoke("list_database_views", { databaseId: db.id })).toEqual(originalViews);
