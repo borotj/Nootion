@@ -1,6 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { announceById } from "./release-recovery.mjs";
+import { evaluateRunV2 } from "./candidate-v2-shadow.mjs";
+import { isDeepStrictEqual } from "node:util";
 import { pathToFileURL } from "node:url";
 
 const repository = "borotj/Nootion";
@@ -129,10 +131,19 @@ async function main() {
   }
   const input = { revision: env.REVISION, imageDigest: env.IMAGE_DIGEST, runId: Number(env.GITHUB_RUN_ID),
     review: read("docs/downstream/security-review.json"), baseline: read("docs/downstream/baseline.json") };
-  const manifest = candidateManifest(input);
+  const control = read("docs/downstream/candidate-delivery.json");
+  if (!["v1", "v2"].includes(control.mode) || control.mode !== env.CANDIDATE_POLICY) throw new Error("Candidate policy mismatch");
+  const evaluate = async () => {
+    if (control.mode === "v1") return candidateManifest(input);
+    const result = await evaluateRunV2({ revision: input.revision, token: env.GH_TOKEN, runId: input.runId,
+      phase: "announce", imageDigest: input.imageDigest, expectedImageId: env.EXPECTED_ID });
+    if (!result.eligible || !result.manifest) throw new Error("V2 announcement rejected");
+    return result.manifest;
+  };
+  const manifest = await evaluate();
   const tag = "candidate-" + manifest.source_sha;
-  const guard = () => {
-    candidateManifest(input);
+  const guard = async () => {
+    if (!isDeepStrictEqual(await evaluate(), manifest)) throw new Error("Candidate evidence changed");
     if (api("repos/" + repository + "/branches/develop").commit.sha !== input.revision) {
       throw new Error("Candidate source is no longer the current integration head");
     }

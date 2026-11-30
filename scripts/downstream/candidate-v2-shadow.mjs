@@ -77,12 +77,12 @@ export function inspectReference({revision,dir}){
   const baseline=json(prefix+'baseline.json'), review=json(prefix+'security-review.json'), entries=readGitTree(revision);
   const evidence=readRuntime(dir,revision,baseline.stable_revision);
   const control=json(controlPath), record=existsSync(envelopePath)?json(envelopePath):null;
-  need(checkControl(control,record)==='v1','Shadow inspection refuses active v2');
-  return {status:'reference-only-not-approved-envelope',source:revision,upstream:baseline.stable_revision,
+  const mode=checkControl(control,record);
+  return {status:mode==='v1'?'reference-only-not-approved-envelope':'candidate-evidence-only',source:revision,upstream:baseline.stable_revision,
     protected_hash:protectedTreeFingerprint(entries),policy_hash:policyFingerprint(entries),
     risk_hash:riskFingerprint(review),runtime_hash:evidence.runtime_sha256,image_id:evidence.image_id};
 }
-export async function evaluateLiveV2({revision,dir,token,runId,phase,imageDigest,manifest,now=Date.now()}){
+export async function evaluateLiveV2({revision,dir,token,runId,phase,imageDigest,manifest,expectedImageId,now=Date.now()}){
   need(sha(revision)&&git('rev-parse','HEAD').trim()===revision,'Wrong checked out revision');
   const control=json(controlPath),record=existsSync(envelopePath)?json(envelopePath):null;
   if(checkControl(control,record)==='v1')return {eligible:false,reason:'v2 is not active'};
@@ -123,6 +123,7 @@ export async function evaluateLiveV2({revision,dir,token,runId,phase,imageDigest
   // Control changes after activation are not ordinary; revocation history is still inspected first.
   const baseline=json(prefix+'baseline.json'),entries=readGitTree(revision), review=json(prefix+'security-review.json');
   const evidence=readRuntime(dir,revision,baseline.stable_revision);
+  need(expectedImageId===undefined||evidence.image_id===expectedImageId,'Actual scanned image ID differs');
   const current={source:revision,current_head:api.head(),upstream:baseline.stable_revision,
     protected_hash:protectedTreeFingerprint(entries),policy_hash:policyFingerprint(entries),risk_hash:riskFingerprint(review),
     runtime_hash:evidence.runtime_sha256,envelope_hash:envelopeHash};
@@ -140,8 +141,22 @@ export async function evaluateLiveV2({revision,dir,token,runId,phase,imageDigest
     revocations:readRevocations(finalComments,owner),complete:true,now:Date.now()});
   return result;
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
+export async function evaluateRunV2({revision,token,runId,phase,imageDigest,manifest,expectedImageId}){
+  const download=await downloadSecurityArtifact({token,runId,source:revision});
+  try{return await evaluateLiveV2({revision,dir:download.dir,token,runId,phase,imageDigest,manifest,expectedImageId});}
+  finally{download.cleanup();}
+}
+async function main(){
   const [command,revision,dir]=process.argv.slice(2);
-  need(command==='inspect','Only reference inspection is enabled in the current workflow');
-  console.log(JSON.stringify(inspectReference({revision,dir}),null,2));
+  if(command==='inspect'){console.log(JSON.stringify(inspectReference({revision,dir}),null,2));return;}
+  need(command==='gate'&&process.env.GITHUB_REPOSITORY===repository&&process.env.GITHUB_REF==='refs/heads/develop'&&
+    process.env.GITHUB_SHA===revision&&process.env.GITHUB_ACTOR===process.env.GITHUB_REPOSITORY_OWNER&&
+    process.env.TRIGGERING_ACTOR===process.env.GITHUB_REPOSITORY_OWNER&&process.env.GH_TOKEN,'Unauthorized v2 evaluation context');
+  const result=await evaluateRunV2({revision,token:process.env.GH_TOKEN,runId:Number(process.env.GITHUB_RUN_ID),
+    phase:'publish',expectedImageId:process.env.EXPECTED_ID});
+  need(result.eligible===true,'V2 candidate not eligible');
+  console.log('Exact v2 publication gate passed (read-only)');
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
+  main().catch(e=>{console.error(e.message);process.exitCode=1;});
 }

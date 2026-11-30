@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, readFileSync, existsSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { checkControl } from "./candidate-v2-gate.mjs";
 
 const sha = /^[0-9a-f]{40}$/;
 const reviewPaths = new Set([
@@ -39,12 +40,31 @@ export function checkReview(review, baseline, now, changedPaths, ancestor) {
 
 function main(env) {
   const output = (key, value) => appendFileSync(env.GITHUB_OUTPUT, key + "=" + value + "\n");
-  if (!candidateRequest(env)) { output("eligible", "false"); return; }
+  if (!candidateRequest(env)) { output("eligible", "false"); output("policy", "none"); return; }
   const git = (...args) => execFileSync("git", args, { encoding: "utf8" });
   try {
     const control = JSON.parse(readFileSync("docs/downstream/candidate-delivery.json", "utf8"));
-    if (control.schema_version !== 2 || control.mode !== "v1" || control.envelope !== null) {
-      throw new Error("V2 activation requires a separate reviewed implementation; publication disabled.");
+    const envelopePath = "docs/downstream/restricted-envelope.json";
+    const envelope = existsSync(envelopePath) ? JSON.parse(readFileSync(envelopePath, "utf8")) : null;
+    const mode = checkControl(control, envelope);
+    if (git("rev-parse", "HEAD").trim() !== env.GITHUB_SHA) throw new Error("Wrong integrated revision");
+    if (mode === "v2") {
+      // Provisional archive preparation only: the separate read-only v2 gate must approve
+      // full CI, exact image evidence and the complete live decision history before any write.
+      const expires = Date.parse(envelope.expires_at);
+      if (envelope.status !== "approved" || !Number.isFinite(expires) ||
+          expires <= Date.now() || expires > Date.parse("2026-12-14T00:00:00Z")) {
+        throw new Error("Restricted envelope unavailable or expired");
+      }
+      const paths = git("diff", "--name-only", "--no-renames", "-z", "HEAD^1", "HEAD").split("\0").filter(Boolean);
+      if (paths.some(p => p === "docs/downstream/candidate-delivery.json" || p === envelopePath)) {
+        throw new Error("Control transitions do not publish candidates");
+      }
+      output("policy", "v2");
+      output("expires_at", envelope.expires_at);
+      output("eligible", "true");
+      appendFileSync(env.GITHUB_STEP_SUMMARY, "Provisional v2 archive preparation; publication requires separate live evidence gate.\n");
+      return;
     }
     const review = JSON.parse(readFileSync("docs/downstream/security-review.json", "utf8"));
     const baseline = JSON.parse(readFileSync("docs/downstream/baseline.json", "utf8"));
@@ -54,11 +74,13 @@ function main(env) {
     git("merge-base", "--is-ancestor", review.reviewed_source, "HEAD");
     const paths = git("diff", "--name-only", "--no-renames", "-z", review.reviewed_source, "HEAD").split("\0").filter(Boolean);
     checkReview(review, baseline, Date.now(), paths, true);
+    output("policy", "v1");
     output("expires_at", review.expires_at);
     output("eligible", "true");
     appendFileSync(env.GITHUB_STEP_SUMMARY, "Restricted candidate eligible subject to full CI and exact runtime inventory.\n");
   } catch (err) {
     output("eligible", "false");
+    output("policy", "none");
     const message = "Candidate publication blocked: " + (err instanceof Error ? err.message : "invalid review");
     appendFileSync(env.GITHUB_STEP_SUMMARY, message + "\n");
     console.warn(message);
