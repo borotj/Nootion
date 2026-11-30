@@ -15,8 +15,9 @@ test('allows bounded static presentation edits but not behavior or sensitive bou
     before.replace('Hello','{secret}'), before.replace('Hello','{fetch("/api/private")}'),
     before.replace('className="p-2"','className="bg-[url(https://example.org/a)]"'),
     before.replace('<div','<div onClick={sendData}'), before.replace('div','script'),
-    before.replace('Hello','<input type="password"/>')
+    before.replace('Hello','<input type="password"/>'), before.replace('p-2','hidden'), before.replace('p-2','pointer-events-none')
   ]) assert.equal(classify(after).complete,false);
   assert.equal(classify(before, { protectedUnchanged: false }).complete,false);
   assert.equal(classify(before,{ paths:['apps/web/src/Example.ts'] }).complete,false);
+  assert.equal(classify(before,{ paths:['apps/web/src/AuthSettings.tsx'] }).complete,false);
 });

@@ -54,12 +54,15 @@ export function validateIntegratedReview({ merge, prs, decisions, owner, envelop
     validSemantic(d.semantic) && id(d.evidence_run), "Stale or incomplete semantic review");
   return d;
 }
-export function makeManifestV2({ current, envelope, decision, imageDigest, runId, integrated }) {
+export function makeManifestV2({ current, envelope, decision, imageDigest, runId, integrated, artifact, imageId }) {
   need(current && envelope && decision && integrated && sha(current.source) && sha(current.upstream) &&
     integrated.sha === current.source && sha(integrated.tree) && integrated.tree === decision.tree &&
     Array.isArray(integrated.parents) && integrated.parents.length === 2 && integrated.parents[0] === decision.base &&
     integrated.parents[1] === decision.head && sha(decision.base) && sha(decision.head) &&
     id(decision.id) && id(decision.pr) && id(decision.evidence_run) && id(runId) &&
+    id(artifact?.id) && /^sha256:[0-9a-f]{64}$/.test(artifact.digest) && artifact.workflow_run?.id === runId &&
+    artifact.workflow_run.head_sha === current.source && /^sha256:[0-9a-f]{64}$/.test(imageId) &&
+    id(envelope.anchor_artifact_id) && /^sha256:[0-9a-f]{64}$/.test(envelope.anchor_archive_digest) &&
     /^sha256:[0-9a-f]{64}$/.test(imageDigest) && hash(current.runtime_hash) && hash(current.envelope_hash) &&
     hash(current.protected_hash) && hash(current.policy_hash) && hash(current.risk_hash) &&
     envelope.scope === "restricted-test-candidate-only" && sha(envelope.anchor) && id(envelope.evidence_run) &&
@@ -71,11 +74,13 @@ export function makeManifestV2({ current, envelope, decision, imageDigest, runId
     image: "ghcr.io/borotj/nootion", digest: imageDigest, platform: "linux/amd64", workflow_run: runId,
     security: { envelope_id: envelope.id, envelope_sha256: current.envelope_hash, scope: envelope.scope,
       expires_at: envelope.expires_at, anchor_source: envelope.anchor, anchor_evidence_run: envelope.evidence_run,
+      anchor_artifact_id: envelope.anchor_artifact_id, anchor_archive_digest: envelope.anchor_archive_digest,
       activation_decision: envelope.decision_id, risk_sha256: current.risk_hash, policy_sha256: current.policy_hash },
     review: { pr: decision.pr, decision_id: decision.id, base_sha: decision.base, head_sha: decision.head,
       tree_sha: decision.tree, pr_evidence_run: decision.evidence_run },
     evidence: { source_sha: current.source, run: runId, runtime_sha256: current.runtime_hash,
-      protected_sha256: current.protected_hash, digest: imageDigest } };
+      protected_sha256: current.protected_hash, digest: imageDigest, tested_image_id: imageId,
+      artifact_id: artifact.id, archive_digest: artifact.digest } };
 }
 // The expected input must come from independently verified live evidence, not from the manifest.
 export function validateManifestV2(manifest, verifiedInput) {

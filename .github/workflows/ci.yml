@@ -25,12 +25,75 @@ permissions:
   contents: read
 
 jobs:
+
+  # Classify using the immutable base checkout, not the PR's classifier or dependencies.
+  pr-classify:
+    if: github.event_name == 'pull_request' && github.base_ref == 'develop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      ordinary: ${{ steps.classify.outputs.ordinary }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Determine trusted base policy
+        id: mode
+        run: |
+          set -eu
+          if test -f docs/downstream/candidate-delivery.json && jq -e '.schema_version == 2 and .mode == "v2"' docs/downstream/candidate-delivery.json >/dev/null; then
+            echo "active=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "active=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        if: steps.mode.outputs.active == 'true'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        if: steps.mode.outputs.active == 'true'
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+        if: steps.mode.outputs.active == 'true'
+      - name: Classify actual immutable PR diff
+        id: classify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTIVE: ${{ steps.mode.outputs.active }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$BASE_SHA"
+          if [ "$ACTIVE" != true ]; then
+            echo "ordinary=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git fetch --no-tags origin "refs/pull/$PR_NUMBER/head"
+          test "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA"
+          test "$(gh api repos/borotj/Nootion/branches/develop --jq .commit.sha)" = "$BASE_SHA"
+          classification="$(node scripts/downstream/trusted-pr-classifier.mjs "$BASE_SHA" "$HEAD_SHA")"
+          if [ "$classification" = ordinary ]; then
+            echo "ordinary=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ordinary=false" >> "$GITHUB_OUTPUT"
+          fi
+
   test:
+    needs: pr-classify
+    if: ${{ !cancelled() && (needs.pr-classify.result != 'success' || needs.pr-classify.outputs.ordinary != 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     outputs:
       revision: ${{ steps.revision.outputs.sha }}
       candidate: ${{ steps.candidate.outputs.eligible }}
+      policy: ${{ steps.candidate.outputs.policy }}
       expires_at: ${{ steps.candidate.outputs.expires_at }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -88,7 +151,7 @@ jobs:
           PURPOSE: ${{ inputs.purpose }}
           REQUESTED: ${{ inputs.expected_sha }}
         run: node scripts/downstream/candidate-policy.mjs
-      - run: node --test scripts/downstream/candidate-policy.test.mjs scripts/downstream/registry-manifest.test.mjs scripts/downstream/candidate-announcement.test.mjs scripts/downstream/release-recovery.test.mjs scripts/downstream/restricted-envelope.test.mjs scripts/downstream/runtime-evidence.test.mjs scripts/downstream/restricted-live-evidence.test.mjs
+      - run: node --test scripts/downstream/candidate-policy.test.mjs scripts/downstream/registry-manifest.test.mjs scripts/downstream/candidate-announcement.test.mjs scripts/downstream/release-recovery.test.mjs scripts/downstream/restricted-envelope.test.mjs scripts/downstream/runtime-evidence.test.mjs scripts/downstream/restricted-live-evidence.test.mjs scripts/downstream/candidate-v2-gate.test.mjs scripts/downstream/candidate-v2-consumer.test.mjs scripts/downstream/candidate-artifact-evidence.test.mjs
       - run: pnpm install --frozen-lockfile
       - run: node --test scripts/downstream/semantic-classifier.postinstall.mjs
       - run: pnpm typecheck
@@ -224,6 +287,11 @@ jobs:
         run: |
           set -eu
           node scripts/downstream/runtime-evidence.mjs security-evidence "$(git rev-parse HEAD)" "$(jq -er .stable_revision docs/downstream/baseline.json)" > security-evidence/normalized.json
+      - name: Inspect prepared v2 evidence without activating
+        if: steps.scan.outcome == 'success'
+        run: |
+          set -eu
+          node scripts/downstream/candidate-v2-shadow.mjs inspect "$(git rev-parse HEAD)" security-evidence > security-evidence/v2-reference.json
       - name: Preserve security review evidence
         if: always() && (steps.scan.outcome == 'success' || steps.scan.outcome == 'failure')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -269,9 +337,44 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  publish:
+  v2-gate:
     needs: [test, container]
-    if: needs.test.outputs.candidate == 'true' && github.repository == 'borotj/Nootion' && github.ref == 'refs/heads/develop' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.purpose == 'publish'))
+    if: needs.test.outputs.policy == 'v2' && needs.test.outputs.candidate == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: read
+      actions: read
+    outputs:
+      eligible: ${{ steps.gate.outputs.eligible }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.test.outputs.revision }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Require exact current candidate and anchor evidence
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ needs.test.outputs.revision }}
+          EXPECTED_ID: ${{ needs.container.outputs.image_id }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: |
+          set -eu
+          node scripts/downstream/candidate-v2-shadow.mjs gate "$REVISION"
+          echo "eligible=true" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: [test, container, v2-gate]
+    if: always() && !cancelled() && needs.test.result == 'success' && needs.container.result == 'success' && needs.test.outputs.candidate == 'true' && ((needs.test.outputs.policy == 'v1' && needs.v2-gate.result == 'skipped') || (needs.test.outputs.policy == 'v2' && needs.v2-gate.result == 'success' && needs.v2-gate.outputs.eligible == 'true')) && github.repository == 'borotj/Nootion' && github.ref == 'refs/heads/develop' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.purpose == 'publish'))
     concurrency:
       group: candidate-${{ github.sha }}
       cancel-in-progress: false
@@ -282,6 +385,8 @@ jobs:
       digest: ${{ steps.publish.outputs.digest }}
     permissions:
       contents: read
+      issues: read
+      actions: read
       packages: write
       id-token: write
       attestations: write
@@ -289,7 +394,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.test.outputs.revision }}
+          fetch-depth: 0
           persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        if: needs.test.outputs.policy == 'v2'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        if: needs.test.outputs.policy == 'v2'
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+        if: needs.test.outputs.policy == 'v2'
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: verified-candidate
@@ -326,6 +441,15 @@ jobs:
           EXPECTED_ID: ${{ needs.container.outputs.image_id }}
           GH_TOKEN: ${{ github.token }}
         run: node scripts/downstream/registry-manifest.mjs
+      - name: Recheck v2 live state before registry write
+        if: needs.test.outputs.policy == 'v2'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ needs.test.outputs.revision }}
+          EXPECTED_ID: ${{ needs.container.outputs.image_id }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          GATE_PHASE: registry
+        run: node scripts/downstream/candidate-v2-shadow.mjs gate "$REVISION"
       - name: Push only a previously absent SHA tag
         if: steps.existing.outputs.digest == ''
         env:
@@ -354,6 +478,15 @@ jobs:
           upstream="$(docker image inspect --format '{{index .Config.Labels "io.nootion.upstream.revision"}}' nootion-candidate:tested)"
           digest="$(sed -n 's/^digest=//p' "$GITHUB_OUTPUT")"
           printf 'Source: %s\nUpstream stable revision: %s\nCandidate: ghcr.io/borotj/nootion@%s\n' "$REVISION" "$upstream" "$digest" >> "$GITHUB_STEP_SUMMARY"
+      - name: Recheck v2 live state before attestation
+        if: needs.test.outputs.policy == 'v2'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ needs.test.outputs.revision }}
+          EXPECTED_ID: ${{ needs.container.outputs.image_id }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          GATE_PHASE: registry
+        run: node scripts/downstream/candidate-v2-shadow.mjs gate "$REVISION"
       - name: Attest published image
         uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
         with:
@@ -362,7 +495,7 @@ jobs:
           push-to-registry: true
 
   announce:
-    needs: [test, publish]
+    needs: [test, container, publish]
     if: needs.test.outputs.candidate == 'true' && needs.publish.result == 'success' && github.repository == 'borotj/Nootion' && github.ref == 'refs/heads/develop' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.purpose == 'publish'))
     concurrency:
       group: candidate-announcement-${{ github.sha }}
@@ -371,18 +504,31 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      issues: read
       attestations: read
       actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.test.outputs.revision }}
+          fetch-depth: 0
           persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        if: needs.test.outputs.policy == 'v2'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        if: needs.test.outputs.policy == 'v2'
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+        if: needs.test.outputs.policy == 'v2'
       - name: Verify provenance and announce restricted candidate
         env:
           GH_TOKEN: ${{ github.token }}
           REVISION: ${{ needs.test.outputs.revision }}
           IMAGE_DIGEST: ${{ needs.publish.outputs.digest }}
+          EXPECTED_ID: ${{ needs.container.outputs.image_id }}
+          CANDIDATE_POLICY: ${{ needs.test.outputs.policy }}
           TRIGGERING_ACTOR: ${{ github.triggering_actor }}
         run: |
           set -eu
@@ -392,7 +538,7 @@ jobs:
           gh attestation verify "oci://ghcr.io/borotj/nootion@$IMAGE_DIGEST" --repo borotj/Nootion --signer-workflow borotj/Nootion/.github/workflows/ci.yml --source-ref refs/heads/develop --source-digest "$REVISION"
           node scripts/downstream/candidate-announcement.mjs
 
-  # Shadow only: existing test/container requirements and v1 publication policy remain unchanged.
+  # Read-only PR validation; ordinary classification is disabled while the base remains v1.
   pr-fast-shadow:
     if: github.event_name == 'pull_request' && github.base_ref == 'develop'
     runs-on: ubuntu-latest
@@ -442,19 +588,27 @@ jobs:
 
   pr-gate:
     if: always() && github.event_name == 'pull_request' && github.base_ref == 'develop'
-    needs: [pr-fast-shadow, test, container]
+    needs: [pr-classify, pr-fast-shadow, test, container]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions:
       contents: read
     steps:
-      - name: Require all shadow and existing full checks
+      - name: Require trusted classification and the applicable validation path
         env:
+          CLASS_RESULT: ${{ needs.pr-classify.result }}
+          ORDINARY: ${{ needs.pr-classify.outputs.ordinary }}
           FAST_RESULT: ${{ needs.pr-fast-shadow.result }}
           TEST_RESULT: ${{ needs.test.result }}
           CONTAINER_RESULT: ${{ needs.container.result }}
         run: |
           set -eu
+          test "$CLASS_RESULT" = success
           test "$FAST_RESULT" = success
-          test "$TEST_RESULT" = success
-          test "$CONTAINER_RESULT" = success
+          if [ "$ORDINARY" = true ]; then
+            test "$TEST_RESULT" = skipped
+            test "$CONTAINER_RESULT" = skipped
+          else
+            test "$TEST_RESULT" = success
+            test "$CONTAINER_RESULT" = success
+          fi
