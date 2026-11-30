@@ -237,6 +237,17 @@ jobs:
           test "$(docker run --rm --network none --entrypoint node nootion-candidate:tested --version)" = "$(jq -er .node_version "$review")"
           test "$(docker run --rm --network none --entrypoint node nootion-candidate:tested -p 'process.versions.openssl')" = "$(jq -er .node_openssl "$review")"
           test "$(docker run --rm --network none --entrypoint node nootion-candidate:tested -e 'const db = new (require("better-sqlite3"))(":memory:"); console.log(db.prepare("SELECT sqlite_version() AS v").get().v); db.close()')" = "$(jq -er .embedded_sqlite "$review")"
+      - name: Detect scheduled runtime inventory drift
+        if: github.event_name == 'schedule'
+        run: |
+          set -eu
+          review=docs/downstream/security-review.json
+          inventory="$(docker run --rm --network none --entrypoint /bin/sh nootion-candidate:tested -ec 'apk info -v | LC_ALL=C sort' | sha256sum | cut -d' ' -f1)"
+          printf 'Scheduled APK inventory: %s\n' "$inventory" >> "$GITHUB_STEP_SUMMARY"
+          test "$inventory" = "$(jq -er .apk_inventory_sha256 "$review")"
+          test "$(docker run --rm --network none --entrypoint node nootion-candidate:tested --version)" = "$(jq -er .node_version "$review")"
+          test "$(docker run --rm --network none --entrypoint node nootion-candidate:tested -p 'process.versions.openssl')" = "$(jq -er .node_openssl "$review")"
+          test "$(docker run --rm --network none --entrypoint node nootion-candidate:tested -e 'const db = new (require("better-sqlite3"))(":memory:"); console.log(db.prepare("SELECT sqlite_version() AS v").get().v); db.close()')" = "$(jq -er .embedded_sqlite "$review")"
       - name: Save the verified image without rebuilding
         if: ${{ needs.test.outputs.candidate == 'true' }}
         run: |
@@ -327,7 +338,8 @@ jobs:
           test "$(date -u +%s)" -lt "$(date -u -d "$EXPIRES_AT" +%s)"
           node scripts/downstream/registry-manifest.mjs --require
           upstream="$(docker image inspect --format '{{index .Config.Labels "io.nootion.upstream.revision"}}' nootion-candidate:tested)"
-          printf 'Source: %s\nUpstream stable revision: %s\n' "$REVISION" "$upstream" >> "$GITHUB_STEP_SUMMARY"
+          digest="$(sed -n 's/^digest=//p' "$GITHUB_OUTPUT")"
+          printf 'Source: %s\nUpstream stable revision: %s\nCandidate: ghcr.io/borotj/nootion@%s\n' "$REVISION" "$upstream" "$digest" >> "$GITHUB_STEP_SUMMARY"
       - name: Attest published image
         uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
         with:

@@ -21,7 +21,12 @@ export async function inspectManifest({ revision, imageId, actor, token }, reque
     headers: { Authorization: "Bearer " + credentials.token, Accept: media.join(", ") },
     redirect: "error",
   });
-  if (response.status === 404) return null;
+  if (response.status === 404) {
+    const body = await response.json();
+    if (Array.isArray(body.errors) && body.errors.length &&
+        body.errors.every(e => e.code === "MANIFEST_UNKNOWN")) return null;
+    throw new Error("Ambiguous registry not-found response");
+  }
   if (!response.ok) throw new Error("Registry manifest request failed: " + response.status);
   const raw = Buffer.from(await response.arrayBuffer());
   const digest = "sha256:" + createHash("sha256").update(raw).digest("hex");

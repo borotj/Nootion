@@ -11,7 +11,8 @@ const hash = "sha256:" + createHash("sha256").update(body).digest("hex");
 const mock = (response, authStatus = 200) => async url => url.includes("/token?")
   ? new Response(JSON.stringify({ token: "fixture" }), { status: authStatus }) : response;
 test("only explicit not-found permits initial push", async () => {
-  assert.equal(await inspectManifest(input, mock(new Response(null, { status: 404 }))), null);
+  assert.equal(await inspectManifest(input, mock(new Response(JSON.stringify({ errors: [{ code: "MANIFEST_UNKNOWN" }] }), { status: 404 }))), null);
+  await assert.rejects(inspectManifest(input, mock(new Response(JSON.stringify({ errors: [{ code: "NAME_UNKNOWN" }] }), { status: 404 }))), /Ambiguous/);
   for (const status of [401, 403, 429, 500]) {
     await assert.rejects(inspectManifest(input, mock(new Response(null, { status }))), /request failed/);
   }

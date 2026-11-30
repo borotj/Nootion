@@ -1,7 +1,10 @@
 {
-  "status": "approved",
+  "status": "open",
   "owning_issue": 2,
-  "blockers": [],
+  "blockers": [
+    "Renew owner-authorized exact-source review for release governance and publication changes.",
+    "Reconcile full SQLite 3.54.0 advisory family, system-library reachability, OCR vendor patches and native-library coverage."
+  ],
   "evidence_run": 46408460971,
   "reviewed_source": "0cd89002e30665b2f2ed783968e810fb897777f2",
   "scope": "restricted-test-candidate-only",

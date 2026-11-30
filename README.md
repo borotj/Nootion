@@ -19,7 +19,7 @@ An open-source, self-hosted workspace that fits in a single Docker container.
 [![Self-hosted](https://img.shields.io/badge/self--hosted-no%20telemetry-success)](#why-nootion)
 [![Node.js 22](https://img.shields.io/badge/node-22-339933?logo=node.js&logoColor=white)](#development)
 
-[Website and docs](https://btronquo.github.io/Nootion/) · [Getting started](#getting-started) · [Screenshots](#screenshots) · [All features](#all-features) ·
+[Website and docs](https://btronquo.github.io/Nootion/) · [Getting started](#getting-started-upstream) · [Screenshots](#screenshots) · [All features](#all-features) ·
 [Documentation](#documentation) · [What's new](CHANGELOG.md)
 
 </div>
