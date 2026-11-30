@@ -11,6 +11,7 @@ search, read and write your pages and databases, as you, within the spaces you c
   - [views and charts](#downstream-views-and-charts)
   - [linked database views](#downstream-linked-database-views)
   - [database-backed dashboard widgets](#downstream-database-backed-dashboard-widgets)
+  - [native dashboard layout](#downstream-native-dashboard-layout)
 - [Keeping an eye on agents](#keeping-an-eye-on-agents)
 - [For developers](#for-developers)
 
@@ -65,6 +66,8 @@ Agents that only know OAuth connect as Claude does above.
 | `list_database_views`, `list_database_charts` | Reads native view configuration and top-level charts on a page (downstream). |
 | `list_linked_database_views` | Discovers accessible linked database blocks, saved local views and placement revision (downstream). |
 | `create_linked_database_view`, `add_linked_database_view`, `update_linked_database_view` | Inserts a linked block, adds local tabs or updates one local view (downstream). |
+| `list_dashboard_layout` | Discover native physical layout and stable addresses without modifying content (downstream). |
+| `create_dashboard_column_group` | Create two or three native columns at a guarded root position (downstream). |
 | `list_dashboard_widgets` | Discovers accessible database-backed native widgets and a placement revision (downstream). |
 | `create_dashboard_widget`, `update_dashboard_widget` | Inserts or patches one typed native widget without replacing the page (downstream). |
 | `create_database_view`, `update_database_view` | Creates and configures ordinary database views (downstream). |
@@ -106,7 +109,7 @@ Use `list_database_views` to read saved configuration. `create_database_view` cr
 
 Use `list_linked_database_views(pageId)` to read `revision`, `topLevelBlockCount`, and `blocks` containing the source `databaseId`, page-local `linkId`, optional global `blockId`, ordered `path`, saved `views`, `initialized` and `canEditViews`. Paths use zero-based child indices. Discovery follows physical nested blocks only, omits inaccessible or ambiguous sources and does not create missing views.
 
-Use `create_linked_database_view` with `pageId`, `databaseId`, a new unique `linkId` (letters, digits, hyphens or underscores), optional `name`, `type`, `config` and `placement`. The six native types are table, board, list, gallery, calendar and timeline. Omit placement to append. For an explicit top-level index, supply `placement: { index: 1, expectedRevision: "..." }` using a fresh discovery revision. Alternatively use `beforeBlockId` or `afterBlockId` for a known unique top-level native block ID. Do not mix placement modes. Nested insertion belongs to a later layout capability.
+Use `create_linked_database_view` with `pageId`, `databaseId`, a new unique `linkId` (letters, digits, hyphens or underscores), optional `name`, `type`, `config` and `placement`. The six native types are table, board, list, gallery, calendar and timeline. Omit placement to append. For an explicit top-level index, supply `placement: { index: 1, expectedRevision: "..." }` using a fresh discovery revision. Alternatively use `beforeBlockId` or `afterBlockId` for a known unique top-level native block ID. Do not mix placement modes. For nested insertion, use the native dashboard layout contract below.
 
 The initial tab inherits the source's first-view defaults, with explicit name/type/settings overriding those defaults. The operation returns the actual block and saved local views. Use `add_linked_database_view` with the same host/source/link IDs, a unique `requestId`, name, type and optional config to add a tab. Use `update_linked_database_view` with those three IDs and the local `viewId`, plus name/type/partial config. All property references are stable source property IDs; use `get_database_schema`. Supplied arrays replace old arrays; omitted settings and unknown native settings remain intact. Explicit null clears grouping/date selection and lets the native UI choose its default.
 
@@ -133,7 +136,17 @@ A calendar source is `{ databaseId, propertyId, color }`, with propertyId null f
 
 Example creation configuration: `{ "kind": "progressBar", "databaseId": "<source-id>", "viewId": "<ordinary-view-id>", "checkbox": "<checkbox-id>", "label": "Completed" }`. Use property IDs from `get_database_schema` and views from `list_database_views`. The update configuration can be as small as `{ "kind": "progressBar", "label": "New label" }`.
 
-Host viewer and reader access to **all** sources are required for discovery. Writes require an unlocked host with editor rights, and reader access to all old and new sources within the token scope. Read-only agents receive listing only. No change to source databases, rows, view configuration, calendar feeds, widget actions, nested layout insertion or kind conversion. Existing native browser computation remains authoritative.
+Host viewer and reader access to **all** sources are required for discovery. Writes require an unlocked host with editor rights, and reader access to all old and new sources within the token scope. Read-only agents receive listing only. No change to source databases, rows, view configuration, calendar feeds, widget actions or kind conversion. For nested insertion, use the layout contract below. Existing native browser computation remains authoritative.
+
+### Downstream native dashboard layout
+
+`list_dashboard_layout(pageId)` returns a canonical page revision, topLevelBlockCount, canEdit and ordered physical block descriptors. Each descriptor has kind, blockId (null if absent or ambiguous), path and parentPath (zero-based child indices), and targetable; column descriptors also have width (null = native equal/default) and childCount. Only root and physical native columns/column chains are traversed. Inaccessible source-backed blocks are omitted, unsupported blocks are not exposed as generic writable content, and paths may contain gaps. No text, row data, source configuration, arbitrary attributes or synced-reference traversal. Discovery never assigns IDs or initializes views.
+
+`create_dashboard_column_group` takes pageId, a new UUID blockId, two or three distinct new UUID columnIds, expectedRevision, optional widths and optional root placement. All identities must be distinct and unused in the physical host. Omit widths for native equal/default; explicit positive fractions must match the column count and sum to 1 at four-decimal precision. Each column starts with an empty native paragraph. Returns the actual group and column IDs, paths, width shares and revision. An identical matching retry is a no-op; changed, colliding or ambiguously placed groups require reconciliation. No resize, deletion, nested group creation or ID assignment to legacy columns.
+
+Both `create_linked_database_view` and `create_dashboard_widget` accept placement.parentColumnId. Supply a stable column ID from discovery, a fresh expectedRevision, and exactly one index (zero-based position among direct children), beforeBlockId or afterBlockId (unique authorized direct child). For widgets the outer expectedRevision and placement revision must agree. Legacy columns without IDs are discovery-only. Root placement behavior is unchanged; matching nested retry must still match its parent and position. Use discovery before each mutation and after ambiguous responses; no indefinite idempotency guarantee.
+
+Example: `{ "parentColumnId": "<column-id>", "index": 1, "expectedRevision": "<revision>" }`. Existing empty paragraphs are preserved. Native host and all source permissions, token space restrictions, locks, linked local-view ownership and widget validation remain authoritative. No relocation (including within a page): a logical block ID alone does not establish Yjs identity or safety for delayed editor updates. No arbitrary layout JSON, synced-block writes, cross-page placement or whole-page replacement.
 
 ## Keeping an eye on agents
 

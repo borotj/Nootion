@@ -327,3 +327,13 @@ Use the [MCP reference](MCP.md#downstream-linked-database-views) for identity, p
 | `PATCH /api/pages/:id/dashboard-widgets` | Patch one typed widget: blockId, expectedRevision, partial config, optional legacyPath for explicit adoption. |
 
 See the [MCP reference](MCP.md#downstream-database-backed-dashboard-widgets) for the closed six-kind schema, native defaults, supported references, and retry rules. Creation/update returns the addressed block with its path and configuration. No generic block write, row mutation or calendar-feed management. The same original bearer, source/host roles, scope and host lock rules apply. Errors: invalid configuration/reference 400, read-only write 403, missing/inaccessible source or host 404, stale revision or ambiguous identity 409, locked host 423.
+
+
+## Downstream native dashboard layout API
+
+| Method and path | Behavior |
+| --- | --- |
+| `GET /api/pages/:id/dashboard-layout` | Read authorized physical structural descriptors and canonical page revision without mutation. |
+| `POST /api/pages/:id/dashboard-layout` | Create a native column group: blockId, columnIds (2–3 UUIDs), expectedRevision, optional widths and root placement. |
+
+Existing linked-view and dashboard-widget POST routes accept optional placement.parentColumnId with a fresh revision and one direct-child index or authorized anchor. See [MCP layout contract](MCP.md#downstream-native-dashboard-layout). Host editor role and unlocked host required for insertion, source viewer permission for database-backed components. Read-only token writes are refused. Invalid input is 400, inaccessible resources 404, stale or ambiguous placement 409, locked host 423. No generic block write, relocation or source mutation.
