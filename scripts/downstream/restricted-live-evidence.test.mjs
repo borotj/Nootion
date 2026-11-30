@@ -50,3 +50,14 @@ test('live history requires exact owner PR, trusted semantic evidence and succes
   assert.throws(() => verifyIntegrationHistory({ ...ctx, api: { ...fixture(), jobs: () => [{ name: 'pr-gate', conclusion: 'skipped' }] } }));
   assert.throws(() => verifyIntegrationHistory({ ...ctx, api: { ...fixture(), issueComments: () => [comment(decision, { updated_at: '2026-11-30T12:02:00Z' })] } }));
 });
+
+test('missing, duplicate or untrusted live decisions fail closed',()=>{
+  const ctx={api:fixture(),chain:[merge],owner,envelope,envelopeHash,protectedHash:merge.protectedHash,semanticEvidence:()=>semantic};
+  for (const issueComments of [
+    ()=>[],
+    ()=>[comment(decision),comment(decision,{id:100})],
+    ()=>[comment(decision,{user:{login:'other',id:43}})],
+    ()=>{throw Error('Live evidence unavailable');},
+    ()=>[comment(decision,{body:marker+' invalid'})],
+  ]) assert.throws(()=>verifyIntegrationHistory({...ctx,api:{...fixture(),issueComments}}));
+});

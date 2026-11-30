@@ -103,3 +103,22 @@ test('composed gate rejects missing exact review, runtime drift and revoked enve
     {current:{...current,current_head:sha('0')}},{now:Date.parse(expiry)},{artifact:{...input.artifact,workflow_run:{id:55,head_sha:anchor}}}])assert.throws(()=>evaluatePreparedGate({...input,...c}));
   assert.deepEqual(evaluatePreparedGate({control:{schema_version:2,mode:'v1',envelope:null},envelope:null}),{eligible:false,reason:'v2 is not active'});
 });
+
+test('retirement is a v1/null control state with durable prior revocations, not a v2 publication authorization', () => {
+  const prior = {...policy, revoked_envelopes:['earlier']};
+  const retired = {schema_version:2,mode:'v1',envelope:null,revoked_envelopes:['earlier',envelope.id]};
+  const next = {...policy,envelope:'next-envelope',revoked_envelopes:retired.revoked_envelopes};
+  assert.equal(checkControl(retired,null),'v1');
+  assert.equal(checkControl(next,{...envelope,id:'next-envelope'}),'v2');
+  assert.doesNotThrow(()=>checkRevocationHistory([prior,retired,next],'next-envelope'));
+  assert.throws(()=>checkRevocationHistory([prior,retired,next],envelope.id),/durably revoked/);
+  assert.throws(()=>checkControl({...next,envelope:envelope.id},envelope),/revoked/);
+  assert.throws(()=>checkRevocationHistory([prior,retired,{...next,revoked_envelopes:['earlier']}],'next-envelope'),/removed/);
+  assert.throws(()=>checkRevocationHistory([prior,retired,{...next,revoked_envelopes:[envelope.id]}],'next-envelope'),/removed/);
+  assert.throws(()=>checkRevocationHistory([prior,retired,{...next,revoked_envelopes:[envelope.id,envelope.id]}],'next-envelope'),/ledger/);
+  assert.throws(()=>checkRevocationHistory([],'next-envelope'),/Missing/);
+  assert.throws(()=>checkControl(retired,envelope));
+  for (const phase of ['publish','registry','announce','consumer']) {
+    assert.deepEqual(evaluatePreparedGate({control:retired,envelope:null,phase}),{eligible:false,reason:'v2 is not active'});
+  }
+});
