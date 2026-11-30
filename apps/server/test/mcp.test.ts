@@ -50,7 +50,7 @@ describe("MCP server", () => {
   it("gives read-only tokens the reading tools only", async () => {
     const client = await connect(await token([personal], true));
     const names = (await client.listTools()).tools.map((t) => t.name);
-    const readTools = ["search", "list_spaces", "list_pages", "read_page", "list_databases", "get_database", "get_database_schema", "query_database"];
+    const readTools = ["search", "list_spaces", "list_pages", "read_page", "list_databases", "get_database", "get_database_schema", "query_database", "list_database_views", "list_database_charts"];
     const writeTools = [
       "create_page",
       "capture_to_inbox",
@@ -62,6 +62,9 @@ describe("MCP server", () => {
       "create_database",
       "create_database_property",
       "update_database_property",
+      "create_database_view",
+      "update_database_view",
+      "append_database_chart",
       "add_database_row",
       "update_database_row",
     ];
@@ -175,6 +178,52 @@ describe("MCP server", () => {
     const readClient = await connect(readonly);
     expect((await call(readClient, "get_database_schema", { databaseId: local.id })).error).toBe(false);
     expect((await readClient.listTools()).tools.map(t => t.name)).not.toContain("update_database_property");
+  });
+
+  it("configures filtered views, galleries and a native database chart through MCP", async () => {
+    const client = await connect(await token([personal], false));
+    const invoke = async (name: string, args: Record<string, unknown>) => {
+      const result = await call(client, name, args);
+      expect(result.error, result.text).toBe(false);
+      return result.json();
+    };
+    const db = await invoke("create_database", { spaceId: personal, title: "Scores", columns: [{ name: "Score", type: "number" }, { name: "Group", type: "text" }] });
+    const score = db.columns.find((p: { name: string }) => p.name === "Score").id;
+    const group = db.columns.find((p: { name: string }) => p.name === "Group").id;
+    const title = db.columns.find((p: { type: string }) => p.type === "title").name;
+    await invoke("add_database_row", { databaseId: db.id, values: { [title]: "High", Score: 10, Group: "A" } });
+    await invoke("add_database_row", { databaseId: db.id, values: { [title]: "Low", Score: 2, Group: "B" } });
+    const table = await invoke("create_database_view", { databaseId: db.id, name: "High scores", type: "table" });
+    await invoke("update_database_view", { databaseId: db.id, viewId: table.id, config: { filters: [{ propertyId: score, operator: "gt", value: 5 }], sorts: [{ propertyId: score, direction: "desc" }] } });
+    const gallery = await invoke("create_database_view", { databaseId: db.id, name: "Gallery", type: "gallery" });
+    await invoke("update_database_view", { databaseId: db.id, viewId: gallery.id, config: { cardSize: "large", showPreview: true } });
+    const views = await invoke("list_database_views", { databaseId: db.id });
+    expect(views.find((v: { id: string }) => v.id === table.id).config).toMatchObject({ filters: [{ propertyId: score, operator: "gt", value: 5 }] });
+    expect(views.find((v: { id: string }) => v.id === gallery.id)).toMatchObject({ type: "gallery", config: { cardSize: "large", showPreview: true } });
+    const filtered = await invoke("query_database", { databaseId: db.id, viewId: table.id });
+    expect(filtered.rows.map((r: { title: string }) => r.title)).toEqual(["High"]);
+    const page = await invoke("create_page", { spaceId: personal, title: "Dashboard", markdown: "Keep this text." });
+    await invoke("append_database_chart", { pageId: page.id, databaseId: db.id, viewId: table.id, kind: "bar", groupBy: group, measure: score });
+    expect(await invoke("list_database_charts", { pageId: page.id })).toEqual([expect.objectContaining({ databaseId: db.id, viewId: table.id, kind: "bar", groupBy: group, measure: score })]);
+    expect((await invoke("query_database", { databaseId: db.id })).total).toBe(2);
+    expect((await call(client, "read_page", { pageId: page.id })).text).toContain("Keep this text.");
+  });
+
+  it("rejects invalid view and chart references and preserves token boundaries", async () => {
+    const local = (await boris.post("/api/databases", { workspaceId: personal, title: "Local" })).json().database;
+    const remote = (await boris.post("/api/databases", { workspaceId: team, title: "Remote" })).json().database;
+    const page = await boris.createPage(personal, "Dashboard");
+    const client = await connect(await token([personal], false));
+    const viewId = local.views[0].id;
+    expect((await call(client, "list_database_views", { databaseId: remote.id })).error).toBe(true);
+    expect((await call(client, "create_database_view", { databaseId: remote.id, name: "Outside", type: "table" })).error).toBe(true);
+    expect((await call(client, "update_database_view", { databaseId: local.id, viewId, config: { filters: [{ propertyId: "unknown", operator: "eq", value: 1 }] } })).error).toBe(true);
+    expect((await call(client, "append_database_chart", { pageId: page, databaseId: remote.id })).error).toBe(true);
+    expect((await call(client, "append_database_chart", { pageId: page, databaseId: local.id, measure: "unknown" })).error).toBe(true);
+    const read = await connect(await token([personal], true));
+    expect((await read.listTools()).tools.map(t => t.name)).not.toContain("append_database_chart");
+    expect((await call(read, "list_database_views", { databaseId: local.id })).error).toBe(false);
+    expect((await call(client, "list_database_charts", { pageId: page })).json()).toEqual([]);
   });
 
   it("reports API errors to the agent", async () => {
