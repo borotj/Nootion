@@ -1,6 +1,7 @@
 import type { FastifyPluginAsync } from "fastify";
 import { eq } from "drizzle-orm";
 import { atLeast } from "@nootion/shared";
+import { currentTokenScope } from "../api-tokens.js";
 import { pages } from "../db/schema.js";
 import { readContent, insertPageBlock, type ProseMirrorNode } from "../collab.js";
 import { requirePageRole } from "../permissions.js";
@@ -13,7 +14,8 @@ import { visibleLayoutBlock } from "../dashboard-layout-access.js";
 
 function width(node: ProseMirrorNode): number | null {
   const raw = node.attrs?.width;
-  return typeof raw === "number" && Number.isFinite(raw) && raw > 0 && raw <= 1 ? raw : null;
+  const value = typeof raw === "number" ? raw : typeof raw === "string" ? parseFloat(raw) : NaN;
+  return Number.isFinite(value) && value > 0 && value <= 1 ? value : null;
 }
 
 function uniqueId(blocks: BlockAddress[], node: ProseMirrorNode): string | null {
@@ -39,7 +41,7 @@ export const dashboardLayoutRoutes: FastifyPluginAsync = async app => {
     return {
       revision: contentRevision(doc),
       topLevelBlockCount: doc.content?.length ?? 0,
-      canEdit: !access.page.locked && atLeast(access.role, "editor"),
+      canEdit: !currentTokenScope()?.readOnly && !access.page.locked && atLeast(access.role, "editor"),
       blocks: blocks.flatMap(block => {
         const { node, path } = block;
         const isColumn = node.type === "column" && !!layoutColumn(doc, path);
@@ -94,7 +96,7 @@ export const dashboardLayoutRoutes: FastifyPluginAsync = async app => {
         const group = matches.find(b => b.node.attrs?.blockId === input.blockId);
         if (matches.length !== ids.length || !group || group.path.length !== 1 || group.node.type !== "columns" ||
           uniqueId(blocks, group.node) !== input.blockId || group.node.content?.length !== input.columnIds.length ||
-          group.node.content.some((c, i) => c.type !== "column" || uniqueId(blocks, c) !== input.columnIds[i] || width(c) !== widths[i] || !c.content?.length)) throw conflict("Column group identity already in use or changed; list and reconcile.");
+          group.node.content.some((c, i) => c.type !== "column" || uniqueId(blocks, c) !== input.columnIds[i] || (widths[i] === null ? c.attrs?.width != null : width(c) !== widths[i]) || !c.content?.length)) throw conflict("Column group identity already in use or changed; list and reconcile.");
         if (input.placement) {
           const target = placementTarget(doc, { ...input.placement, expectedRevision: contentRevision(doc) });
           if (!samePath(group.path, [target.index - (input.placement.beforeBlockId === undefined ? 0 : 1)])) throw conflict("Column group placement changed; list and reconcile.");

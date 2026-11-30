@@ -152,7 +152,10 @@ export const linkedDatabaseViewRoutes: FastifyPluginAsync = async (app) => {
         checkNestedRetry(doc, existing.path, input.placement, canAnchor);
         if (views.length) {
           if (!sameRequest(views[0]!, input)) throw conflict("Block already exists with different settings; list and update it explicitly.");
-        } else insertView(databaseId, owner, prepare());
+        } else {
+          if (input.placement?.parentColumnId !== undefined && input.placement.expectedRevision !== contentRevision(doc)) throw conflict("Page content changed; list again before initializing a nested view.");
+          insertView(databaseId, owner, prepare());
+        }
         return null;
       }
       const target = placementTarget(doc, input.placement, canAnchor);

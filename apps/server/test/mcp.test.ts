@@ -144,7 +144,9 @@ describe("MCP server", () => {
       expect(await list()).toEqual(final);
       const readonly = await connect(await token([personal], true));
       try {
-        expect((await call(readonly, "list_dashboard_layout", { pageId })).error).toBe(false);
+        const readOnlyLayout = await call(readonly, "list_dashboard_layout", { pageId });
+        expect(readOnlyLayout.error).toBe(false);
+        expect(readOnlyLayout.json().canEdit).toBe(false);
         expect((await readonly.listTools()).tools.map(t => t.name)).not.toContain("create_dashboard_column_group");
       } finally { await readonly.close(); }
     } finally { await client.close(); }

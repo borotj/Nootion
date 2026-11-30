@@ -102,6 +102,7 @@ export function placementTarget(doc: ProseMirrorNode, placement?: DashboardPlace
  * Never reinterpret a retry as relocation; anchor/index intent must still match. */
 export function checkNestedRetry(doc: ProseMirrorNode, path: number[], placement?: DashboardPlacement, canAnchor?: (block: BlockAddress) => boolean) {
   if (placement?.parentColumnId === undefined) return;
+  if (!placement.expectedRevision) throw invalid("Nested placement requires a listed revision.");
   const target = placementTarget(doc, { ...placement, expectedRevision: contentRevision(doc) }, canAnchor);
   const actual = path.at(-1)!;
   // After insertion, a before-anchor index has advanced by one; an after-anchor has not.

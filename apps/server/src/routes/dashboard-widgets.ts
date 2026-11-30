@@ -159,13 +159,14 @@ export const dashboardWidgetRoutes: FastifyPluginAsync = async (app) => {
       validate(user.id, input.config);
       const blocks = pageBlocks(doc);
       const canAnchor = (block: BlockAddress) => visibleLayoutBlock(db, user.id, blocks, block);
+      if (input.placement?.parentColumnId !== undefined && input.placement.expectedRevision !== undefined && input.placement.expectedRevision !== input.expectedRevision) throw invalid("Placement and page revisions differ.");
       const matches = blocks.filter(b => b.node.attrs?.blockId === input.blockId);
       if (matches.length) {
         if (matches.length !== 1 || !widgetKind(matches[0]!.node)) throw conflict("Native block identity already in use.");
         authorizeExisting(user.id, matches[0]!.node);
         checkIdentity(blocks, matches[0]!.node);
         if (!isDeepStrictEqual(storedConfig(matches[0]!.node), input.config)) throw conflict("Widget identity already used with different configuration; list and reconcile.");
-        checkNestedRetry(doc, matches[0]!.path, input.placement, canAnchor);
+        checkNestedRetry(doc, matches[0]!.path, input.placement ? { ...input.placement, expectedRevision: input.expectedRevision } : undefined, canAnchor);
         return null;
       }
       if (input.expectedRevision !== contentRevision(doc)) throw conflict("Page content changed; list again before creating.");
