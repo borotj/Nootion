@@ -64,6 +64,7 @@ import { t } from "@nootion/shared";
 import { fromAutomation, rowSnapshot } from "../automations.js";
 import { assertUnlocked } from "../locks.js";
 import { checkRoleLinks, keepOneParent, roleTwin, setStructure, shiftDependents } from "../subitems.js";
+import { recordActivity } from "../api-tokens.js";
 import { bulkOperation, bulkValues, itemLimitError, type BulkOperation, type BulkResult } from "../bulk-row-contract.js";
 import { completeReceipt, digest, findReceipt, markConflict, markCore, priorResult, reserveReceipt, rowRevision, type ReceiptKey } from "../bulk-row-receipts.js";
 
@@ -573,61 +574,64 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
       if (!reservation.fresh) return bulkResponse(priorResult(reservation.receipt, fingerprint!, receiptVisibility(user.id, database.id, reservation.receipt.rowId)));
     }
     try {
-    if (template) {
-      id = await copyTree(db, app.collab, app.config.dataDir, template.id, { workspaceId: database.workspaceId, parentId: database.id, position, userId: user.id, ...(key ? { rootId: id } : {}) });
-    }
-    db.transaction((tx) => {
       if (template) {
-        const copy = tx.select({ props: pages.props, title: pages.title }).from(pages).where(eq(pages.id, id)).get()!;
-        const props = { ...(copy.props ?? {}) } as Record<string, CellValue>;
-        for (const [k, v] of Object.entries(values)) {
-          if (v === null) delete props[k];
-          else props[k] = v;
-        }
-        tx.update(pages)
-          .set({ props, title: title ?? input.title ?? copy.title })
-          .where(eq(pages.id, id))
-          .run();
-        for (const p of properties) if (p.type === "relation" && props[p.id]) syncTwin(tx, p, id, [], props[p.id] as string[]);
-        afterRoleLinks(tx, properties, id, props);
-        if (key) markCore(tx, key);
-        return;
+        id = await copyTree(db, app.collab, app.config.dataDir, template.id, { workspaceId: database.workspaceId, parentId: database.id, position, userId: user.id, ...(key ? { rootId: id } : {}) });
       }
-      tx.insert(pages)
-        .values({
-          id,
-          kind: "row",
-          workspaceId: database.workspaceId,
-          parentId: database.id,
-          title: title ?? input.title ?? "",
-          props: values,
-          position,
-          createdBy: user.id,
-        })
-        .run();
-      for (const p of properties) if (p.type === "relation" && values[p.id]) syncTwin(tx, p, id, [], values[p.id] as string[]);
-      afterRoleLinks(tx, properties, id, values);
-      if (key) markCore(tx, key);
-    });
-    if (input.after !== undefined) db.transaction((tx) => placeRow(tx, database.id, id, input.after ?? null));
-    assignUniqueIds(db, database.id);
-    // The row's page content, given at once through the API.
-    const markdown = (req.body as { markdown?: unknown } | null)?.markdown;
-    if (typeof markdown === "string" && markdown.trim()) {
-      await writeContent(app.collab, db, id, parseMarkdown(markdown.slice(0, 2_000_000)));
-      recordAgentVersion(db, id, readContent(app.collab, db, id), user.id);
-    }
-    if (!fromAutomation(req)) {
-      const after = rowSnapshot(db, database.id, id);
-      if (after) await app.automations.rowChanged({ databaseId: database.id, rowId: id, before: null, after });
-    }
-    if (key) {
-      if (!receiptVisibility(user.id, database.id, id)) throw notFound();
-      const historicalRevision = rowRevision(db, database.id, id, listProperties(db, database.id));
-      completeReceipt(db, key, historicalRevision);
-      return bulkResponse({ status: "committed", rowId: id, historicalRevision });
-    }
-    return rowResponse(user.id, database.id, id);
+      db.transaction((tx) => {
+        if (template) {
+          const copy = tx.select({ props: pages.props, title: pages.title }).from(pages).where(eq(pages.id, id)).get()!;
+          const props = { ...(copy.props ?? {}) } as Record<string, CellValue>;
+          for (const [k, v] of Object.entries(values)) {
+            if (v === null) delete props[k];
+            else props[k] = v;
+          }
+          tx.update(pages)
+            .set({ props, title: title ?? input.title ?? copy.title })
+            .where(eq(pages.id, id))
+            .run();
+          for (const p of properties) if (p.type === "relation" && props[p.id]) syncTwin(tx, p, id, [], props[p.id] as string[]);
+          afterRoleLinks(tx, properties, id, props);
+          if (key) markCore(tx, key);
+          return;
+        }
+        tx.insert(pages)
+          .values({
+            id,
+            kind: "row",
+            workspaceId: database.workspaceId,
+            parentId: database.id,
+            title: title ?? input.title ?? "",
+            props: values,
+            position,
+            createdBy: user.id,
+          })
+          .run();
+        for (const p of properties) if (p.type === "relation" && values[p.id]) syncTwin(tx, p, id, [], values[p.id] as string[]);
+        afterRoleLinks(tx, properties, id, values);
+        if (key) markCore(tx, key);
+      });
+      if (input.after !== undefined) db.transaction((tx) => placeRow(tx, database.id, id, input.after ?? null));
+      assignUniqueIds(db, database.id);
+      // The row's page content, given at once through the API.
+      const markdown = (req.body as { markdown?: unknown } | null)?.markdown;
+      if (typeof markdown === "string" && markdown.trim()) {
+        await writeContent(app.collab, db, id, parseMarkdown(markdown.slice(0, 2_000_000)));
+        recordAgentVersion(db, id, readContent(app.collab, db, id), user.id);
+      }
+      if (!fromAutomation(req)) {
+        const after = rowSnapshot(db, database.id, id);
+        if (after) await app.automations.rowChanged({ databaseId: database.id, rowId: id, before: null, after });
+      }
+      if (key) {
+        if (!receiptVisibility(user.id, database.id, id)) throw notFound();
+        const historicalRevision = rowRevision(db, database.id, id, listProperties(db, database.id));
+        db.transaction(tx => {
+          recordActivity(tx, { userId: user.id, agent: req.tokenScope!.name, action: "row.create", pageId: id });
+          completeReceipt(tx, key, historicalRevision);
+        });
+        return bulkResponse({ status: "committed", rowId: id, historicalRevision });
+      }
+      return rowResponse(user.id, database.id, id);
     } catch (error) {
       if (!key) throw error;
       req.log.error({ err: error }, "Bulk creation did not reach its completion boundary");
@@ -703,48 +707,51 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
       if (!reservation.fresh) return bulkResponse(priorResult(reservation.receipt, fingerprint!, receiptVisibility(user.id, req.params.id, reservation.receipt.rowId)));
     }
     try {
-    const applied = db.transaction((tx) => {
-      if (key && bulk?.expectedRevision && rowRevision(tx, req.params.id, req.params.rowId, listProperties(tx, req.params.id)) !== bulk.expectedRevision) {
-        markConflict(tx, key);
-        return false;
+      const applied = db.transaction((tx) => {
+        if (key && bulk?.expectedRevision && rowRevision(tx, req.params.id, req.params.rowId, listProperties(tx, req.params.id)) !== bulk.expectedRevision) {
+          markConflict(tx, key);
+          return false;
+        }
+        const current = tx.select({ props: pages.props }).from(pages).where(eq(pages.id, req.params.rowId)).get()!;
+        const before = { ...(current.props ?? {}) } as Record<string, CellValue>;
+        const props = { ...before };
+        for (const [k, v] of Object.entries(values)) {
+          if (v === null) delete props[k];
+          else props[k] = v;
+        }
+        const newTitle = title ?? input.title;
+        tx.update(pages)
+          .set({
+            props,
+            updatedAt: new Date(),
+            updatedBy: user.id,
+            ...(newTitle !== undefined ? { title: newTitle } : {}),
+          })
+          .where(eq(pages.id, req.params.rowId))
+          .run();
+        for (const p of properties) {
+          if (p.type === "relation" && p.id in values)
+            syncTwin(tx, p, req.params.rowId, (before[p.id] as string[] | null) ?? [], (props[p.id] as string[] | null) ?? []);
+        }
+        afterRoleLinks(tx, properties, req.params.rowId, values, before);
+        // Rows waiting on this one follow its dates, when the database asks for it.
+        shiftDependents(tx, req.params.id, properties, req.params.rowId, before, props);
+        if (key) markCore(tx, key);
+        return true;
+      });
+      if (!applied) return bulkResponse({ status: "conflict", code: "stale_revision" });
+      const after = rowSnapshot(db, req.params.id, req.params.rowId);
+      if (snapshot && after && !fromAutomation(req)) await app.automations.rowChanged({ databaseId: req.params.id, rowId: req.params.rowId, before: snapshot, after });
+      if (key) {
+        if (!receiptVisibility(user.id, req.params.id, req.params.rowId)) throw notFound();
+        const historicalRevision = rowRevision(db, req.params.id, req.params.rowId, listProperties(db, req.params.id));
+        db.transaction(tx => {
+          recordActivity(tx, { userId: user.id, agent: req.tokenScope!.name, action: "row.update", pageId: req.params.rowId });
+          completeReceipt(tx, key, historicalRevision);
+        });
+        return bulkResponse({ status: "committed", rowId: req.params.rowId, historicalRevision });
       }
-      const current = tx.select({ props: pages.props }).from(pages).where(eq(pages.id, req.params.rowId)).get()!;
-      const before = { ...(current.props ?? {}) } as Record<string, CellValue>;
-      const props = { ...before };
-      for (const [k, v] of Object.entries(values)) {
-        if (v === null) delete props[k];
-        else props[k] = v;
-      }
-      const newTitle = title ?? input.title;
-      tx.update(pages)
-        .set({
-          props,
-          updatedAt: new Date(),
-          updatedBy: user.id,
-          ...(newTitle !== undefined ? { title: newTitle } : {}),
-        })
-        .where(eq(pages.id, req.params.rowId))
-        .run();
-      for (const p of properties) {
-        if (p.type === "relation" && p.id in values)
-          syncTwin(tx, p, req.params.rowId, (before[p.id] as string[] | null) ?? [], (props[p.id] as string[] | null) ?? []);
-      }
-      afterRoleLinks(tx, properties, req.params.rowId, values, before);
-      // Rows waiting on this one follow its dates, when the database asks for it.
-      shiftDependents(tx, req.params.id, properties, req.params.rowId, before, props);
-      if (key) markCore(tx, key);
-      return true;
-    });
-    if (!applied) return bulkResponse({ status: "conflict", code: "stale_revision" });
-    const after = rowSnapshot(db, req.params.id, req.params.rowId);
-    if (snapshot && after && !fromAutomation(req)) await app.automations.rowChanged({ databaseId: req.params.id, rowId: req.params.rowId, before: snapshot, after });
-    if (key) {
-      if (!receiptVisibility(user.id, req.params.id, req.params.rowId)) throw notFound();
-      const historicalRevision = rowRevision(db, req.params.id, req.params.rowId, listProperties(db, req.params.id));
-      completeReceipt(db, key, historicalRevision);
-      return bulkResponse({ status: "committed", rowId: req.params.rowId, historicalRevision });
-    }
-    return rowResponse(user.id, req.params.id, req.params.rowId);
+      return rowResponse(user.id, req.params.id, req.params.rowId);
     } catch (error) {
       if (!key) throw error;
       req.log.error({ err: error }, "Bulk update did not reach its completion boundary");

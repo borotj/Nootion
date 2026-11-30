@@ -183,6 +183,26 @@ Operators, by column type:
 | relation, file | `contains`, `not_contains` | text found in a linked row's title or a file's name |
 | all | `is_empty`, `is_not_empty` | none |
 
+### Downstream bulk row receipts
+
+The two MCP bulk tools call existing `POST /api/databases/:id/rows` and
+`PATCH /api/databases/:id/rows/:rowId` once per attempted item with the original bearer.
+Their narrow opt-in body adds `bulkOperation: { operationId, expectedRevision?, conflictPolicy? }`.
+It is token-only and subject to the same native scopes, roles, locks and request limiter. Create accepts only
+values and optional Markdown; update accepts only values and the guard. Opted-in responses carry a compact
+`bulkReceipt` (and `row.id` when authorized); default REST responses remain unchanged.
+`POST /api/databases/:id/query` accepts optional `includeRowRevision: true`, with per-row opaque revision.
+See [MCP contract](MCP.md#downstream-bounded-bulk-row-operations) for recovery, limits and authorization.
+
+Migration `0051_bulk_row_receipts` is additive. Back up the entire native data directory consistently before an
+authorized upgrade, including the SQLite database with its WAL safely checkpointed or via SQLite's online backup
+and the attachment store; verify restoration on an isolated fixture. The receipt table must travel with the
+database, not be pruned or copied independently. A restore to a pre-operation snapshot loses later receipt
+history and cannot guarantee deduplication across that boundary. An application rollback to a version without
+the bulk contract leaves the additive table in place but cannot honor its receipt or revision semantics;
+disable bulk clients and reconcile outstanding keys before rollback/re-upgrade. Do not remove the table to
+recover capacity. No automatic migration or deployment of consumer instances is authorized by this change.
+
 ## Files
 
 | Request | What it does |

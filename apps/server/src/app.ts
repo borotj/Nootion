@@ -299,11 +299,11 @@ export async function buildApp(opts: { db: Db; config: Config; logger?: boolean;
   app.addHook("onSend", async (req, reply, payload) => {
     const scope = req.tokenScope;
     if (!scope || !req.user || reply.statusCode >= 400) return payload;
-    // Opted-in row mutations return a compact receipt; a replay/conflict is not a new agent mutation.
+    // Opted-in row mutations record activity with the durable completion marker, not on response delivery.
     if (typeof payload === "string" && (req.routeOptions.url === "/api/databases/:id/rows" || req.routeOptions.url === "/api/databases/:id/rows/:rowId")) {
       try {
         const receipt = (JSON.parse(payload) as { bulkReceipt?: { status?: string } }).bulkReceipt;
-        if (receipt && receipt.status !== "committed") return payload;
+        if (receipt) return payload;
       } catch { /* ordinary native response */ }
     }
     const action = agentAction(req.method, req.routeOptions.url);

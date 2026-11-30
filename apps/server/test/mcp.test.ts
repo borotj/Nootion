@@ -173,8 +173,17 @@ describe("MCP server", () => {
       const client = await connect(await token([personal], readOnly));
       try {
         const { tools } = await client.listTools();
-        expect(tools).toHaveLength(readOnly ? 14 : 36);
+        expect(tools).toHaveLength(readOnly ? 14 : 38);
         for (const tool of tools) checkPatterns(tool.inputSchema, tool.name);
+        if (!readOnly) {
+          for (const name of ["add_database_rows", "update_database_rows"]) {
+            const schema = tools.find(t => t.name === name)!.inputSchema;
+            expect(schema.properties?.items).toMatchObject({
+              type: "array", minItems: 1, maxItems: 30,
+              items: { type: "object", properties: { operationId: { type: "string" }, values: { type: "object" } } },
+            });
+          }
+        }
         if (!readOnly) {
           for (const name of ["create_database_property", "update_database_property"]) {
             const tool = tools.find((t) => t.name === name)!;
