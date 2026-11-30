@@ -54,17 +54,25 @@ Agents that only know OAuth connect as Claude does above.
 | `list_spaces`, `list_pages` | The spaces it can reach, and the tree of pages and databases of one. |
 | `read_page` | A page as Markdown, with its place in the tree; for a database row, its cell values too. |
 | `list_databases`, `get_database` | Databases, and a database's columns, select options and views. |
+| `get_database_schema` | Property IDs, types, positions and native configuration, without row values (downstream). |
 | `query_database` | Rows filtered and sorted, with their values by column name. |
 | `create_page` | A new page, with its content in Markdown. |
 | `capture_to_inbox` | Drops a quick note in your inbox, to file later. |
 | `append_to_page`, `replace_page_content` | Adds to a page, or rewrites it (the previous content stays in its history). |
 | `update_page`, `move_page`, `trash_page` | Renames, moves, or moves to the trash (from which you can restore it). |
 | `create_database` | A new database with the columns asked for. |
+| `create_database_property`, `update_database_property` | Creates typed properties, including two-way relations, rollups and formulas; renames or updates safe settings (downstream). |
 | `add_database_row`, `update_database_row` | Adds a row (with its page content), or changes cells. |
 
 With read-only access, an agent only gets the reading tools. It acts as you: it can't reach what you can't, and its
 changes show at once to people who have the page open. It can't delete anything for good, change sharing, public
 links, your account or the administration.
+
+### Downstream database schema tools
+
+Use `get_database_schema` to obtain stable property IDs. Create properties with `databaseId`, `name`, `type`, optional `config`, and optional `twoWay` for relations. For example, a formula uses `config: { "expression": "prop(\"Score\") * 2" }`; a rollup uses the relation and target property IDs and `rollupFunction` (e.g. `sum`). Two-way relations return the reciprocal property ID in the native configuration.
+
+Use `update_database_property` with `databaseId`, `propertyId`, and a new `name` or supported configuration fields. Existing settings are preserved when omitted. Deletion, type conversion, relation retargeting and option removal are not exposed. Read back the schema before retrying a creation; no atomic idempotency guarantee is provided. Native roles, token scopes, structure locks and API validation still apply.
 
 ## Keeping an eye on agents
 
