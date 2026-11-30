@@ -119,16 +119,63 @@ jobs:
             tesseract --list-langs | grep -x fra
             test "$(id -u)" -ne 0
           '
+      - name: Exercise PDF and OCR against existing synthetic fixtures
+        run: |
+          set -eu
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+            --read-only --tmpfs /tmp:rw,nosuid,nodev,size=128m \
+            --mount "type=bind,src=$PWD/apps/server/test/fixtures,dst=/fixtures,readonly" \
+            --entrypoint /bin/sh nootion-candidate:tested -ec '
+              pdftotext -enc UTF-8 /fixtures/rent.pdf /tmp/rent.txt
+              grep -qi quittance /tmp/rent.txt
+              tesseract /fixtures/invoice.png /tmp/invoice -l fra+eng
+              grep -q 7731 /tmp/invoice.txt
+              pdftoppm -r 200 -gray -png -l 20 /fixtures/scan.pdf /tmp/scan
+              for page in /tmp/scan-*.png; do
+                tesseract "$page" stdout -l fra+eng >> /tmp/scanned.txt
+              done
+              grep -qi "assurance habitation" /tmp/scanned.txt
+            '
+      - name: Record exact runtime inventory
+        run: |
+          set -eu
+          mkdir -p security-evidence
+          docker image inspect nootion-candidate:tested --format '{{.Id}} {{index .Config.Labels "org.opencontainers.image.revision"}}' > security-evidence/image.txt
+          docker run --rm --network none --entrypoint /bin/sh nootion-candidate:tested -ec '
+            cat /etc/os-release
+            apk info -v | sort
+            node --version
+            node -p "process.versions.openssl"
+            node -e "const Database = require(\"better-sqlite3\"); const db = new Database(\":memory:\"); console.log(db.prepare(\"SELECT sqlite_version() AS version\").get()); console.log(db.pragma(\"compile_options\")); db.close()"
+          ' > security-evidence/runtime.txt
       - name: Scan built image
+        id: scan
         uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
         with:
           image-ref: nootion-candidate:tested
           scanners: vuln
+          format: json
+          output: security-evidence/trivy.json
           severity: HIGH,CRITICAL
           exit-code: '1'
           ignore-unfixed: 'false'
           cache: 'false'
           timeout: 15m
+      - name: Validate and summarize scan evidence
+        if: always() && (steps.scan.outcome == 'success' || steps.scan.outcome == 'failure')
+        run: |
+          set -eu
+          jq -e '.Results | any(.Type == "alpine")' security-evidence/trivy.json >/dev/null
+          jq -e '.Results | any(.Type == "node-pkg")' security-evidence/trivy.json >/dev/null
+          jq -r '[.Results[]?.Vulnerabilities[]?] | "High/Critical findings: \(length); distinct IDs: \(map(.VulnerabilityID) | unique | length)"' security-evidence/trivy.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Preserve security review evidence
+        if: always() && (steps.scan.outcome == 'success' || steps.scan.outcome == 'failure')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: security-evidence
+          path: security-evidence/
+          if-no-files-found: error
+          retention-days: 14
       - name: Save the verified image without rebuilding
         if: github.event_name == 'workflow_dispatch'
         run: |
