@@ -2,6 +2,10 @@
 
 Owner: issue #2. Status: **owner-approved restricted test renewal, subject to exact-source CI and publication gates; not general security clearance**.
 
+## Current authority — active restricted v2
+
+The protected v2 control and envelope are active following the separate owner-authorized #35 activation. [First ordinary delivery and independent public consumer reconciliation](https://github.com/borotj/Nootion/issues/2#issuecomment-7289335888) are recorded under #2/#6. The current envelope binds the independently reviewed anchor, raw archive and protected/policy/risk/runtime fingerprints; original risk dispositions, restrictions and expiry remain unchanged. The earlier exact-source v1 decisions below are retained as historical evidence, not standing authority for new elevated sources. See RELEASE.md for the active gates. Strict scans, independent vendor/advisory review, restricted trusted-user/input conditions and the stable-release clearance requirement remain mandatory. No new risk is accepted here.
+
 ## Verified evidence
 
 | Source revision | CI | OS/runtime | HIGH | CRITICAL | Result |

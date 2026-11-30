@@ -2,7 +2,11 @@
 
 Refs #6/#2; [approved design](https://github.com/borotj/Nootion/issues/6#issuecomment-7286551568), [preparation authorization](https://github.com/borotj/Nootion/issues/6#issuecomment-7286615388).
 
-## Status: shadow, not active
+## Current status: v2 active
+
+Activation #35 and first real ordinary delivery #36 are completed, with independent public consumer verification recorded in [#6](https://github.com/borotj/Nootion/issues/6#issuecomment-7289334685) and [#2](https://github.com/borotj/Nootion/issues/2#issuecomment-7289335888). The protected control records and RELEASE.md now describe the active authority. The sections below preserve the staged historical design and evidence; statements of preparation, pending activation or v1 authority refer to those earlier stages only. Current branch-specific protection, exact authenticated decisions, restricted risk scope/expiry and independent consumer verification are unchanged. Elevated work requires a separately reviewed anchor and authorized control transition; activation itself remains non-publishable. The durable revocation test coverage and genuinely ordinary functional-path evidence remain tracked by #6.
+
+## Historical stage 1: shadow (before activation)
 
 The existing RELEASE.md v1 policy, security-review.json, original residual risk dispositions, expiry, full test/container requirements and branch protections remain authoritative. No new risk is accepted. This branch is an elevated change; its preparation authorization is not a merge, activation, publication, administration or deployment authorization.
 
@@ -12,7 +16,7 @@ This first staging patch implements:
 - Inactive v2 contract primitives for matching a restricted risk envelope, per-PR semantic decisions, exact merge parent/tree binding and candidate manifest construction. Unit fixtures are not real approvals. No v2 record or publication is activated.
 - Read-only fast validation in shadow on develop PRs, plus an aggregate pr-gate that still requires both full existing checks. This deliberately does not optimize the current PR path yet. Main, sync dispatch, scheduled checks and publication continue under v1.
 
-## Remaining implementation before activation
+## Historical prerequisites before activation
 
 1. Bind v2 primitives to trusted immutable Git trees and paginated live GitHub evidence (owner ID, exact PR merge history from an approved anchor, structured review/activation/revocation decisions, completeness). Do not accept PR-authored assertions as live evidence. The first conservative classification allows only reviewed UI/reference changes; other changes escalate until an independently reviewed semantic contract map exists.
 2. Independently download the approved security artifact and normalize actual APK/Node identities, OCR/model hashes, runtime/compile options and strict scan metadata. Establish protected input fingerprints including all noneligible paths and trusted policy code. Never invent fingerprints, compare only paths, or accept an unchanged inventory as proof of unchanged authorization. Preserve all v1 risk/restriction text exactly.
@@ -26,7 +30,7 @@ This first staging patch implements:
 Bounded retries reconcile known IDs and matching existing releases. There is no distributed transaction between GitHub head/revocation state, registry and releases; live rechecks and consumer rejection are mandatory. An ambiguous write that cannot be reconciled stops, with no overwrite/delete. A fresh run may create only when prior run evidence is complete and no previous announcement could have written a draft. A previously completed announcement may be resumed only with matching original manifest bytes and successful provenance. No rebuild or registry write occurs in the announcement recovery module. Tests are synthetic until an authorized real delivery exercises the API.
 
 
-## Stage 2 — prepared evidence gate and consumer contract
+## Historical stage 2 — prepared evidence gate and consumer contract
 
 The first shadow PR #31 was integrated at `9ae58cd8b1e4f5b0d76c653b92672f80c2ceed22` under explicit owner authorization. The second stage is still elevated and **not authorized to merge or activate**. The control record remains v1 with envelope null. The prepared workflow contains a conditional v2 gate and trusted-base ordinary path; neither can run while the base/control remains v1. Activation requires a separate owner-approved control-only PR and consumer/ruleset readiness. Full CI produces v2-reference.json from the raw runtime scan and actual checked-out Git tree, without treating it as an approved envelope. No artificial approval, anchor or evidence run is committed.
 
@@ -41,7 +45,7 @@ The first shadow PR #31 was integrated at `9ae58cd8b1e4f5b0d76c653b92672f80c2cee
 
 Immediate signal: owner posts a structured revocation in #6 with marker nootion-restricted-revocation-v2, action=revoke and envelope_id. Every live read blocks on that signal, including edited matching revocations. Durable signal: owner-approved protected PR appends the envelope ID to revoked_envelopes in candidate-delivery.json; IDs may never be removed/reused. Inspect the protected first-parent history and refuse removed or revoked IDs. Control changes are never ordinary. An owner-approved replacement envelope needs a new reviewed anchor and a new ID. Consumers fail closed if live evidence is unavailable, or source no longer current. A comment can be deleted before the protected update; this interval is not a cryptographically durable revocation and must be treated as an operational limitation. Require the protected append promptly; no claim of immunity to malicious authorized administrators or an atomic distributed publication transaction.
 
-### Prepared stages and remaining implementation
+### Historical prepared stages and remaining implementation
 
 - Pure gate tests cover unexpected policy, expiry/activation binding, sticky revocation, exact CI/jobs and actor, vendor drift and incomplete evidence; consumer contract tests cover wrong tag/asset/image/provenance, revocation and stale head.
 - Live read-only acquisition checks immutable Git merge trees, owner/PR decisions, exact run and current vendor metadata; original policy remains v1. The workflow uses reference inspection for v1 and invokes the read-only v2 gate only after a future authorized activation, before registry writes and attestation. Announcement rechecks live policy before irreversible operations.
@@ -55,4 +59,4 @@ Immediate signal: owner posts a structured revocation in #6 with marker nootion-
 
 The integrator must confirm its existing v1 discovery rejects unknown v2 schemas, and independently exercise the v2 verifier before activation. The new implementation has no authority to alter the integrator repository. A trusted verifier and its dependency tree must be obtained independently; never execute code supplied by an untrusted candidate. The workflow's trusted-base classifier executes code and dependencies from the immutable base checkout only. PR workflow changes still require explicit owner review of exact full validation and cannot qualify in the protected-fingerprint publication gate. No claim is made that an authorized maintainer cannot deliberately alter the workflow or rulesets.
 
-Activation remains pending: the future exact integrated implementation CI must produce the anchor artifact; the inactive record must retain its artifact ID and archive digest in addition to the prior fields. Owner decision includes exact activation PR validation run ID. The control-only activation merge cannot publish an image. First ordinary PR after activation must have the exact trusted classification and owner-authenticated review, then full integrated CI, v2 gate, publication, attestation and announcement. An active v2 candidate is not eligible until the independent verifier accepts it. The original expiry remains 2026-12-14T00:00:00Z.
+At this historical checkpoint, activation was pending: the future exact integrated implementation CI had to produce the anchor artifact; the inactive record must retain its artifact ID and archive digest in addition to the prior fields. Owner decision includes exact activation PR validation run ID. The control-only activation merge cannot publish an image. First ordinary PR after activation must have the exact trusted classification and owner-authenticated review, then full integrated CI, v2 gate, publication, attestation and announcement. An active v2 candidate is not eligible until the independent verifier accepts it. The original expiry remains 2026-12-14T00:00:00Z.

@@ -45,6 +45,10 @@ Track upstream equivalents per feature; remove redundant patches only after comp
 Keep the native server and shared validation; no parallel identity boundary or unrestricted REST proxy.
 
 
-## Prepared restricted candidate v2 governance (inactive)
+## Active restricted candidate v2 governance
 
-See [transition plan](RESTRICTED-CANDIDATE-TRANSITION.md). Only after explicit activation may a bounded ordinary PR use fast premerge validation. Owner approval must bind the exact PR head, base and resulting tree, reviewed semantic change, envelope ID/hash and successful validation run. Workflow, policy, dependency, security, unknown or ambiguous changes are elevated. The machine classifier cannot override owner review. The control-only activation and any durable revocation require explicit owner-authorized PR integration. No owner decision is implied by a green check, synthetic fixture, bot comment or ordinary-path classification.
+V2 was separately activated through #35; [the first ordinary delivery and independent consumer acceptance](https://github.com/borotj/Nootion/issues/6#issuecomment-7289334685) are recorded under #6 and #2. The protected candidate-delivery.json and restricted-envelope.json control records, exact approved anchor and authenticated live decisions are authoritative, not historical preparation text. See [release policy](RELEASE.md) and [transition history](RESTRICTED-CANDIDATE-TRANSITION.md).
+
+Only a bounded ordinary PR may use fast premerge validation. Owner approval must bind the exact PR head, base and resulting tree, reviewed semantic change, envelope ID/hash and successful validation run. Workflow, policy, dependency, security, unknown or ambiguous changes are elevated. The machine classifier cannot override owner review. Full integrated validation, strict scan, live v2 gate and provenance are required for publication. A new anchor cannot certify itself; control-only activation and durable revocation require explicit owner-authorized integration. No owner decision is implied by a green check, synthetic fixture, bot comment or ordinary-path classification.
+
+Develop requires strict pr-gate and merge commits; main retains strict test/container checks. Both protected rulesets require PRs and prohibit force pushes/deletion, with no bypass. The owner remains responsible for authorization and administration. The current restricted risk scope and expiry are unchanged; no stable clearance or deployment permission follows from candidate acceptance.
