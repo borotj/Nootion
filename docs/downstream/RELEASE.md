@@ -4,10 +4,9 @@
 
 See [baseline.json](baseline.json) for the immutable upstream stable revision and initial develop base.
 At bootstrap the fork had only develop, one commit ahead of stable. Preserve that history.
-Develop is the integration branch. Feature/fix/sync PRs target develop. Proposed main is the stable release
-branch, initialized at the recorded upstream stable commit after owner approval and protection setup.
+Develop is the integration branch. Feature/fix/sync PRs target develop. Main is the protected stable release branch, initialized at the reviewed downstream commit recorded below.
 Release and hotfix PRs target main; merge with history intact and merge back into develop via PR.
-Do not create main from a mutable upstream ref or pretend it already exists.
+A branch bootstrap is not a stable release or security clearance.
 
 Use distinct downstream release identifiers, e.g. 4.3.1-downstream.1, and tags downstream-v4.3.1-1
 only after the owner approves the stable release procedure. Keep upstream tags and version metadata intact.
@@ -35,7 +34,7 @@ Do not claim a public package until its visibility and digest have actually been
 
 ## Administration gate
 
-The active develop ruleset requires PRs, up-to-date test and container checks, prevents force pushes and deletion, and has no bypass actors. It currently requires zero approving reviews; owner approval must therefore be recorded explicitly. Do not equate branch protection with independent review. The owner administers repository settings. Future main must have equivalent or stronger protection before a release PR is merged. Before publication, verify GHCR package visibility and review the candidate workflow permissions.
+The active protected-branches ruleset applies to develop and main, requires PRs and up-to-date test and container checks, prevents force pushes and deletion, and has no bypass actors. It currently requires zero approving reviews; owner approval must therefore be recorded explicitly. Do not equate branch protection with independent review. The owner administers repository settings. Both branches must retain equivalent or stronger protection before a release PR is merged. Before publication, verify GHCR package visibility and review the candidate workflow permissions.
 A first GHCR package can be private; the owner may need to make it public. Never add personal registry tokens
 or deployment credentials. The owner authorizes the restricted candidate policy and any renewed risk acceptance; stable releases require explicit individual authorization. Issue #6 owns automated synchronization and candidate publication.
 
@@ -80,14 +79,11 @@ Example verification commands (replace placeholders with verified manifest value
 
 A consumer that follows only /releases/latest must not see a candidate. The future stable contract uses a single release.json asset (schema version 1, channel stable, version, tag, source_sha, upstream_sha, image, digest, platform, security and workflow_run). Require a published non-prerelease with an owner-approved downstream version, matching Git tag, exact protected-main CI, stable-scope security clearance and independently verified main-release provenance. The stable manifest and alias-promotion implementation require separate owner approval; no stable discovery exists yet. Never use a container restart/update agent to bypass approval.
 
-## Main bootstrap (owner gate)
+## Main bootstrap (completed 2026-11-30)
 
-The recorded stable base is 7776d1127c10c9c2c2d2de1b9f5a5eddba251fa2. Main does not exist. Do not create it before the owner explicitly approves the following procedure:
+The upstream baseline remains 7776d1127c10c9c2c2d2de1b9f5a5eddba251fa2. With owner approval, the safer downstream bootstrap alternative was used: main was created at `bbfd87e8b8bf33f00788184943bbbfc16b93559d`, the merged #16 revision, after [exact-source CI](https://github.com/borotj/Nootion/actions/runs/46431806392) passed test and container. This avoids reintroducing legacy upstream publication workflows. The reviewed downstream workflow restricts candidate publication and announcement to develop; upstream Pages and Desktop publication jobs are restricted to the upstream repository.
 
-1. Inspect legacy workflows at the baseline. Disable upstream Pages and Desktop publication paths in repository Actions settings; prevent legacy CI/tag publication and unintended Actions execution during ref creation. Do not create upstream-style release tags. Verify no workflow can deploy or publish from the baseline.
-2. Create main at the immutable stable base, keeping develop the default. Configure an active main ruleset requiring PRs, strict test and container checks, no deletion/force push or bypass; record the owner review mechanism. If creation-time status checks cannot exist on the upstream base, create the ref in the controlled maintenance window before enforcing the rules, with no release activity until enforcement is verified.
-3. Re-enable only the reviewed downstream validation workflow as needed. Open a release PR from a reviewed downstream revision, verify exact-SHA downstream CI and owner approval, preserve history. No release tag, registry promotion or deployment during bootstrap.
-4. Verify the resulting main ref and ruleset independently. Retain the default develop branch for scheduled workflows. If the legacy workflow risks cannot be isolated safely, stop and obtain approval for an alternative bootstrap directly at a reviewed downstream source.
+Before creation the owner extended [ruleset 28364607](https://github.com/borotj/Nootion/rules/28364607) to both exact branch refs. After creation both refs were verified as protected at the intended commit, develop remained the default, and the releases collection remained empty. No bypass or temporary relaxation was used. No release tag, registry promotion or deployment was requested. The security review remains open. Stable promotion requires a separately reviewed release implementation, exact-source main validation, complete security clearance and individual owner approval.
 
 ## Ongoing security monitoring
 
