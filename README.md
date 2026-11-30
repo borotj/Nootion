@@ -2,6 +2,8 @@
 
 # Nootion
 
+> Independent downstream fork for native MCP extensions. See [downstream governance](docs/downstream/GOVERNANCE.md) and [release policy](docs/downstream/RELEASE.md). The upstream badges, installation instructions and signing policy below describe the original project, not downstream builds. No downstream candidate is certified yet.
+
 **Your pages, wikis and real databases, on your own server.**<br>
 An open-source, self-hosted workspace that fits in a single Docker container.
 

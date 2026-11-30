@@ -1,0 +1,10 @@
+{
+  "status": "open",
+  "owning_issue": 2,
+  "blockers": [
+    "Tesseract stable-package advisory applicability and vendor patch review; individual residual risk approval if required",
+    "System SQLite vendor patch and applicability review",
+    "Remaining native-library advisory reconciliation and scanner coverage review"
+  ],
+  "evidence_run": 46338496909
+}
