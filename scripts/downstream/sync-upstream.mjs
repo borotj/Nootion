@@ -160,7 +160,7 @@ function synchronize() {
     } else if (state === "failed") {
       throw new SyncError("Exact candidate CI failed; inspect the linked PR and correct the branch before revalidation.");
     } else {
-      report("Exact candidate CI: " + state + ". Owner review and publication gate remain separate.");
+      report("Exact candidate CI: " + state + ". Owner merge review and the restricted candidate publication gate remain separate.");
     }
   } catch (err) {
     const message = err instanceof SyncError ? err.message : "Git or GitHub operation failed; inspect the workflow step and check repository permissions.";

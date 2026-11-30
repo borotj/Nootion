@@ -10,5 +10,5 @@ For delivery work, read [release policy](docs/downstream/RELEASE.md); for MCP, r
 - Issue -> spec -> plan -> short-lived branch -> behavioral tests -> implementation -> PR -> exact-SHA CI -> review -> authorized merge -> evidence.
 - Use English for new engineering artifacts, synthetic fixtures and Conventional Commits.
 - Never publish private data or credentials, weaken checks, bypass token/space permissions or push directly to integration/release branches.
-- Do not publish or deploy without explicit authority. No unsolicited upstream PRs.
+- Publish only under the owner-approved release policy; do not deploy without explicit authority. No unsolicited upstream PRs.
 - Record exact tested SHA, CI links, limitations and next steps on the owning issue. Stop on unresolved security or authorization blockers.

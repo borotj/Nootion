@@ -28,10 +28,13 @@ jobs:
     timeout-minutes: 45
     outputs:
       revision: ${{ steps.revision.outputs.sha }}
+      candidate: ${{ steps.candidate.outputs.eligible }}
+      expires_at: ${{ steps.candidate.outputs.expires_at }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - name: Verify revision and publication request
         id: revision
@@ -61,14 +64,6 @@ jobs:
                 test "$REF" = refs/heads/develop
                 test "$ACTOR" = "$OWNER"
                 test "$TRIGGERING_ACTOR" = "$OWNER"
-                review=docs/downstream/security-review.json
-                jq -e --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '.status == "approved" and .blockers == [] and .scope == "restricted-test-candidate-only" and (.expires_at > $now) and (.accepted_residual_risks | length > 0)' "$review" >/dev/null
-                reviewed="$(jq -er '.reviewed_source | select(test("^[0-9a-f]{40}$"))' "$review")"
-                git fetch --no-tags --depth=1 origin "$reviewed"
-                git diff --quiet "$reviewed" HEAD -- . ':(exclude)docs/downstream/security-review.json' ':(exclude)docs/downstream/SECURITY-REVIEW.md' ':(exclude)docs/downstream/RELEASE.md' ':(exclude).github/workflows/ci.yml' || {
-                  echo "Reviewed source changed; a new security review is required."
-                  exit 1
-                }
                 ;;
               *) exit 1 ;;
             esac
@@ -80,6 +75,18 @@ jobs:
         with:
           node-version: 26
           cache: pnpm
+      - name: Evaluate restricted candidate eligibility
+        id: candidate
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          OWNER: ${{ github.repository_owner }}
+          PURPOSE: ${{ inputs.purpose }}
+          REQUESTED: ${{ inputs.expected_sha }}
+        run: node scripts/downstream/candidate-policy.mjs
+      - run: node --test scripts/downstream/candidate-policy.test.mjs
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm lint
@@ -207,6 +214,7 @@ jobs:
           set -eu
           jq -e '.Results | any(.Type == "alpine")' security-evidence/trivy.json >/dev/null
           jq -e '.Results | any(.Type == "node-pkg")' security-evidence/trivy.json >/dev/null
+          jq -e '[.Results[]?.Vulnerabilities[]?] | length == 0' security-evidence/trivy.json >/dev/null
           jq -r '[.Results[]?.Vulnerabilities[]?] | "High/Critical findings: \(length); distinct IDs: \(map(.VulnerabilityID) | unique | length)"' security-evidence/trivy.json >> "$GITHUB_STEP_SUMMARY"
       - name: Preserve security review evidence
         if: always() && (steps.scan.outcome == 'success' || steps.scan.outcome == 'failure')
@@ -217,7 +225,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Verify approved runtime inventory
-        if: github.event_name == 'workflow_dispatch' && inputs.purpose == 'publish'
+        if: ${{ needs.test.outputs.candidate == 'true' }}
         run: |
           set -eu
           review=docs/downstream/security-review.json
@@ -228,12 +236,12 @@ jobs:
           test "$(docker run --rm --network none --entrypoint node nootion-candidate:tested -p 'process.versions.openssl')" = "$(jq -er .node_openssl "$review")"
           test "$(docker run --rm --network none --entrypoint node nootion-candidate:tested -e 'const db = new (require("better-sqlite3"))(":memory:"); console.log(db.prepare("SELECT sqlite_version() AS v").get().v); db.close()')" = "$(jq -er .embedded_sqlite "$review")"
       - name: Save the verified image without rebuilding
-        if: github.event_name == 'workflow_dispatch' && inputs.purpose == 'publish'
+        if: ${{ needs.test.outputs.candidate == 'true' }}
         run: |
           docker save nootion-candidate:tested -o candidate.tar
           sha256sum candidate.tar > candidate.tar.sha256
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: github.event_name == 'workflow_dispatch' && inputs.purpose == 'publish'
+        if: ${{ needs.test.outputs.candidate == 'true' }}
         with:
           name: verified-candidate
           path: |
@@ -244,7 +252,10 @@ jobs:
 
   publish:
     needs: [test, container]
-    if: github.event_name == 'workflow_dispatch' && inputs.purpose == 'publish' && github.repository == 'borotj/Nootion' && github.ref == 'refs/heads/develop' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    if: needs.test.outputs.candidate == 'true' && github.repository == 'borotj/Nootion' && github.ref == 'refs/heads/develop' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.purpose == 'publish'))
+    concurrency:
+      group: candidate-${{ github.sha }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: downstream-candidate
@@ -262,10 +273,13 @@ jobs:
           EXPECTED_ID: ${{ needs.container.outputs.image_id }}
           REVISION: ${{ needs.test.outputs.revision }}
           REQUESTED: ${{ inputs.expected_sha }}
+          EVENT: ${{ github.event_name }}
+          EXPIRES_AT: ${{ needs.test.outputs.expires_at }}
         run: |
           set -eu
-          test "$REVISION" = "$REQUESTED"
+          if [ "$EVENT" = workflow_dispatch ]; then test "$REVISION" = "$REQUESTED"; fi
           test "$REVISION" = "$GITHUB_SHA"
+          test "$(date -u +%s)" -lt "$(date -u -d "$EXPIRES_AT" +%s)"
           sha256sum -c candidate.tar.sha256
           docker load -i candidate.tar
           test "$(docker image inspect --format '{{.Id}}' nootion-candidate:tested)" = "$EXPECTED_ID"
@@ -279,8 +293,10 @@ jobs:
         id: publish
         env:
           REVISION: ${{ needs.test.outputs.revision }}
+          EXPIRES_AT: ${{ needs.test.outputs.expires_at }}
         run: |
           set -eu
+          test "$(date -u +%s)" -lt "$(date -u -d "$EXPIRES_AT" +%s)"
           image=ghcr.io/borotj/nootion
           tag="$image:sha-$REVISION"
           docker tag nootion-candidate:tested "$tag"

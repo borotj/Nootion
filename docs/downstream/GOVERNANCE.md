@@ -21,8 +21,8 @@ Resolve base and upstream refs, inspect concurrent work, and link one issue. Spe
 plan the smallest patch. Use feature/<slug>, fix/<slug>, sync/upstream-<version>, release/<version> or hotfix/<slug>.
 Use Conventional Commits and English for new source comments, docs, tests, issues and handoffs.
 Add behavioral tests first where practical, then implement and run the native checks.
-Review the complete diff and exact tested revision; a green check does not authorize merge or publication.
-Preserve history; no force pushes or direct integration/release pushes. The owner approves merge and release.
+Review the complete diff and exact tested revision; a green check alone does not authorize merge or publication.
+Preserve history; no force pushes or direct integration/release pushes. The owner approves merges, restricted candidate publication policy and risk acceptance; stable releases require individual approval.
 Record results, exact revisions, limitations and next steps in the issue; close only when all gates are met.
 
 ## Public-data hygiene
