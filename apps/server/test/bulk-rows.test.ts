@@ -95,9 +95,9 @@ describe("bounded bulk row safety", () => {
     expect((await query()).total).toBe(1);
 
     const automation = await f.admin.post("/api/databases/" + f.databaseId + "/automations", {
-      trigger: { type: "row_added" }, steps: [{ type: "update_row", values: { [f.score]: 99 } }],
+      trigger: { type: "row_added" }, steps: [{ type: "update_row", values: { [f.score]: "99" } }],
     });
-    expect(automation.statusCode).toBe(200);
+    expect(automation.statusCode, automation.body).toBe(200);
     const nativeDispatch = f.app.automations.rowChanged.bind(f.app.automations);
     const spy = vi.spyOn(f.app.automations, "rowChanged").mockImplementationOnce(async (...args) => {
       await nativeDispatch(...args);
@@ -112,6 +112,7 @@ describe("bounded bulk row safety", () => {
     expect((await query()).rows.find((r: { id: string }) => r.id === retry.rowId).values.Score).toBe(99);
     const runs = (await f.admin.get("/api/databases/" + f.databaseId + "/automations")).json().automations[0].runs;
     expect(runs).toHaveLength(1);
+    expect(runs[0].error).toBeNull();
     spy.mockRestore();
   });
 
