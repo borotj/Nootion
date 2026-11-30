@@ -118,9 +118,15 @@ const filterSchema = z.object({
 // Only settings for ordinary columns and native calculated properties are exposed here.
 const schemaPropertyTypes = ["text", "number", "currency", "percent", "date", "select", "multi_select", "status", "checkbox", "url", "email", "phone", "person", "file", "created_time", "last_edited_time", "created_by", "last_edited_by", "unique_id", "relation", "rollup", "formula"] as const;
 const schemaConfig = propertyConfigSchema.pick({
-  options: true, currency: true, decimals: true, includeTime: true, showAs: true, prefix: true,
+  options: true, currency: true, decimals: true, includeTime: true, showAs: true,
   databaseId: true, relationPropertyId: true, targetPropertyId: true, rollupFunction: true,
   expression: true, formulaFormat: true,
+}).extend({
+  // Keep native validation at runtime without exporting Unicode property escapes to MCP clients.
+  prefix: z.string().trim()
+    .refine((value) => propertyConfigSchema.shape.prefix.safeParse(value).success, "Invalid unique ID prefix.")
+    .optional()
+    .describe("Unique ID prefix: 0–20 Unicode letters, numbers or underscores after trimming; empty is allowed. Validated by the server."),
 });
 const configKeys: Partial<Record<PropertyType, readonly string[]>> = {
   number: ["decimals"], currency: ["currency", "decimals"], percent: ["decimals", "showAs"],

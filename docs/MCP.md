@@ -79,6 +79,8 @@ Use `get_database_schema` to obtain stable property IDs. Create properties with 
 
 Use `update_database_property` with `databaseId`, `propertyId`, and a new `name` or supported configuration fields. Existing settings are preserved when omitted. Deletion, type conversion, relation retargeting and option removal are not exposed. Read back the schema before retrying a creation; no atomic idempotency guarantee is provided. Native roles, token scopes, structure locks and API validation still apply.
 
+For `unique_id`, `config.prefix` accepts up to 20 Unicode letters, numbers or underscores after trimming; an empty prefix is allowed. The MCP catalog describes this constraint without a Unicode regular expression for client portability. Native validation remains authoritative for creation and update.
+
 ### Downstream attachment transfer
 
 `upload_attachment` accepts a page/row ID, filename, MIME type (PNG, JPEG, GIF, WebP, PDF or plain text) and canonical base64 bytes, up to 1 MiB and the server's configured limit. It returns the native attachment ID, filename, size and SHA-256. To associate it with a row's file property, use `update_database_row` with a value such as `[{ "id": "<attachment-id>", "name": "image.png" }]`. This replaces that cell's value; preserve any existing files. Upload and association are separate operations; do not blindly retry after partial failure.
