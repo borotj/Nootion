@@ -2,8 +2,8 @@
   "status": "approved",
   "owning_issue": 2,
   "blockers": [],
-  "evidence_run": 46441844099,
-  "reviewed_source": "81258dac1a767d247c494b5e87ca5170f688c115",
+  "evidence_run": 46452157364,
+  "reviewed_source": "b55e3e8f70342d29bca4700a5be0fbafdd584fcf",
   "scope": "restricted-test-candidate-only",
   "approved_on": "2026-11-30",
   "expires_at": "2026-12-14T00:00:00Z",
@@ -28,6 +28,6 @@
       "restriction": "Restricted testing only, authenticated and network-restricted access with trusted users and inputs; no additional known vulnerability is pre-approved or suppressed. Strict scanner remains mandatory."
     }
   ],
-  "evidence_source": "81258dac1a767d247c494b5e87ca5170f688c115",
+  "evidence_source": "b55e3e8f70342d29bca4700a5be0fbafdd584fcf",
   "upstream_revision": "7776d1127c10c9c2c2d2de1b9f5a5eddba251fa2"
 }
