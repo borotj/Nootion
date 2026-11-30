@@ -104,7 +104,12 @@ export function evaluatePreparedGate({control,envelope,current,owner,approval,re
   evaluateEnvelope({current,envelope,owner,approval,revocations:liveRevocations,complete:true,now});
   checkVendorEvidence({watch,evidence:vendor,upstream:current.upstream,now});
   checkDeliveryEvidence({run,jobs,revision:current.source,owner,runId,phase});
-  need(decision&&integrated&&integrated.sha===current.source,'Missing reviewed ordinary integration');
+  need(decision&&integrated&&integrated.sha===current.source&&sha(integrated.tree)&&
+    Array.isArray(integrated.parents)&&integrated.parents.length===2&&integrated.parents.every(sha)&&
+    decision.base===integrated.parents[0]&&decision.head===integrated.parents[1]&&decision.tree===integrated.tree&&
+    id(decision.id)&&id(decision.pr)&&id(decision.evidence_run)&&decision.immutable===true&&sameOwner(decision.user,owner)&&
+    decision.action==='ordinary-merge'&&decision.envelope_id===envelope.id&&decision.envelope_hash===current.envelope_hash,
+    'Missing reviewed ordinary integration');
   if(phase==='publish'||phase==='registry')return {eligible:true};
   const verifiedInput={current,envelope,decision,integrated,imageDigest,runId};
   if(phase==='consumer')validateManifestV2(manifest,verifiedInput);

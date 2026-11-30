@@ -43,3 +43,8 @@ Upstream does not accept code PRs; do not send unsolicited ones. Existing upstre
 and reference material, not downstream release instructions. Follow RELEASE.md for the fork.
 Track upstream equivalents per feature; remove redundant patches only after compatibility and security tests pass.
 Keep the native server and shared validation; no parallel identity boundary or unrestricted REST proxy.
+
+
+## Prepared restricted candidate v2 governance (inactive)
+
+See [transition plan](RESTRICTED-CANDIDATE-TRANSITION.md). Only after explicit activation may a bounded ordinary PR use fast premerge validation. Owner approval must bind the exact PR head, base and resulting tree, reviewed semantic change, envelope ID/hash and successful validation run. Workflow, policy, dependency, security, unknown or ambiguous changes are elevated. The machine classifier cannot override owner review. The control-only activation and any durable revocation require explicit owner-authorized PR integration. No owner decision is implied by a green check, synthetic fixture, bot comment or ordinary-path classification.

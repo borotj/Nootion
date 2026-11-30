@@ -106,6 +106,8 @@ export async function loadLivePolicy({revision,token,now=Date.now()}){
   need(ledgerChain.length<=200&&ledgerChain.every(sha),'Protected ledger history exceeds bound');
   const controls=[ledgerStart,...ledgerChain].map(s=>at(s,controlPath));
   checkRevocationHistory(controls,envelope.id);
+  const activationIndex=[ledgerStart,...ledgerChain].indexOf(activation.change.sha);
+  need(activationIndex>0&&controls.slice(0,activationIndex).every(c=>c.envelope!==envelope.id),'Envelope ID was already used');
   const chain=readMergeChain(activation.change.sha,revision);
   // Independently retrieve and check the full anchor artifact against the committed reference.
   const anchorRun=api.run(envelope.evidence_run);
@@ -131,6 +133,11 @@ export async function loadLivePolicy({revision,token,now=Date.now()}){
     semanticEvidence:m=>gitSemanticEvidence(m.parents[0],m.parents[1])}):[];
   const watch=json(prefix+'security-watch.json'),vendor=collectVendorEvidence(watch,token,now);
   checkVendorEvidence({watch,evidence:vendor,upstream:current.upstream,now});
+  const finalComments=api.issueComments(6);
+  const finalApprovals=readDecisions(finalComments,owner).filter(d=>d.id===approval.id);
+  need(finalApprovals.length===1&&ownerMatch(api.owner(),owner),'Live activation evidence changed');
+  evaluateEnvelope({current:{...current,current_head:api.head()},envelope,owner,approval:finalApprovals[0],
+    revocations:readRevocations(finalComments,owner),complete:true,now:Date.now()});
   return {api,control,envelope,current,owner,approval,revocations,controls,activation:{change:activation.change,pr},chain,decisions,watch,vendor};
 }
 export async function evaluateLiveV2({revision,dir,token,runId,phase,imageDigest,manifest,expectedImageId,now=Date.now()}){

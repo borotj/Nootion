@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canonicalHash, envelopePayloadHash, checkControl, checkDeliveryEvidence, checkVendorEvidence, checkActivationTransition, checkRevocationHistory, checkActivationCi, checkEnvelopeRecord } from './candidate-v2-gate.mjs';
+import { canonicalHash, envelopePayloadHash, checkControl, checkDeliveryEvidence, checkVendorEvidence, checkActivationTransition, checkRevocationHistory, checkActivationCi, checkEnvelopeRecord, evaluatePreparedGate } from './candidate-v2-gate.mjs';
 const sha = n => n.repeat(40), hash = n => n.repeat(64);
 const expiry = '2026-12-14T00:00:00Z';
 const owner = {id: 42, login: 'owner'};
@@ -85,4 +85,21 @@ test('strict activation record excludes its own approval ID and binds archive ev
   assert.throws(()=>checkEnvelopeRecord({...record,decision_id:99}));
   assert.throws(()=>checkEnvelopeRecord({...record,anchor_artifact_id:null}));
   assert.throws(()=>checkEnvelopeRecord({...record,expires_at:'2026-12-15T00:00:00Z'}));
+});
+
+test('composed gate rejects missing exact review, runtime drift and revoked envelope before registry eligibility',()=>{
+  const current={source:revision,current_head:revision,upstream:envelope.upstream,protected_hash:envelope.protected_hash,
+    runtime_hash:envelope.runtime_hash,policy_hash:envelope.policy_hash,risk_hash:envelope.risk_hash,envelope_hash:envelopePayloadHash(envelope)};
+  const integrated={sha:revision,parents:[activation,sha('5')],tree:sha('6')};
+  const decision={id:123,pr:8,evidence_run:90,immutable:true,user:owner,action:'ordinary-merge',envelope_id:envelope.id,
+    envelope_hash:current.envelope_hash,base:activation,head:integrated.parents[1],tree:integrated.tree};
+  const watch={alpine_ref:'3.24-stable',recipes:[{path:'main/sqlite/APKBUILD',blob_sha:sha('1')},{path:'community/tesseract-ocr/APKBUILD',blob_sha:sha('2')}],tesseract_latest:'5.5.5'};
+  const vendor={complete:true,checked_at:now,upstream:envelope.upstream,alpine_ref:watch.alpine_ref,recipes:watch.recipes,tesseract_latest:watch.tesseract_latest};
+  const input={control:policy,envelope,current,owner,approval,revocations:[],controls:[policy],activation:{change,pr},
+    run:{...run,status:'in_progress',conclusion:null},jobs:jobs.slice(0,3),phase:'registry',watch,vendor,now,decision,integrated,runId:55};
+  assert.deepEqual(evaluatePreparedGate(input),{eligible:true});
+  for(const c of [{current:{...current,runtime_hash:hash('0')}},{decision:{...decision,tree:sha('0')}},
+    {revocations:[{user:owner,action:'revoke',envelope_id:envelope.id}]},{jobs:jobs.slice(0,2)},
+    {current:{...current,current_head:sha('0')}},{now:Date.parse(expiry)}])assert.throws(()=>evaluatePreparedGate({...input,...c}));
+  assert.deepEqual(evaluatePreparedGate({control:{schema_version:2,mode:'v1',envelope:null},envelope:null}),{eligible:false,reason:'v2 is not active'});
 });
