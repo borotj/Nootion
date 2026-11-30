@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { Client, makeApp, setupAdmin } from "./helpers.js";
+import { Client, inviteUser, makeApp, setupAdmin } from "./helpers.js";
 import { writeContent } from "../src/collab.js";
 
 let app: FastifyInstance;
@@ -410,6 +410,67 @@ describe("MCP server", () => {
     await write.close();
   });
 
+  it("honors native host/source role combinations with scoped MCP credentials", async () => {
+    const member = await inviteUser(app, boris, { name: "Synthetic member", email: "member@example.org", password: "synthetic-password" });
+    const memberId = await member.id();
+    expect((await boris.put("/api/workspaces/" + team + "/members", { userId: memberId, role: "viewer" })).statusCode).toBe(200);
+    const db = (await boris.post("/api/databases", { workspaceId: team, title: "Shared publications" })).json().database;
+    const pageId = await boris.createPage(team, "Dashboard");
+    const bearer = (await member.post("/api/tokens", { name: "Synthetic agent", workspaceIds: [team], readOnly: false, expiresInDays: null })).json().token;
+    const client = await connect(bearer);
+    const common = { pageId, databaseId: db.id, linkId: "shared-block" };
+    expect((await call(client, "create_linked_database_view", common)).error).toBe(true);
+    expect((await boris.put("/api/pages/" + pageId + "/shares", { userId: memberId, role: "editor" })).statusCode).toBe(200);
+    const created = await call(client, "create_linked_database_view", { ...common, name: "Shared table", type: "table" });
+    expect(created.error, created.text).toBe(false);
+    const viewId = created.json().views[0].id;
+    const edit = { ...common, viewId, name: "Shared table renamed" };
+    expect((await boris.patch("/api/pages/" + db.id, { locked: true })).statusCode).toBe(200);
+    expect((await call(client, "update_linked_database_view", edit)).error).toBe(false);
+    expect((await call(client, "update_database_view", { databaseId: db.id, viewId: db.views[0].id, name: "Forbidden" })).error).toBe(true);
+    expect((await boris.put("/api/pages/" + pageId + "/shares", { userId: memberId, role: "viewer" })).statusCode).toBe(200);
+    expect((await call(client, "update_linked_database_view", edit)).error).toBe(true);
+    expect((await boris.put("/api/pages/" + db.id + "/shares", { userId: memberId, role: "editor" })).statusCode).toBe(200);
+    expect((await call(client, "update_linked_database_view", { ...edit, name: "Source editor" })).error).toBe(false);
+    expect((await call(client, "create_linked_database_view", { ...common, linkId: "host-viewer" })).error).toBe(true);
+    expect((await boris.patch("/api/pages/" + pageId, { locked: true })).statusCode).toBe(200);
+    expect((await call(client, "update_linked_database_view", edit)).error).toBe(true);
+    await boris.delete("/api/workspaces/" + team + "/members/" + memberId);
+    await boris.delete("/api/pages/" + db.id + "/shares/" + memberId);
+    await boris.delete("/api/pages/" + pageId + "/shares/" + memberId);
+    expect((await call(client, "list_linked_database_views", { pageId })).error).toBe(true);
+    await client.close();
+  });
+
+  it("deduplicates concurrent creation, anchors insertion and fails closed on removed or pending blocks", async () => {
+    const db = (await boris.post("/api/databases", { workspaceId: personal, title: "Publications" })).json().database;
+    const pageId = await boris.createPage(personal, "Dashboard");
+    const endpoint = "/api/pages/" + pageId + "/linked-database-views";
+    const args = { databaseId: db.id, linkId: "stable-first", name: "First", type: "table" };
+    const [one, two] = await Promise.all([boris.post(endpoint, args), boris.post(endpoint, args)]);
+    expect(one.statusCode, one.body).toBe(200);
+    expect(two.statusCode, two.body).toBe(200);
+    expect(one.json()).toEqual(two.json());
+    const created = one.json();
+    const second = await boris.post(endpoint, { databaseId: db.id, linkId: "stable-second", name: "Second", placement: { beforeBlockId: created.blockId } });
+    expect(second.statusCode, second.body).toBe(200);
+    expect((await boris.get(endpoint)).json().blocks.map((b: { linkId: string }) => b.linkId)).toEqual(["stable-second", "stable-first"]);
+    expect((await boris.post(endpoint, { ...args, name: "Different" })).statusCode).toBe(409);
+    const saved = created.views[0].id;
+    // Simulate removal, then the distinct persisted-first-view/absent-block state of an interrupted insert.
+    await writeContent(app.collab, app.db, pageId, { type: "doc", content: [{ type: "paragraph" }] });
+    const revision = (await boris.get(endpoint)).json().revision;
+    const recovery = { ...args, recoverPending: true, placement: { index: 0, expectedRevision: revision } };
+    expect((await boris.post(endpoint, recovery)).statusCode).toBe(409);
+    app.db.$client.prepare("UPDATE database_views SET orphaned_at = NULL WHERE id = ?").run(saved);
+    expect((await boris.post(endpoint, args)).statusCode).toBe(409);
+    const repaired = await boris.post(endpoint, recovery);
+    expect(repaired.statusCode, repaired.body).toBe(200);
+    expect(repaired.json().views[0].id).toBe(saved);
+    expect((await boris.get(endpoint)).json().blocks).toHaveLength(1);
+    expect((await boris.post(endpoint, recovery)).json().views[0].id).toBe(saved);
+  });
+
   it("rejects invalid view and chart references and preserves token boundaries", async () => {
     const local = (await boris.post("/api/databases", { workspaceId: personal, title: "Local" })).json().database;
     const remote = (await boris.post("/api/databases", { workspaceId: team, title: "Remote" })).json().database;
@@ -510,7 +571,10 @@ describe("OAuth", () => {
     ).toBe(400);
 
     const client = await connect(tokens.access_token);
-    expect((await client.listTools()).tools.map((t) => t.name)).not.toContain("create_page");
+    const names = (await client.listTools()).tools.map((t) => t.name);
+    expect(names).not.toContain("create_page");
+    expect(names).toContain("list_linked_database_views");
+    expect(names).not.toContain("create_linked_database_view");
     expect((await call(client, "list_spaces")).json()).toHaveLength(1);
 
     const listed = (await boris.get("/api/tokens")).json().tokens;

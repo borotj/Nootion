@@ -100,11 +100,13 @@ export const linkedDatabaseViewRoutes: FastifyPluginAsync = async (app) => {
     const target = host(user.id, id, false);
     const doc = readContent(app.collab, db, id);
     const blocks = linkedBlocks(doc);
+    const counts = new Map<string, number>();
+    for (const block of blocks) counts.set(block.linkId, (counts.get(block.linkId) ?? 0) + 1);
     return {
       revision: contentRevision(doc),
       topLevelBlockCount: doc.content?.length ?? 0,
       blocks: blocks.flatMap(block => {
-        if (!block.databaseId || blocks.filter(b => b.linkId === block.linkId).length !== 1) return [];
+        if (!block.databaseId || counts.get(block.linkId) !== 1) return [];
         const role = getPageRole(db, user.id, block.databaseId);
         if (!atLeast(role, "viewer")) return [];
         const access = requirePageRole(db, user.id, block.databaseId, "viewer");
@@ -150,11 +152,15 @@ export const linkedDatabaseViewRoutes: FastifyPluginAsync = async (app) => {
       }
       const index = placementIndex(doc, input.placement);
       const first = prepare();
-      // Persist the first view before making the block visible to a live editor. A retry can recover a pending
-      // matching first view, but never resurrect a removed block or overwrite a view.
+      // Persist the first view before making the block visible to a live editor. An ambiguous missing block
+      // must not be silently restored: native orphan markers are not a creation receipt.
       if (rows.length) {
         if (rows.length !== 1 || rows[0]!.orphanedAt !== null || views[0]?.id !== first.id || !sameRequest(views[0]!, input)) throw conflict("Existing linked-view state requires explicit reconciliation.");
-      } else insertView(databaseId, owner, first);
+        if (!input.recoverPending || input.placement?.expectedRevision !== contentRevision(doc)) throw conflict("Matching view exists without a block. List the page and explicitly recover with a fresh guarded placement.");
+      } else {
+        if (input.recoverPending) throw conflict("No matching pending view to recover.");
+        insertView(databaseId, owner, first);
+      }
       inserted = true;
       return index;
     });
@@ -201,7 +207,8 @@ export const linkedDatabaseViewRoutes: FastifyPluginAsync = async (app) => {
     if (!view) throw notFound();
     if (name === undefined && type === undefined && config === undefined) throw invalid("Supply a name, type or configuration.");
     if (name !== undefined) checkName(views, name, id);
-    const merged = parseBody(viewConfigSchema, { ...view.config, ...config });
+    const merged = { ...view.config, ...config };
+    parseBody(viewConfigSchema, merged);
     checkConfig(data, merged);
     db.update(databaseViews).set({ ...(name !== undefined ? { name } : {}), ...(type !== undefined ? { type } : {}), config: merged }).where(eq(databaseViews.id, id)).run();
     return owned(databaseId, owner).find(v => v.id === id)!;

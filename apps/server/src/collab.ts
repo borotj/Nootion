@@ -262,9 +262,10 @@ export async function insertPageBlock(collab: Collab, db: Db, pageId: string, no
   await editContent(collab, db, pageId, (d) => d.transact(() => {
     const fragment = d.getXmlFragment(CONTENT_FIELD);
     const doc = yDocToProsemirrorJSON(d);
+    if (doc.content?.length !== fragment.length) throw new Error("Invalid top-level block structure.");
     const index = resolve(doc);
     if (index === null) return;
-    if (doc.content?.length !== fragment.length || index < 0 || index > fragment.length) throw new Error("Invalid top-level block position.");
+    if (index < 0 || index > fragment.length) throw new Error("Invalid top-level block position.");
     fillY(fragment, [node], index);
   }));
 }

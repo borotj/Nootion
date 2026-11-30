@@ -18,7 +18,7 @@ const settings = z.object({
   type: z.enum(VIEW_TYPES).optional(),
   config: viewSettings.optional(),
 }).strict();
-export const linkedCreate = linkedIdentity.extend({ ...settings.shape, linkId: key.describe("New unique page-local linked block ID: letters, digits, hyphens or underscores; reuse only for an identical retry."), placement: placement.optional() });
+export const linkedCreate = linkedIdentity.extend({ ...settings.shape, linkId: key.describe("New unique page-local linked block ID: letters, digits, hyphens or underscores; reuse only for an identical retry."), placement: placement.optional(), recoverPending: z.boolean().optional().describe("Explicitly recover a matching pending initial view whose block is missing; requires a fresh expectedRevision and placement.") });
 export const linkedAdd = linkedIdentity.extend({
   requestId: key.describe("Unique retry ID for this new tab; reuse only for the same request."),
   name: settings.shape.name.unwrap(),
