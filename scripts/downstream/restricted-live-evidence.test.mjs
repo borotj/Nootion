@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseTree, protectedTreeFingerprint, readDecisions, readRevocations, verifyIntegrationHistory, verifyPrEvidence } from './restricted-live-evidence.mjs';
+import { parseTree, protectedTreeFingerprint, readDecisions, readRevocations, verifyIntegrationHistory } from './restricted-live-evidence.mjs';
 const sha = n => n.repeat(40), hash = n => n.repeat(64);
 const owner = { login: 'owner', id: 42 };
 const marker = '<!-- nootion-restricted-decision-v2 -->';
