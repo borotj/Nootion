@@ -1,10 +1,31 @@
 {
-  "status": "open",
+  "status": "approved",
   "owning_issue": 2,
-  "blockers": [
-    "Tesseract stable-package advisory applicability and vendor patch review; individual residual risk approval if required",
-    "System SQLite vendor patch and applicability review",
-    "Remaining native-library advisory reconciliation and scanner coverage review"
-  ],
-  "evidence_run": 46338496909
+  "blockers": [],
+  "evidence_run": 46348839549,
+  "reviewed_source": "84e95601d6eb12909038720c9953cee057bedd8f",
+  "scope": "restricted-test-candidate-only",
+  "approved_on": "2026-11-30",
+  "expires_at": "2026-12-14T00:00:00Z",
+  "apk_inventory_sha256": "ae2abfa4b1ec999a4e7ed08701574dab0ae88ef17440b38bb79ce3a7193df1be",
+  "node_version": "v26.13.1",
+  "node_openssl": "3.5.9",
+  "embedded_sqlite": "3.54.1",
+  "accepted_residual_risks": [
+    {
+      "component": "tesseract-ocr 5.5.2-r0",
+      "evidence": "Upstream 5.5.3 through 5.5.5 security fixes; stable vendor recipe remains 5.5.2-r0.",
+      "restriction": "Trusted document inputs and packaged language models only; no untrusted uploaders. Review vendor updates before expiry."
+    },
+    {
+      "component": "sqlite-libs 3.53.4-r0",
+      "evidence": "CVE-2026-119373, CVE-2026-119374, CVE-2026-119379 fixed upstream in 3.54.0; application embedded SQLite 3.54.1. System library reachability not established.",
+      "restriction": "No untrusted SQLite database imports; review vendor updates before expiry."
+    },
+    {
+      "component": "Native-library advisory coverage",
+      "evidence": "Exact APK inventory and Alpine/node-pkg Trivy results recorded; independent exhaustive reconciliation and bundled-library coverage are incomplete.",
+      "restriction": "Known coverage limitation for restricted testing only, not an exemption for additional known vulnerabilities. Strict scanner remains mandatory."
+    }
+  ]
 }

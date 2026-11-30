@@ -1,6 +1,6 @@
 # Container security review — 2026-11-30
 
-Owner: issue #2. Status: **open; publication not approved**.
+Owner: issue #2. Status: **time-limited owner-approved restricted test candidate; not a general security clearance**.
 
 ## Verified evidence
 
@@ -48,3 +48,17 @@ Trivy's [documented OS vendor advisory selection](https://trivy.dev/docs/latest/
 - No blanket ignore-unfixed, severity relaxation, or unsupported false-positive claims.
 - Prefer supported vendor fixes; any proposed exception requires individual evidence, expiry and explicit owner approval under governance.
 - No publication or deployment while unresolved security blockers remain. Review branch protection and release authorization separately.
+
+## Restricted first candidate — owner decision, 2026-11-30
+
+The owner approved retaining vendor packages and accepting the documented residual risk for the first restricted test candidate. Approval expires **2026-12-14 00:00 UTC** or when the reviewed source or runtime inventory changes, whichever comes first. It does not authorize deployment, internet exposure or unrestricted third-party uploads. The date is a conservative review deadline, not a prediction of vendor patch availability.
+
+Evidence: [integrated CI 46348839549](https://github.com/borotj/Nootion/actions/runs/46348839549), source `84e95601d6eb12909038720c9953cee057bedd8f`, [artifact 15345094775](https://github.com/borotj/Nootion/actions/runs/46348839549/artifacts/15345094775), SHA-256 `543b588056c2f0367be3a51a1d0fe71f198e56c81a282289361188e60c948499`. Both Alpine and node-pkg results have zero HIGH/CRITICAL findings. The 68-package sorted APK inventory hash is recorded in security-review.json, alongside Node, OpenSSL and embedded SQLite versions. This is not a registry digest.
+
+| Residual risk | Evidence and limited disposition |
+| --- | --- |
+| Tesseract 5.5.2-r0 | [5.5.3–5.5.5 upstream releases](https://github.com/tesseract-ocr/tesseract/releases) describe fixes involving models and images. Alpine stable recipe remains 5.5.2-r0 at alpinelinux/aports@f78788228441bcbc80f3ed732bb25f4859460eeb. Models are vendor-packaged; document processing still exposes image parsers. Trusted inputs and trusted uploaders only; not a claim of non-exploitability. |
+| SQLite system 3.53.4-r0 | [SQLite advisory list](https://www.sqlite.org/cves.html) records the three previously identified issues as fixed in 3.54.0. Embedded 3.54.1 meets that threshold. Stable system recipe remains 3.53.4-r0; its complete reachability is unresolved. No untrusted database imports. |
+| Native-library coverage | Full APK inventory inspected; libxml2 is not an installed APK, but bundled-library absence is not established. Scanner coverage and exhaustive advisory reconciliation remain incomplete. Owner accepts this uncertainty only for restricted testing; no additional known vulnerability is pre-approved or suppressed. |
+
+Keep the existing strict scan, authenticated access, vendor packages and source availability. Use network restriction, trusted users and trusted input files for testing. Before expiry, or earlier when fixes become available, review and rebuild; never reuse this approval for a new upstream release. A published digest is immutable and does not receive patches by itself. The expiry blocks subsequent publication, not execution of an already downloaded image. The owner must explicitly dispatch publication for the reviewed revision.
