@@ -1007,3 +1007,21 @@ export const auditEvents = sqliteTable(
     index("audit_events_action_idx").on(t.action, t.createdAt),
   ],
 );
+
+
+/** Durable, bounded bulk row receipts. Keep tombstones even if a target is trashed or deleted. */
+export const bulkRowReceipts = sqliteTable(
+  "bulk_row_receipts",
+  {
+    userId: text("user_id").notNull(),
+    databaseId: text("database_id").notNull(),
+    operationId: text("operation_id").notNull(),
+    kind: text("kind", { enum: ["create", "update"] }).notNull(),
+    rowId: text("row_id").notNull(),
+    digest: text("digest").notNull(),
+    phase: text("phase", { enum: ["reserved", "core", "committed", "conflict"] }).notNull(),
+    historicalRevision: text("historical_revision"),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.databaseId, t.operationId] })],
+);
