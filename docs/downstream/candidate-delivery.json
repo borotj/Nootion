@@ -1,10 +1,11 @@
 {
   "schema_version": 2,
-  "mode": "v2",
-  "envelope": "restricted-20261201-5af87bc7",
+  "mode": "v1",
+  "envelope": null,
   "revoked_envelopes": [
     "restricted-20261130-0d3811ec",
     "restricted-20261130-965342bc",
-    "restricted-20261130-3a15fe71"
+    "restricted-20261130-3a15fe71",
+    "restricted-20261201-5af87bc7"
   ]
 }
