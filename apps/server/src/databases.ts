@@ -198,10 +198,10 @@ export type FilePropertyReadback = Record<string, { name: string; files: { id: s
 /** Called only after native viewer authorization for the row. Never resolve a reference by filename. */
 export function readFileProperties(db: DbLike, properties: DatabaseProperty[], row: DatabaseRow): FilePropertyReadback {
   const cells = properties.filter(p => p.type === "file").map(p => {
-    const value = row.values[p.id];
-    const files = value == null ? [] : Array.isArray(value) && value.every(f =>
-      f !== null && typeof f === "object" && "id" in f && typeof f.id === "string" && "name" in f && typeof f.name === "string"
-    ) ? (value as { id: string; name: string }[]).map(f => ({ id: f.id, name: f.name })) : null;
+    const parsed = valueSchema("file").safeParse(row.values[p.id] ?? null);
+    const files = parsed.success
+      ? ((parsed.data as { id: string; name: string }[] | null) ?? []).map(f => ({ id: f.id, name: f.name }))
+      : null;
     return { property: p, files };
   });
   const ids = [...new Set(cells.flatMap(c => c.files?.map(f => f.id) ?? []))];

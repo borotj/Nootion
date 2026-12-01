@@ -5,7 +5,6 @@ import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { Client, inviteUser, makeApp, setupAdmin } from "./helpers.js";
 import { writeContent } from "../src/collab.js";
-import { createApiToken } from "../src/api-tokens.js";
 
 let app: FastifyInstance;
 let boris: Client;
@@ -439,9 +438,10 @@ describe("MCP server", () => {
       return JSON.parse(result.text.split("\n\n")[0]!);
     };
     try {
-      const db = await invoke("create_database", { spaceId: personal, title: "Synthetic files", columns: [{ name: "Files", type: "file" }, { name: "Empty", type: "file" }, { name: "Score", type: "number" }] });
+      const db = await invoke("create_database", { spaceId: personal, title: "Synthetic files", columns: [{ name: "Files", type: "file" }, { name: "Other", type: "file" }, { name: "Empty", type: "file" }, { name: "Score", type: "number" }] });
       const schema = await invoke("get_database_schema", { databaseId: db.id });
       const fileId = schema.properties.find((p: { name: string }) => p.name === "Files").id;
+      const otherId = schema.properties.find((p: { name: string }) => p.name === "Other").id;
       const emptyId = schema.properties.find((p: { name: string }) => p.name === "Empty").id;
       const row = await invoke("add_database_row", { databaseId: db.id, values: { Score: 1 }, markdown: "Keep content" });
       const other = await invoke("add_database_row", { databaseId: db.id, values: {} });
@@ -453,7 +453,7 @@ describe("MCP server", () => {
       expect(new Set([a.id, b.id, unused.id, foreign.id]).size).toBe(4);
       const target = { databaseId: db.id, rowId: row.id };
       const original = [b, a];
-      await invoke("update_database_row", { ...target, values: { [fileId]: original } });
+      await invoke("update_database_row", { ...target, values: { [fileId]: original, [otherId]: [a] } });
       const options = { includeFileProperties: true, includeRowRevision: true };
       const get = async () => (await invoke("query_database", { databaseId: db.id, ...options }, read)).rows.find((r: { id: string }) => r.id === row.id);
       const legacy = await readRow(row.id);
@@ -465,21 +465,36 @@ describe("MCP server", () => {
       expect(defaultQuery.values).toEqual(legacy.values);
       expect(defaultQuery).not.toHaveProperty("fileProperties");
       const before = await get();
-      expect(before.fileProperties).toEqual({ [fileId]: { name: "Files", files: original }, [emptyId]: { name: "Empty", files: [] } });
+      expect(before.fileProperties).toEqual({ [fileId]: { name: "Files", files: original }, [otherId]: { name: "Other", files: [a] }, [emptyId]: { name: "Empty", files: [] } });
       expect(await readRow(row.id, options)).toMatchObject({ fileProperties: before.fileProperties, revision: before.revision });
+      const endpoint = "/api/databases/" + db.id + "/rows/" + row.id;
+      const nativeDefault = (await boris.get(endpoint)).json();
+      expect(nativeDefault).not.toHaveProperty("fileProperties");
+      expect(nativeDefault).not.toHaveProperty("revision");
+      expect(nativeDefault.row.values[fileId]).toEqual(original);
+      const nativeOptIn = (await boris.get(endpoint + "?includeFileProperties=true&includeRowRevision=true")).json();
+      expect(nativeOptIn.fileProperties).toEqual(before.fileProperties);
+      expect(nativeOptIn.revision).toBe(before.revision);
+      const nativeQuery = "/api/databases/" + db.id + "/query";
+      const nativeQueryDefault = (await boris.post(nativeQuery, {})).json();
+      expect(nativeQueryDefault.rows.find((r: { id: string }) => r.id === row.id)).not.toHaveProperty("fileProperties");
+      const nativeQueryOptIn = (await boris.post(nativeQuery, options)).json();
+      expect(nativeQueryOptIn.rows.find((r: { id: string }) => r.id === row.id).fileProperties).toEqual(before.fileProperties);
       expect((await readRow(row.id, { includeFileProperties: false })).values).toEqual(legacy.values);
       expect((await call(client, "update_database_row", { ...target, values: { [fileId]: [foreign] } })).error).toBe(true);
       // Treat the successful response as lost: read persisted membership rather than guessing by filename.
       await call(client, "update_database_row", { ...target, values: { [fileId]: [...before.fileProperties[fileId].files, unused] } });
+      const bulkExtra = await upload(row.id, "bulk extra");
       const recovered = await get();
       expect(recovered.fileProperties[fileId].files).toEqual([b, a, unused]);
-      const item = { operationId: randomUUID(), rowId: row.id, expectedRevision: recovered.revision, values: { [fileId]: recovered.fileProperties[fileId].files, Score: 2 } };
+      const item = { operationId: randomUUID(), rowId: row.id, expectedRevision: recovered.revision, values: { [fileId]: [...recovered.fileProperties[fileId].files, bulkExtra], Score: 2 } };
       expect((await invoke("update_database_rows", { databaseId: db.id, items: [item] })).results[0].status).toBe("committed");
       expect((await invoke("update_database_rows", { databaseId: db.id, items: [item] })).results[0].status).toBe("replayed");
       expect((await invoke("update_database_rows", { databaseId: db.id, items: [{ ...item, operationId: randomUUID() }] })).results[0].status).toBe("conflict");
       const final = await get();
       expect(final.values.Score).toBe(2);
-      expect(final.fileProperties[fileId].files).toEqual([b, a, unused]);
+      expect(final.fileProperties[fileId].files).toEqual([b, a, unused, bulkExtra]);
+      expect(final.fileProperties[otherId].files).toEqual([a]);
       expect((await readRow(row.id, options)).revision).toBe(final.revision);
       // Simulate a stale or foreign persisted reference, which native writes reject.
       app.db.$client.prepare("UPDATE pages SET props = ? WHERE id = ?").run(JSON.stringify({ [fileId]: [a, { id: foreign.id, name: "unavailable.txt" }] }), row.id);
@@ -488,12 +503,17 @@ describe("MCP server", () => {
       expect(unsafe.values).not.toHaveProperty("Files");
       expect(JSON.stringify(unsafe)).not.toContain(foreign.id);
       expect((await readRow(row.id, options)).fileProperties[fileId].files).toBeNull();
+      // Malformed or oversized legacy cells are not a complete native membership.
+      app.db.$client.prepare("UPDATE pages SET props = ? WHERE id = ?").run(JSON.stringify({ [fileId]: Array(51).fill(a) }), row.id);
+      expect((await get()).fileProperties[fileId].files).toBeNull();
+      // Restore valid membership through the native write before checking a large database.
+      await invoke("update_database_row", { ...target, values: { [fileId]: [b, a, unused, bulkExtra] } });
       // The exact row route must not be restricted to the first 1000 rows.
       const insert = app.db.$client.prepare("INSERT INTO pages (id, workspace_id, parent_id, kind, title, position) VALUES (?, ?, ?, 'row', ?, ?)");
       app.db.$client.transaction(() => {
         for (let i = 0; i < 1001; i++) insert.run(randomUUID(), personal, db.id, "Synthetic filler", -2000 + i);
       })();
-      expect((await readRow(row.id, options)).fileProperties[fileId].files).toBeNull();
+      expect((await readRow(row.id, options)).fileProperties[fileId].files).toEqual([b, a, unused, bulkExtra]);
       expect((await readRow(other.id, options)).fileProperties[fileId].files).toEqual([]);
       // A token scoped to another space must not see the row or its attachments.
       const outside = await connect(await token([team], true));
@@ -515,8 +535,12 @@ describe("MCP server", () => {
     const a = (await call(owner, "upload_attachment", { pageId: row.id, filename: "shared.txt", mimeType: "text/plain", data: Buffer.from("shared").toString("base64") })).json();
     expect((await call(owner, "update_database_row", { databaseId: db.id, rowId: row.id, values: { Files: [{ id: a.id, name: a.filename }] } })).error).toBe(false);
     expect((await boris.put("/api/pages/" + row.id + "/shares", { userId: memberId, role: "viewer" })).statusCode).toBe(200);
-    // Construct a scoped token directly in this isolated fixture: token creation itself requires membership.
-    const bearer = createApiToken(app.db, memberId, { name: "Synthetic scoped reader", workspaceIds: [team], readOnly: true, expiresInDays: null }).token;
+    // The existing token retains its space scope after membership is revoked; only the row share remains.
+    expect((await boris.put("/api/workspaces/" + team + "/members", { userId: memberId, role: "viewer" })).statusCode).toBe(200);
+    const issued = await member.post("/api/tokens", { name: "Synthetic scoped reader", workspaceIds: [team], readOnly: true, expiresInDays: null });
+    expect(issued.statusCode, issued.body).toBe(200);
+    const bearer = issued.json().token;
+    expect((await boris.delete("/api/workspaces/" + team + "/members/" + memberId)).statusCode).toBe(200);
     const client = await connect(bearer);
     try {
       const args = { pageId: row.id, includeFileProperties: true, includeRowRevision: true };

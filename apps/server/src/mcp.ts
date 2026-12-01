@@ -77,11 +77,13 @@ function readable(properties: DatabaseProperty[], values: Record<string, CellVal
       case "relation":
         out[p.name] = (v as string[]).map((id) => ({ id, title: related[id]?.title ?? null }));
         break;
-      case "file":
+      case "file": {
         // In opt-in mode, do not repeat unverified names from a stale or inaccessible cell.
+        const files = fileProperties?.[p.id]?.files;
         if (fileProperties === undefined) out[p.name] = (v as { name: string }[]).map((f) => f.name);
-        else if (fileProperties[p.id]?.files) out[p.name] = fileProperties[p.id]!.files!.map(f => f.name);
+        else if (files) out[p.name] = files.map(f => f.name);
         break;
+      }
       default:
         out[p.name] = v;
     }

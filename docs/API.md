@@ -189,8 +189,9 @@ Operators, by column type:
 For each authorized returned row it adds `fileProperties`, keyed by native
 file property ID, with `{ name, files }`. Each complete ordered array contains
 only `{ id, name }` pairs from the stored cell whose attachments belong to that
-row; empty cells are `[]`. Invalid or unavailable membership is `null` for the
-entire affected cell. This opt-in projection does not replace existing native
+row; empty cells are `[]`. Native file value validation (at most 50 entries,
+UUIDs and 255-character names) also applies. Invalid or unavailable membership
+is `null` for the entire affected cell. This opt-in projection does not replace existing native
 row values, expose upload inventory or change default REST responses.
 
 `GET /api/databases/:id/rows/:rowId` is the existing exact row read, requiring
