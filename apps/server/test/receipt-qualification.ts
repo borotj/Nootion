@@ -8,10 +8,11 @@ import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import Database from "better-sqlite3";
 import { BulkLifecycle, ADMISSION_MS } from "../src/bulk-lifecycle.js";
-import { reserveReceipt, findReceipt } from "../src/bulk-row-receipts.js";
+import { reserveReceipt, findReceipt, completeReceipt } from "../src/bulk-row-receipts.js";
 import { openDb } from "../src/db/index.js";
 import { buildApp } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
+import { acquireReceiptLaunch } from "../src/receipt-launch.js";
 import { setupAdmin } from "./helpers.js";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "nootion-receipt-qualification-"));
@@ -116,15 +117,50 @@ const recovery = async () => {
   assert.equal(fs.existsSync(lock),true);
   assert.notEqual(run().status,0);
   fs.rmdirSync(lock); // isolated stopped child; explicit fixture-only cleanup.
+  // Restore an actual earlier SQLite snapshot, with a retained terminal and pending reservation.
+  const snapshot = path.join(root, "recovery-snapshot.db");
+  const scope = { userId: "synthetic", databaseId: "synthetic-db" };
+  const db = openDb(filename);
+  let now = 0;
+  const life = new BulkLifecycle(db, 1, false, () => now);
+  const key = (operationId: string) => ({ ...scope, operationId, kind: "create" as const, rowId: randomUUID(), digest: "synthetic" });
+  const ids = life.issue(scope, [target, target, target]).operationIds;
+  const retained = key(ids[0]!), pending = key(ids[1]!), later = key(ids[2]!);
+  reserveReceipt(db, retained, life); completeReceipt(db, retained, "a".repeat(64), life);
+  reserveReceipt(db, pending, life);
+  const oldDeadline = findReceipt(db, retained)!.deadline!;
+  await db.$client.backup(snapshot);
+  reserveReceipt(db, later, life);
+  life.close(); db.$client.close();
   write("hold");
+  for (const suffix of ["-wal", "-shm"]) fs.rmSync(filename + suffix, { force: true });
+  fs.copyFileSync(snapshot, filename);
   const checked=run(["--receipt-recovery-check"]);
   assert.equal(checked.status,0,checked.stderr);
   assert.equal(JSON.parse(checked.stdout).integrity,"ok");
   const prepared=run(["--receipt-recovery-prepare"]);
   assert.equal(prepared.status,0,prepared.stderr);
+  assert.equal(JSON.parse(prepared.stdout).extended,1);
   assert.notEqual(run().status,0);
+  const restored = new Database(filename, { readonly: true });
+  try {
+    const row = restored.prepare("select deadline from bulk_row_receipts where operation_id=?").get(retained.operationId) as { deadline: number };
+    assert.ok(row.deadline > oldDeadline);
+    assert.equal(restored.prepare("select phase from bulk_row_receipts where operation_id=?").pluck().get(pending.operationId),"reserved");
+    assert.equal(restored.prepare("select phase from bulk_row_receipts where operation_id=?").get(later.operationId),undefined);
+  } finally { restored.close(); }
   assert.equal(fs.existsSync(lock),false);
-  console.log("RECEIPT_RECOVERY "+JSON.stringify({missingAndHeldBeforeDb:true,normalHealth:true,overlapRefused:true,failedStartLockRetained:true,offlineCheck:true,offlinePrepare:true,holdNotReleased:true}));
+  write("normal"); // synthetic authorized release, not a production action
+  const launch = acquireReceiptLaunch(data,statePath,"normal");
+  const released = openDb(filename);
+  try {
+    const fresh = new BulkLifecycle(released,90,false,()=>++now);
+    assert.equal(reserveReceipt(released,retained,fresh).fresh,false);
+    assert.throws(()=>reserveReceipt(released,later,fresh),{code:"operation_identity_retired"});
+    assert.equal(findReceipt(released,pending)?.phase,"reserved");
+    fresh.close();
+  } finally { released.$client.close(); launch.release(); }
+  console.log("RECEIPT_RECOVERY "+JSON.stringify({missingAndHeldBeforeDb:true,normalHealth:true,overlapRefused:true,failedStartLockRetained:true,offlineCheck:true,offlinePrepare:true,holdNotReleased:true,actualSnapshotRestore:true,deadlineExtended:true,pendingPreserved:true,explicitReleaseRetiresAbsentOldIdentity:true}));
 };
 try { await capacity(10000); await capacity(100000); await recovery(); }
 finally { fs.rmSync(root,{recursive:true,force:true}); }

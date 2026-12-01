@@ -12,7 +12,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { buildApp } from "../src/app.js";
 import { openDb } from "../src/db/index.js";
 import { loadConfig } from "../src/config.js";
-import { inviteUser, makeApp, setupAdmin } from "./helpers.js";
+import { Client, inviteUser, makeApp, setupAdmin } from "./helpers.js";
 
 const apps: FastifyInstance[] = [];
 const clients: McpClient[] = [];
@@ -81,6 +81,9 @@ describe("bounded bulk row safety", () => {
     const forged = { ...fresh, operationId: operationId.slice(0, -1) + (operationId.endsWith("0") ? "1" : "0") };
     const refusal = await add([forged, f.item({ [f.score]: 8 })]);
     expect(refusal.results).toMatchObject([{ status: "conflict", code: "invalid_operation_identity", retryable: false }, { status: "not_attempted", retryable: false }]);
+    const malformed = await f.app.inject({ method: "POST", url: "/api/databases/" + f.databaseId + "/rows", headers: { authorization: "Bearer " + f.bearer }, payload: { values: fresh.values, bulkOperation: { operationId: operationId + "\n" } } });
+    expect(malformed.statusCode).toBe(400);
+    expect(malformed.json().code).toBe("invalid_operation_identity");
     const readOnly = (await f.admin.post("/api/tokens", { name: "Synthetic read", workspaceIds: [f.space], readOnly: true, expiresInDays: null })).json().token;
     const reader = await connect(f.base, readOnly);
     expect((await invoke(reader, "list_databases", { includeBulkContract: true })).bulkContract.contractVersion).toBe(2);
@@ -314,7 +317,9 @@ describe("bounded bulk row safety", () => {
     expect((await invoke(otherScope, "update_database_rows", args)).results[0]).toMatchObject({ status: "rejected" });
     expect((await invoke(memberClient, "update_database_rows", args)).results[0]).toMatchObject({ status: "committed", rowId });
     await f.admin.delete("/api/workspaces/" + team + "/members/" + memberId);
-    const individuallyShared = { ...args, items: [{ ...mutation, operationId: f.issue(rowId, db.id, memberId), values: { [title]: "Row only" } }] };
+    expect(await invoke(memberClient, "list_databases", { includeBulkContract: true })).toMatchObject({ databases: [], bulkContract: { contractVersion: 2, admissionMode: "v2_only" } });
+    const scopedIssuance = await invoke(memberClient, "issue_bulk_operation_ids", { databaseId: db.id, targets: [{ kind: "update", rowId }] });
+    const individuallyShared = { ...args, items: [{ ...mutation, operationId: scopedIssuance.operationIds[0], values: { [title]: "Row only" } }] };
     expect((await invoke(memberClient, "update_database_rows", individuallyShared)).results[0]).toMatchObject({ status: "committed", rowId });
     expect((await invoke(memberClient, "update_database_rows", args)).results[0]).toMatchObject({ status: "replayed", rowId });
     await f.admin.delete("/api/pages/" + rowId + "/shares/" + memberId);
@@ -468,6 +473,12 @@ describe("additive bulk receipt migration", () => {
     expect(legacyReplay.results[0]).toMatchObject({ status: "replayed", rowId: legacyRow.id });
     const receipt = (await invoke(client, "add_database_rows", args)).results[0];
     expect(receipt.status).toBe("committed");
+    const pendingIdentity = await newIdentity(client);
+    const pendingValues = { [title]: "Synthetic unknown" };
+    const pendingArgs = { databaseId: database.id, items: [{ operationId: pendingIdentity, values: pendingValues }] };
+    db.$client.exec("CREATE TRIGGER bulk_restore_pending BEFORE INSERT ON pages WHEN NEW.kind = 'row' AND NEW.title = 'Synthetic unknown' BEGIN SELECT RAISE(ABORT, 'synthetic'); END");
+    expect((await invoke(client, "add_database_rows", pendingArgs)).results[0].status).toBe("indeterminate");
+    db.$client.exec("DROP TRIGGER bulk_restore_pending");
     expect((await invoke(client, "query_database", { databaseId: database.id })).total).toBe(2);
     const backup = path.join(dir, "backup.sqlite");
     await db.$client.backup(backup);
@@ -493,6 +504,12 @@ describe("additive bulk receipt migration", () => {
     const restored = await buildApp({ db: restoredDb, config });
     apps.push(restored);
     const restoredClient = await connect(await restored.listen({ port: 0, host: "127.0.0.1" }), issued.token);
+    const restoredAdmin = new Client(restored);
+    restoredAdmin.cookie = admin.cookie;
+    const closure = { userId: legacyRow.created_by, databaseId: database.id, operationId: pendingIdentity, reason: "outcome_unverifiable", evidenceRef: "synthetic-stopped-boot", acknowledgeUnknownEffects: true, priorExecutorStopped: true };
+    expect((await restoredAdmin.post("/api/admin/bulk-receipts/close-unknown", closure)).statusCode).toBe(200);
+    expect((await restoredAdmin.post("/api/admin/bulk-receipts/close-unknown", closure)).statusCode).toBe(409);
+    expect((await invoke(restoredClient, "add_database_rows", pendingArgs)).results[0]).toMatchObject({ status: "indeterminate", code: "operation_reconciled_unknown", retryable: false });
     expect((await invoke(restoredClient, "add_database_rows", args)).results[0]).toMatchObject({ status: "replayed", rowId: receipt.rowId });
     expect((await invoke(restoredClient, "query_database", { databaseId: database.id })).total).toBe(2);
     expect(restoredDb.$client.prepare("SELECT operation_id FROM bulk_row_receipts WHERE operation_id=?").get(later.items[0]!.operationId)).toBeUndefined();
@@ -502,7 +519,7 @@ describe("additive bulk receipt migration", () => {
     process.env.MIGRATIONS_DIR = legacy;
     try {
       const legacyRunner = openDb(backup);
-      expect(legacyRunner.$client.prepare("SELECT count(*) AS n FROM bulk_row_receipts").get()).toEqual({ n: 2 });
+      expect(legacyRunner.$client.prepare("SELECT count(*) AS n FROM bulk_row_receipts").get()).toEqual({ n: 3 });
       legacyRunner.$client.close();
     } finally { if (oldEnv === undefined) delete process.env.MIGRATIONS_DIR; else process.env.MIGRATIONS_DIR = oldEnv; }
   }, 30_000);
