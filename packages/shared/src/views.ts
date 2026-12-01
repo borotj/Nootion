@@ -350,8 +350,16 @@ function comparable(prop: DatabaseProperty, kind: FilterKind, row: DatabaseRow, 
   }
 }
 
-export function isRelationIdentityOperator(operator: FilterOperator): operator is "contains_id" | "not_contains_id" {
+export function isRelationIdentityOperator(operator: unknown): operator is "contains_id" | "not_contains_id" {
   return operator === "contains_id" || operator === "not_contains_id";
+}
+
+/** Recognizes identity predicates even at raw synchronization boundaries. */
+export function hasRelationIdentityFilters(config: unknown): boolean {
+  if (!config || typeof config !== "object") return false;
+  const c = config as { filters?: unknown; simpleFilters?: unknown };
+  return [c.filters, c.simpleFilters].some(list => Array.isArray(list) && list.some(f =>
+    f && typeof f === "object" && isRelationIdentityOperator(f.operator)));
 }
 
 const nativeRowIdentity = z.string().uuid().refine(id => id === id.toLowerCase());

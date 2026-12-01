@@ -19,6 +19,7 @@ import {
   type PropertyType,
   applyView,
   isRelationIdentityOperator,
+  hasRelationIdentityFilters,
   assertRelationIdentityFilters,
   RelationIdentityFilterError,
   viewFilterSchema,
@@ -29,6 +30,7 @@ import {
   viewOwnerSchema,
   type DatabaseData,
   type ViewOwner,
+  type ViewConfig,
 } from "@nootion/shared";
 import { and, eq, inArray, isNull, max } from "drizzle-orm";
 import { databaseProperties, databaseViews, pages } from "../db/schema.js";
@@ -60,6 +62,8 @@ import {
   canReadAs,
   databaseVersion,
   requireRelationIdentityTargets,
+  validateIdentityConfig,
+  listViews,
 } from "../databases.js";
 import type { PageRole } from "@nootion/shared";
 import type { Db, DbLike } from "../db/index.js";
@@ -283,7 +287,13 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
     let version = databaseVersion(db, page, role, canRead);
     if (linked) version = `${version.slice(0, -1)}:${createHash("sha1").update(JSON.stringify(linked)).digest("base64url").slice(0, 10)}"`;
     reply.header("etag", version).header("cache-control", "private, no-cache");
-    if (req.headers["if-none-match"] === version) return reply.code(304).send();
+    // Identity evidence is permission-sensitive. Do not serve a cached 304 on this path,
+    // including the initial linked clone of an ordinary view.
+    const currentViews = listViews(db, page.id, linked);
+    const identity = currentViews.some(v => hasRelationIdentityFilters(v.config)) ||
+      (!!linked && !currentViews.length && listViews(db, page.id).some(v => hasRelationIdentityFilters(v.config)));
+    if (!identity && req.headers["if-none-match"] === version) return reply.code(304).send();
+    if (identity) reply.header("cache-control", "private, no-store");
     return { database: loadDatabase(db, page, role, canRead, linked) };
   });
 
@@ -305,6 +315,7 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
     const filters =
       input.filters?.map((f) => {
         const propertyId = idOf(f.propertyId);
+        if (isRelationIdentityOperator(f.operator)) return { ...f, propertyId };
         const multi = properties.find((p) => p.id === propertyId)?.type === "multi_select";
         const named = typeof f.value === "string" ? valuesByIds(properties, { [propertyId]: multi ? [f.value] : f.value })[propertyId] : f.value;
         const value = multi && Array.isArray(named) ? named[0] : named;
@@ -862,6 +873,7 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
       .get();
     requireViewEditor(db, user.id, req.params.id, ownerOf(view));
     if (!view) throw notFound();
+    if (input.config) validateIdentityConfig(db, listProperties(db, req.params.id), input.config, canReadAs(db, user.id));
     db.update(databaseViews)
       .set({
         ...(input.name ? { name: input.name } : {}),
@@ -884,6 +896,11 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
       // Any view of the database: a linked view may start from one of the original's.
       const source = findView(db, req.params.id, input.duplicateOf);
       if (!source) throw notFound();
+      if (hasRelationIdentityFilters(source.config)) {
+        const sourceOwner = ownerOf(db.select().from(databaseViews).where(eq(databaseViews.id, source.id)).get());
+        if (sourceOwner) requirePageRole(db, user.id, sourceOwner.pageId, "viewer");
+        validateIdentityConfig(db, listProperties(db, req.params.id), source.config, canReadAs(db, user.id));
+      }
       config = source.config as Record<string, unknown>;
     }
     const last = db.select({ p: max(databaseViews.position) }).from(databaseViews).where(viewScope(req.params.id, owner)).get();
@@ -915,10 +932,25 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
   app.get<{ Params: { id: string }; Querystring: { viewId?: string; format?: string; sep?: string } }>("/:id/export", async (req, reply) => {
     const user = requireUser(req);
     const { page, role } = requireDatabase(db, user.id, req.params.id, "viewer");
-    const data = loadDatabase(db, page, role, canReadAs(db, user.id));
-    // A linked view's view is exported as well.
-    const extra = req.query.viewId && !data.views.some((v) => v.id === req.query.viewId) ? findView(db, page.id, req.query.viewId) : undefined;
-    if (extra) data.views.push(extra);
+    const canRead = canReadAs(db, user.id);
+    // A linked view's view is exported as well, with the same identity authorization.
+    const selected = req.query.viewId ? findView(db, page.id, req.query.viewId) : undefined;
+    if (selected && hasRelationIdentityFilters(selected.config)) {
+      const owner = ownerOf(db.select().from(databaseViews).where(eq(databaseViews.id, selected.id)).get());
+      if (owner) requirePageRole(db, user.id, owner.pageId, "viewer");
+      validateIdentityConfig(db, listProperties(db, page.id), selected.config, canRead);
+    }
+    const views = listViews(db, page.id);
+    if (selected && !views.some(v => v.id === selected.id)) views.push(selected);
+    const data = loadDatabase(db, page, role, canRead, undefined, views);
+    const effective = data.views.find(v => v.id === req.query.viewId);
+    if (effective && hasRelationIdentityFilters(effective.config)) {
+      try { assertRelationIdentityFilters(data, [...(effective.config.filters ?? []), ...(effective.config.simpleFilters ?? [])]); }
+      catch (error) {
+        if (error instanceof RelationIdentityFilterError) throw new HttpError(400, "unavailable_relation_reference", "Relation filter reference unavailable.");
+        throw error;
+      }
+    }
     const name = safeName(page.title);
     if (req.query.format === "json") {
       return reply

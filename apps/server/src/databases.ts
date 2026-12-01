@@ -40,6 +40,10 @@ import {
   type ViewOwner,
   type ViewFilter,
   type ViewContext,
+  type ViewConfig,
+  assertRelationIdentityFilters,
+  RelationIdentityFilterError,
+  hasRelationIdentityFilters,
   isRelationIdentityOperator,
   isActiveFilter,
 } from "@nootion/shared";
@@ -282,16 +286,67 @@ export function requireRelationIdentityTargets(
   return targets;
 }
 
-export function loadDatabase(db: Db, page: PageMeta, role: PageRole, canRead: CanRead, linked?: DatabaseData["linked"]): DatabaseData {
+export const identityFilters = (config: ViewConfig) => [...(config.filters ?? []), ...(config.simpleFilters ?? [])].filter(f => isRelationIdentityOperator(f.operator));
+
+/** Validate the identity part of a view write without changing legacy draft semantics. */
+export function validateIdentityConfig(db: DbLike, properties: DatabaseProperty[], config: ViewConfig, canRead: CanRead) {
+  requireRelationIdentityTargets(db, properties, identityFilters(config), canRead);
+}
+
+/** A read projection only: unavailable IDs are replaced with null, never removed from the filter.
+ * A null identity rule is deliberately not evaluable or writable. Callers must explicitly replace/remove it.
+ */
+export function projectIdentityViews(db: DbLike, properties: DatabaseProperty[], views: DatabaseViewInfo[], canRead: CanRead,
+  evaluation?: { rows: DatabaseRow[]; related: Record<string, RelatedRow> }) {
+  const targets: Record<string, string[]> = Object.create(null);
+  const related: Record<string, RelatedRow> = Object.create(null);
+  const projected = views.map(view => {
+    if (!hasRelationIdentityFilters(view.config)) return view;
+    const project = (filters?: ViewFilter[]) => filters?.map(f => {
+      if (!isRelationIdentityOperator(f.operator)) return f;
+      try {
+        const evidence = requireRelationIdentityTargets(db, properties, [f], canRead)!;
+        if (evaluation) {
+          if (evaluation.rows.some(row => !canRead(row.id)) || Object.keys(evaluation.related).some(id => !canRead(id))) {
+            throw new HttpError(400, "unavailable_relation_reference", "Relation filter reference unavailable.");
+          }
+          assertRelationIdentityFilters({ properties, rows: evaluation.rows, people: {}, related: evaluation.related, rollupTargets: {}, relationIdentityTargets: evidence }, [f]);
+        }
+        const id = f.value as string;
+        const databaseId = properties.find(p => p.id === f.propertyId)!.config.databaseId!;
+        const row = getRowPage(db, databaseId, id)!;
+        related[id] = { title: row.title, icon: row.icon, databaseId };
+        const ids = targets[f.propertyId] ??= [];
+        if (!ids.includes(id)) ids.push(id);
+        return f;
+      } catch (error) {
+        if (!(error instanceof HttpError) && !(error instanceof RelationIdentityFilterError)) throw error;
+        return { propertyId: f.propertyId, operator: f.operator, value: null };
+      }
+    });
+    return { ...view, config: { ...view.config,
+      ...(view.config.filters ? { filters: project(view.config.filters) } : {}),
+      ...(view.config.simpleFilters ? { simpleFilters: project(view.config.simpleFilters) } : {}),
+    } };
+  });
+  return { views: projected, relationIdentityTargets: targets, identityRelated: related };
+}
+
+export function loadDatabase(db: Db, page: PageMeta, role: PageRole, canRead: CanRead, linked?: DatabaseData["linked"], readOnlyViews?: DatabaseViewInfo[]): DatabaseData {
   const properties = listProperties(db, page.id);
   const rows = listRowPages(db, page.id).map((r) => toRow(r, properties));
-  const views = linked ? ensureLinkedViews(db, page.id, linked) : listViews(db, page.id);
+  const views = readOnlyViews ?? (linked ? ensureLinkedViews(db, page.id, linked) : listViews(db, page.id));
   if (views.some((v) => v.type === "gallery")) addImagePreviews(db, rows);
   const { related, rollupTargets } = enrichRows(db, properties, rows, canRead);
   const people = collectPeople(db, properties, rows, rollupTargets);
   const templates = listRowTemplates(db, page.id);
   const defaultTemplateId = templates.some((t) => t.id === page.defaultTemplateId) ? page.defaultTemplateId : null;
-  return { id: page.id, title: page.title, icon: page.icon, role, locked: page.locked, properties, views, rows, people, related, rollupTargets, templates, defaultTemplateId, ...(linked ? { linked } : {}) };
+  const identity = views.some(v => hasRelationIdentityFilters(v.config))
+    ? projectIdentityViews(db, properties, views, canRead, { rows, related }) : undefined;
+  return { id: page.id, title: page.title, icon: page.icon, role, locked: page.locked, properties,
+    views: identity?.views ?? views, rows, people, related: identity ? { ...related, ...identity.identityRelated } : related,
+    ...(identity ? { relationIdentityTargets: identity.relationIdentityTargets } : {}),
+    rollupTargets, templates, defaultTemplateId, ...(linked ? { linked } : {}) };
 }
 
 /** Formulas that read the clock give another result as time passes. */
