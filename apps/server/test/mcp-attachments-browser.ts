@@ -349,16 +349,6 @@ try {
   await reload();
   await visible("(() => { const c = document.querySelector('[data-chart=bar]'); return !!c && /A/.test(c.textContent) && /13/.test(c.textContent); })()");
   console.log("Chromium verified filtered table, gallery layout and recalculated native chart.");
-  await navigate(base + "/page/" + calcRoot.id);
-  const calculationSelector = JSON.stringify('[data-row-id="' + calcParent.id + '"]');
-  const calculationVisible = (value: number) => visible("(() => { const r = document.querySelector(" + calculationSelector + "); return !!r && ["
-    + value + "," + (value + 1) + "].every(v => [...r.querySelectorAll('div,span')].some(e => e.textContent.trim() === String(v) && e.getBoundingClientRect().width > 0)); })()");
-  await calculationVisible(39);
-  await call("update_database_row", { databaseId: database.id, rowId: row.id, values: { Score: 14 } });
-  // The open database's existing conditional polling observes the second-hop update.
-  await calculationVisible(42);
-  await assertCalculation(42);
-  console.log("Chromium and MCP verified the same nested calculations after a second-hop source edit.");
   await navigate(base + "/page/" + pubDashboard.id);
   await visible("(() => { const blocks = document.querySelectorAll('[data-linked-view]'); return blocks.length === 2 && document.body.textContent.includes('Editorial introduction.') && document.body.textContent.includes('Editorial conclusion.'); })()");
   const firstLinked = "document.querySelectorAll('[data-linked-view]')[0]";
@@ -467,6 +457,18 @@ try {
   await visible("document.querySelectorAll('[data-widget-invalid-view]').length === 4 && !document.querySelector('[data-widget=rows] [data-row]') && !document.querySelector('[data-chart=bar]') && !document.querySelector('[data-progress]') && !document.querySelector('[data-quote]')");
   assert.equal((await widgetList()).blocks.filter((b: { valid: boolean }) => !b.valid).length, 4);
   console.log("Deleted explicit ordinary view fails closed in all four widgets and MCP discovery.");
+
+  // Reuse the final, isolated browser pool for the independent calculation scenario.
+  await navigate(base + "/page/" + calcRoot.id);
+  const calculationSelector = JSON.stringify('[data-row-id="' + calcParent.id + '"]');
+  const calculationVisible = (value: number) => visible("(() => { const r = document.querySelector(" + calculationSelector + "); return !!r && ["
+    + value + "," + (value + 1) + "].every(v => [...r.querySelectorAll('div,span')].some(e => e.textContent.trim() === String(v) && e.getBoundingClientRect().width > 0)); })()");
+  await calculationVisible(39);
+  await call("update_database_row", { databaseId: database.id, rowId: row.id, values: { Score: 14 } });
+  // The open database's existing conditional polling observes the second-hop update.
+  await calculationVisible(42);
+  await assertCalculation(42);
+  console.log("Chromium and MCP verified the same nested calculations after a second-hop source edit.");
 
 } finally {
   socket?.close();
