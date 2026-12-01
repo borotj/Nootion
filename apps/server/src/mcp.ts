@@ -4,7 +4,7 @@ import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
-import { OPTION_COLORS, SEARCH_KINDS, VIEW_TYPES, isRelationIdentityOperator, isRelationIdentityValue, propertyConfigSchema, type DatabaseRow, type DatabaseViewInfo, uniqueIdText, type PropertyConfig, type PropertyType, type CellValue, type DatabaseProperty, type RelatedRow, type WorkspaceSummary } from "@nootion/shared";
+import { visualNumericProperty, visualGroupProperty, OPTION_COLORS, SEARCH_KINDS, VIEW_TYPES, isRelationIdentityOperator, isRelationIdentityValue, propertyConfigSchema, type DatabaseRow, type DatabaseViewInfo, uniqueIdText, type PropertyConfig, type PropertyType, type CellValue, type DatabaseProperty, type RelatedRow, type WorkspaceSummary } from "@nootion/shared";
 import { findTokenUser, type TokenScope } from "./api-tokens.js";
 import type { FilePropertyReadback } from "./databases.js";
 import { viewSettings, viewSettingsError } from "./view-settings.js";
@@ -255,7 +255,6 @@ const chartSettings = z.object({
   groupBy: id("grouping property").nullable().default(null),
   measure: z.string().min(1).max(200).default("count"),
 }).strict();
-const chartGroupTypes = ["title", "status", "select", "multi_select", "checkbox", "person", "created_by", "last_edited_by", "date", "created_time", "last_edited_time", "text", "url", "email", "number"];
 
 /** The tools a token gets: reading always, writing unless it is read-only. */
 function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof attachmentTransfer>, shouldStop: () => boolean): McpServer {
@@ -643,7 +642,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     "append_database_chart",
     {
       title: "Append a database chart",
-      description: "Appends a native dynamic chart to a page without replacing content. Use property IDs for grouping and numeric measures; count counts rows.",
+      description: "Appends a native dynamic chart to a page without replacing content. Use property IDs for grouping and numeric measures, including compatible calculated properties; count counts rows.",
       inputSchema: { pageId: id("page"), ...chartSettings.shape },
       annotations: write,
     },
@@ -654,8 +653,8 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
       if ([...(selected?.config.filters ?? []), ...(selected?.config.simpleFilters ?? [])].some(f => isRelationIdentityOperator(f.operator) && !isRelationIdentityValue(f.value))) {
         throw new ApiError("Relation filter reference unavailable.");
       }
-      if (attrs.groupBy && !database.properties.some(p => p.id === attrs.groupBy && chartGroupTypes.includes(p.type))) throw new ApiError("Unsupported chart grouping property.");
-      if (attrs.measure !== "count" && !database.properties.some(p => p.id === attrs.measure && ["number", "currency", "percent"].includes(p.type))) throw new ApiError("Chart measure must be count or a numeric property.");
+      if (attrs.groupBy && !database.properties.some(p => p.id === attrs.groupBy && visualGroupProperty(p))) throw new ApiError("Unsupported chart grouping property.");
+      if (attrs.measure !== "count" && !database.properties.some(p => p.id === attrs.measure && visualNumericProperty(p))) throw new ApiError("Chart measure must be count or a numeric property.");
       await call("POST", "/pages/" + encodeURIComponent(pageId) + "/content", { content: { type: "doc", content: [{ type: "chart", attrs: { ...attrs, blockId: randomUUID() } }] } });
       return json({ pageId, ...attrs });
     },

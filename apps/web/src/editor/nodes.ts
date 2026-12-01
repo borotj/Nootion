@@ -326,7 +326,17 @@ function widget(name: WidgetName, view: Parameters<typeof ReactNodeViewRenderer>
       return Object.fromEntries(
         Object.entries(attrs).map(([key, value]) => [
           key,
-          Array.isArray(value)
+          key === "calculation"
+            ? {
+                default: null,
+                parseHTML: (el: HTMLElement) => {
+                  const raw = el.getAttribute("data-calculation");
+                  if (raw === null) return null;
+                  try { return JSON.parse(raw) as unknown; } catch { return {}; }
+                },
+                renderHTML: (a: Record<string, unknown>) => a[key] == null ? {} : { "data-calculation": JSON.stringify(a[key]) },
+              }
+            : Array.isArray(value)
             ? {
                 default: value,
                 parseHTML: (el: HTMLElement) => {
@@ -372,6 +382,7 @@ export const ProgressBar = widget("progressBar", ProgressView, {
   databaseId: null,
   viewId: null,
   checkbox: null,
+  calculation: null,
 });
 export const Countdown = widget("countdown", CountdownView, { target: "", label: "" });
 export const Pomodoro = widget("pomodoro", PomodoroView, { work: 25, rest: 5, longRest: 15, rounds: 4 });

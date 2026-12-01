@@ -5,6 +5,7 @@ import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { Client, inviteUser, makeApp, setupAdmin } from "./helpers.js";
 import { writeContent } from "../src/collab.js";
+import { aggregateVisualGroups, visualProgress, type DatabaseData } from "@nootion/shared";
 
 let app: FastifyInstance;
 let boris: Client;
@@ -404,8 +405,10 @@ describe("MCP server", () => {
     const leaf = await row(source.id, { [source.properties[0].id]: "Synthetic private leaf", [score.id]: 7 });
     const group = await row(middle.id, { [items.id]: [leaf.id] });
     const parent = await row(root.id, { [groups.id]: [group.id] });
-    const full = await connect(await token([personal, team], true));
-    const scoped = await connect(await token([personal], true));
+    const fullBearer = await token([personal, team], true);
+    const scopedBearer = await token([personal], true);
+    const full = await connect(fullBearer);
+    const scoped = await connect(scopedBearer);
     try {
       const query = async (client: McpClient) => {
         const res = await call(client, "query_database", { databaseId: root.id });
@@ -446,6 +449,41 @@ describe("MCP server", () => {
       expect(JSON.stringify(hidden)).not.toContain(leaf.id);
       expect(JSON.stringify(hidden)).not.toContain("Synthetic private leaf");
       expect(await read(scoped)).toEqual(hidden);
+
+      // The same native REST snapshot consumed by a widget must not turn a denied
+      // second-hop dependency into a zero or reveal a target identity.
+      const dashboard = await boris.createPage(personal, "Synthetic calculated dashboard");
+      const endpoint = "/api/pages/" + dashboard + "/dashboard-widgets";
+      const list = async () => (await boris.get(endpoint)).json();
+      const create = async (config: object) => post(endpoint, { blockId: randomUUID(), expectedRevision: (await list()).revision, config });
+      await create({ kind: "chart", databaseId: root.id, measure: total.id });
+      await create({ kind: "progressBar", databaseId: root.id, calculation: { propertyId: total.id, unit: "percent" } });
+      const restSnapshot = async (bearer: string): Promise<DatabaseData> => {
+        const res = await app.inject({ method: "GET", url: "/api/databases/" + root.id, headers: { authorization: "Bearer " + bearer } });
+        expect(res.statusCode, res.body).toBe(200);
+        return res.json().database;
+      };
+      for (const [bearer, expected] of [[fullBearer, 14], [scopedBearer, null]] as const) {
+        const snapshot = await restSnapshot(bearer);
+        const measure = snapshot.properties.find(p => p.id === total.id)!;
+        const series = aggregateVisualGroups(snapshot.rows, measure, () => [{ key: "all", label: "All" }], false, "Others");
+        if (expected === null) {
+          expect(series).toBeNull();
+          expect(visualProgress(snapshot.rows, measure, "percent")).toBeNull();
+          expect(JSON.stringify(snapshot.rows)).not.toContain(leaf.id);
+          expect(JSON.stringify(snapshot.rows)).not.toContain("Synthetic private leaf");
+        } else {
+          expect(series?.[0]?.value).toBe(expected);
+          expect(visualProgress(snapshot.rows, measure, "percent")).toBeCloseTo(expected / 100);
+        }
+      }
+      const scopedWidgets = await call(scoped, "list_dashboard_widgets", { pageId: dashboard });
+      expect(scopedWidgets.error, scopedWidgets.text).toBe(false);
+      expect(scopedWidgets.json().blocks).toHaveLength(2);
+      expect(scopedWidgets.json().blocks.every((b: { valid: boolean }) => b.valid)).toBe(true);
+      expect(scopedWidgets.text).not.toContain(leaf.id);
+      expect((await app.inject({ method: "POST", url: endpoint, headers: { authorization: "Bearer " + scopedBearer },
+        payload: { blockId: randomUUID(), expectedRevision: (await list()).revision, config: { kind: "chart", databaseId: root.id, measure: total.id } } })).statusCode).toBe(403);
 
       const update = await boris.patch(`/api/databases/${source.id}/rows/${leaf.id}`, { values: { [score.id]: 0 } });
       expect(update.statusCode, update.body).toBe(200);
@@ -769,6 +807,34 @@ describe("MCP server", () => {
         expect((await call(readonly, "list_dashboard_widgets", { pageId })).json().blocks).toHaveLength(6);
         expect((await readonly.listTools()).tools.map(t => t.name)).not.toContain("update_dashboard_widget");
       } finally { await readonly.close(); }
+
+      // Existing widget identities and legacy progress projection are retained.
+      expect((await list()).blocks[1].config).not.toHaveProperty("calculation");
+      const formula = await invoke("create_database_property", { databaseId: db.id, name: "Computed", type: "formula", config: { expression: 'prop("Score") / 10' } });
+      const grouping = await invoke("create_database_property", { databaseId: db.id, name: "Computed group", type: "formula", config: { expression: 'prop("Score") > 5' } });
+      const relation = await invoke("create_database_property", { databaseId: db.id, name: "Related scores", type: "relation", config: { databaseId: other.id } });
+      const rollup = await invoke("create_database_property", { databaseId: db.id, name: "Related total", type: "rollup", config: { relationPropertyId: relation.id, targetPropertyId: id(other, "Score"), rollupFunction: "sum" } });
+      const original = await invoke("create_database_property", { databaseId: db.id, name: "Related originals", type: "rollup", config: { relationPropertyId: relation.id, targetPropertyId: id(other, "Score"), rollupFunction: "show_original" } });
+      const endpoint = "/api/pages/" + pageId + "/dashboard-widgets";
+      const nativeChart = { kind: "chart", databaseId: db.id, measure: formula.id, groupBy: grouping.id };
+      const direct = await boris.post(endpoint, { blockId: randomUUID(), expectedRevision: (await list()).revision, config: nativeChart });
+      expect(direct.statusCode, direct.body).toBe(200);
+      expect(direct.json().config).toMatchObject(nativeChart);
+      await invoke("append_database_chart", { pageId, databaseId: db.id, measure: rollup.id, groupBy: grouping.id });
+      expect(await invoke("list_database_charts", { pageId })).toContainEqual(expect.objectContaining({ measure: rollup.id, groupBy: grouping.id }));
+      const patch = async (blockId: string, config: object) => invoke("update_dashboard_widget", { pageId, blockId, expectedRevision: (await list()).revision, config });
+      const progressCalculation = { propertyId: formula.id, unit: "ratio" };
+      const initialProgress = await list();
+      await bad("update_dashboard_widget", { pageId, blockId: ids[1], expectedRevision: initialProgress.revision, config: { kind: "progressBar", calculation: progressCalculation } });
+      await bad("update_dashboard_widget", { pageId, blockId: ids[1], expectedRevision: initialProgress.revision, config: { kind: "progressBar", checkbox: null, calculation: { propertyId: formula.id, unit: "unknown" } } });
+      await bad("update_dashboard_widget", { pageId, blockId: ids[2], expectedRevision: initialProgress.revision, config: { kind: "chart", measure: original.id } });
+      await bad("update_dashboard_widget", { pageId, blockId: ids[2], expectedRevision: initialProgress.revision, config: { kind: "chart", groupBy: original.id } });
+      expect(await list()).toEqual(initialProgress);
+      expect((await patch(ids[1]!, { kind: "progressBar", checkbox: null, calculation: progressCalculation })).config).toMatchObject({ checkbox: null, calculation: progressCalculation });
+      expect((await patch(ids[1]!, { kind: "progressBar", label: "Calculated" })).config.calculation).toEqual(progressCalculation);
+      expect((await patch(ids[1]!, { kind: "progressBar", calculation: null, checkbox: id(db, "Done") })).config).not.toHaveProperty("calculation");
+      expect((await patch(ids[2]!, { kind: "chart", measure: formula.id, groupBy: grouping.id })).config).toMatchObject({ measure: formula.id, groupBy: grouping.id });
+      expect((await patch(ids[2]!, { kind: "chart", measure: rollup.id, groupBy: rollup.id })).config).toMatchObject({ measure: rollup.id, groupBy: rollup.id });
       await boris.patch("/api/pages/" + pageId, { locked: true });
       await bad("update_dashboard_widget", { pageId, blockId: ids[0], expectedRevision: (await list()).revision, config: { kind: "databaseRows", limit: 5 } });
     } finally { await client.close(); }

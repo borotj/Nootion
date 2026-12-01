@@ -5,6 +5,7 @@ export * from "./pages.js";
 export * from "./users.js";
 export * from "./databases.js";
 export * from "./calculations.js";
+export * from "./visualizations.js";
 export * from "./formula.js";
 export * from "./views.js";
 export * from "./subitems.js";
