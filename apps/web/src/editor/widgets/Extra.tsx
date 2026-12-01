@@ -327,7 +327,7 @@ export function QuoteView({ node, updateAttributes, editor, extension }: NodeVie
   useNow(60 * 60_000);
   const [shift, setShift] = useState(0);
   const fromDb = !!a.databaseId && !isPublic(extension);
-  const { data, rows, invalidView } = useViewRows(fromDb ? a.databaseId : null, a.viewId);
+  const { data, rows, invalidView, identityUnavailable } = useViewRows(fromDb ? a.databaseId : null, a.viewId);
   const authorProp = data?.properties.find((p) => p.id === a.authorProp);
   const fr = currentLocale() === "fr";
   let text = "";
@@ -364,7 +364,7 @@ export function QuoteView({ node, updateAttributes, editor, extension }: NodeVie
       }
     >
       {invalidView ? (
-        <p role="alert" data-widget-invalid-view className={empty}>{t("widget.view")}: {t("error.notFound")}</p>
+        <p role="alert" data-widget-invalid-view className={empty}>{identityUnavailable ? t("filter.identityUnavailable") : `${t("widget.view")}: ${t("error.notFound")}`}</p>
       ) : !text ? (
         <p className={empty}>{t("widget.rowsEmpty")}</p>
       ) : (

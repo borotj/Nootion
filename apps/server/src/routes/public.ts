@@ -10,7 +10,7 @@ import { getChain, getPageRole, isTrashed } from "../permissions.js";
 import { inlineSyncedBlocks } from "../synced-blocks.js";
 import { getPageMeta, listDescendants, inTree, toSummary } from "../pages.js";
 import { enrichRows, listProperties, listViews, loadDatabase, toRow } from "../databases.js";
-import { atLeast, calendarSources, publicLinkUnlockInput, t } from "@nootion/shared";
+import { atLeast, calendarSources, hasRelationIdentityFilters, publicLinkUnlockInput, t } from "@nootion/shared";
 
 /** Read-only access through a public link. No account needed. */
 export const publicRoutes: FastifyPluginAsync = async (app) => {
@@ -180,6 +180,7 @@ export const publicRoutes: FastifyPluginAsync = async (app) => {
       if (own.length) views = own;
     }
     const data = loadDatabase(db, meta, "viewer", (id) => inScope(link, id), undefined, views);
+    if (views.some(v => hasRelationIdentityFilters(v.config))) reply.header("cache-control", "private, no-store");
     return { database: { ...data, properties: publicProperties(data.properties), people: {}, templates: [], defaultTemplateId: null } };
   });
 

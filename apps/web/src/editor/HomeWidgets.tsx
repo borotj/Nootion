@@ -4,7 +4,8 @@ import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { CalendarClock, Clock, Database, FileText, ListChecks, Settings2, Star } from "lucide-react";
 import {
-  applyView,
+  applyViewOrUnavailable,
+  hasRelationIdentityFilters,
   calendarDateProp,
   calendarSources,
   intlLocale,
@@ -19,7 +20,7 @@ import {
   type RecentPage,
   type ViewContext,
 } from "@nootion/shared";
-import { api } from "../lib/api";
+import { api, useOnline } from "../lib/api";
 import { useFavorites } from "../lib/queries";
 import { useSession } from "../lib/session";
 import { pageTitle } from "../lib/tree";
@@ -311,9 +312,15 @@ function DatabaseRows({
   const me = useSession().user?.id ?? null;
   const data = db.data;
   const view = viewId == null ? data?.views[0] : data?.views.find(v => v.id === viewId);
-  const invalidView = !!data && viewId != null && !view;
+  const missingView = !!data && viewId != null && !view;
+  const online = useOnline();
   const ctx: ViewContext | null = useMemo(() => (data ? { ...data, me } : null), [data, me]);
-  const rows = useMemo(() => (ctx && !invalidView ? applyView(ctx, view?.config ?? {}) : []), [ctx, invalidView, view?.config]);
+  const evaluated = useMemo(() => {
+    if (hasRelationIdentityFilters(view?.config) && (!online || db.isError)) return null;
+    return ctx && !missingView ? applyViewOrUnavailable(ctx, view?.config ?? {}) : [];
+  }, [ctx, missingView, view?.config, online, db.isError]);
+  const invalidView = missingView || evaluated === null;
+  const rows = evaluated ?? [];
   const check = data?.properties.find((p) => p.type === "checkbox");
   const canTick = !!check && editable && (data?.role === "editor" || data?.role === "full");
 
@@ -339,7 +346,7 @@ function DatabaseRows({
       }
     >
       {db.isError && <p className={empty}>🔒 {t("database.private")}</p>}
-      {invalidView && <p role="alert" data-widget-invalid-view className={empty}>{t("widget.view")}: {t("error.notFound")}</p>}
+      {invalidView && <p role="alert" data-widget-invalid-view className={empty}>{evaluated === null ? t("filter.identityUnavailable") : `${t("widget.view")}: ${t("error.notFound")}`}</p>}
       {data && !invalidView && !rows.length && <p className={empty}>{t("widget.rowsEmpty")}</p>}
       {data && rows.length > 0 && (
         <div className="divide-y divide-neutral-200 rounded-xl border border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800">

@@ -98,7 +98,7 @@ export function ChartView({ node, updateAttributes, editor, extension }: NodeVie
   const attrs = node.attrs as { databaseId: string | null; viewId: string | null; kind: Kind; groupBy: string | null; measure: string };
   const editable = editor.isEditable && !isPublic(extension);
   const settings = useSettings();
-  const { db, data, rows, invalidView } = useViewRows(isPublic(extension) ? null : attrs.databaseId, attrs.viewId);
+  const { db, data, rows, invalidView, identityUnavailable } = useViewRows(isPublic(extension) ? null : attrs.databaseId, attrs.viewId);
   const directory = useUserDirectory();
   const people = useMemo(() => Object.fromEntries((directory.data ?? []).map((u) => [u.id, u.name])), [directory.data]);
   const props = useMemo(() => data?.properties ?? [], [data?.properties]);
@@ -134,7 +134,7 @@ export function ChartView({ node, updateAttributes, editor, extension }: NodeVie
       ) : db.isError ? (
         <p className={empty}>🔒 {t("database.private")}</p>
       ) : invalidView ? (
-        <p role="alert" data-widget-invalid-view className={empty}>{t("widget.view")}: {t("error.notFound")}</p>
+        <p role="alert" data-widget-invalid-view className={empty}>{identityUnavailable ? t("filter.identityUnavailable") : `${t("widget.view")}: ${t("error.notFound")}`}</p>
       ) : data && !list.length ? (
         <p className={empty}>{t("widget.rowsEmpty")}</p>
       ) : (
