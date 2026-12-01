@@ -68,6 +68,20 @@ describe("native relation identity predicates", () => {
     expect(() => applyView({ ...context, relationIdentityTargets: undefined }, { filters: [f] })).toThrow();
   });
 
+  it("treats duplicate membership and an empty array as ordinary set membership", () => {
+    const duplicated = { ...context, rows: [row("duplicate", [a, a]), row("empty-array", [])] };
+    expect(ids(duplicated, membership("contains_id"))).toEqual(["duplicate"]);
+    expect(ids(duplicated, membership("not_contains_id"))).toEqual(["empty-array"]);
+  });
+
+  it("rejects malformed relation cells even if another OR branch would succeed", () => {
+    const malformed = { ...context, rows: [{ ...context.rows[0]!, values: { links: "invalid" } }] };
+    expect(() => applyView(malformed, {
+      filters: [{ propertyId: "title", operator: "is_not", value: "absent" }, membership("not_contains_id")],
+      filterMode: "or",
+    })).toThrow("Relation filter reference unavailable.");
+  });
+
   it("combines validated predicates with ordinary simple and advanced filters", () => {
     const exact = membership("contains_id");
     const other = { propertyId: "title", operator: "is" as const, value: "two" };
