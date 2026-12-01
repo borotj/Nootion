@@ -83,7 +83,7 @@ describe("bounded bulk row safety", () => {
     expect(refusal.results).toMatchObject([{ status: "conflict", code: "invalid_operation_identity", retryable: false }, { status: "not_attempted", retryable: false }]);
     const malformed = await f.app.inject({ method: "POST", url: "/api/databases/" + f.databaseId + "/rows", headers: { authorization: "Bearer " + f.bearer }, payload: { values: fresh.values, bulkOperation: { operationId: operationId + "\n" } } });
     expect(malformed.statusCode).toBe(400);
-    expect(malformed.json().code).toBe("invalid_operation_identity");
+    expect(malformed.json().error).toBe("invalid_operation_identity");
     const readOnly = (await f.admin.post("/api/tokens", { name: "Synthetic read", workspaceIds: [f.space], readOnly: true, expiresInDays: null })).json().token;
     const reader = await connect(f.base, readOnly);
     expect((await invoke(reader, "list_databases", { includeBulkContract: true })).bulkContract.contractVersion).toBe(2);
