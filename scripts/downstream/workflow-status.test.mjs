@@ -62,11 +62,27 @@ test('direct PR deduplicates execution, not required evidence', () => {
   assert.match(job('pr-classify'), /\.schema_version == 2 and \.mode == "direct"/);
   assert.match(job('pr-fast-shadow'), /needs: pr-classify/);
   assert.match(job('pr-fast-shadow'), /git merge-base --is-ancestor "\$BASE_SHA" "\$HEAD_SHA"/);
-  for (const step of job('pr-fast-shadow').split(/\n {6}- /).slice(3)) {
-    assert.match(step, /if: needs\.pr-classify\.outputs\.direct != 'true'/);
+  const steps = name => job(name).split(/\n {6}- /).slice(1);
+  const step = (name, check) => {
+    const matches = steps(name).filter(item => item.includes(check));
+    assert.equal(matches.length, 1, name + ': ' + check);
+    return matches[0];
+  };
+  const direct = "if: needs.pr-classify.outputs.direct == 'true'";
+  const nonDirect = "if: needs.pr-classify.outputs.direct != 'true'";
+  for (const check of ['pnpm typecheck','pnpm lint','pnpm i18n:check']) {
+    assert.ok(step('test', check).includes(nonDirect));
+    assert.doesNotMatch(step('pr-fast-shadow', check), /\n\s+if:/);
   }
-  for (const check of ['node --test scripts/downstream/*.test.mjs','pnpm typecheck','pnpm lint','pnpm i18n:check','pnpm audit --prod --audit-level high','pnpm test','pnpm build','test/mcp-attachments-browser.ts']) {
-    assert.ok(job('test').includes(check), 'Missing mandatory check: ' + check);
+  for (const check of ['pnpm build','test/mcp-attachments-browser.ts']) {
+    assert.ok(step('test', check).includes(nonDirect));
+    assert.ok(step('pr-fast-shadow', check).includes(direct));
+  }
+  for (const check of ['node --test scripts/downstream/*.test.mjs','pnpm audit --prod --audit-level high','run: pnpm test','PDF and OCR tools (required)']) {
+    assert.doesNotMatch(step('test', check), /\n\s+if:/);
+  }
+  for (const check of ['node --test scripts/downstream/*.test.mjs','semantic-classifier.postinstall.mjs','Evaluate immutable diff semantics (shadow)','Required PDF and OCR test tools','Security and native authorization regression subset','pnpm --filter @nootion/web test']) {
+    assert.ok(step('pr-fast-shadow', check).includes(nonDirect));
   }
   assert.match(job('test'), /Evaluate immutable diff semantics \(direct PR\)[\s\S]*?if: needs\.pr-classify\.outputs\.direct == 'true'/);
   for (const name of ['test','container']) {
