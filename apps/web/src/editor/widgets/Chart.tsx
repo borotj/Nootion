@@ -307,7 +307,7 @@ function ChartBody({ kind, list, fmt }: { kind: Kind; list: Group[]; fmt: (n: nu
             strokeDasharray="2 3"
           />
         ))}
-        <line x1={pad.l} x2={W - pad.r} y1={y(0)} y2={y(0)} className="stroke-neutral-300 dark:stroke-neutral-700" />
+        <line data-chart-zero x1={pad.l} x2={W - pad.r} y1={y(0)} y2={y(0)} className="stroke-neutral-300 dark:stroke-neutral-700" />
         {kind === "line" && (
           <>
             <path
@@ -335,6 +335,7 @@ function ChartBody({ kind, list, fmt }: { kind: Kind; list: Group[]; fmt: (n: nu
               />
             ) : (
               <circle
+                data-chart-value={g.value}
                 cx={x(i)}
                 cy={y(g.value)}
                 r={hover === g.key ? 5 : 3.5}

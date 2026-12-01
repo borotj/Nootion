@@ -374,6 +374,8 @@ Use the [MCP reference](MCP.md#downstream-linked-database-views) for identity, p
 
 See the [MCP reference](MCP.md#downstream-database-backed-dashboard-widgets) for the closed six-kind schema, native defaults, supported references, and retry rules. Creation/update returns the addressed block with its path and configuration. No generic block write, row mutation or calendar-feed management. The same original bearer, source/host roles, scope and host lock rules apply. Errors: invalid configuration/reference 400, read-only write 403, missing/inaccessible source or host 404, stale revision or ambiguous identity 409, locked host 423.
 
+Chart configurations accept the eligible native calculated properties described in the MCP reference. The optional `progressBar.calculation` object selects one property and an explicit ratio/percent unit; it is mutually exclusive with a non-null checkbox property. An explicit null clears the calculation, with omission preserving existing patch semantics. Readback describes configuration, not evaluated chart or progress values. Runtime visuals consume authorized native database snapshots; unavailable calculation results never become a valid numeric zero.
+
 
 ## Downstream native dashboard layout API
 

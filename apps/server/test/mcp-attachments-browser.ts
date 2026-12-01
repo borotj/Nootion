@@ -161,10 +161,27 @@ try {
   const calcSubtotal = await calcProp(calcMiddle.id, "Subtotal", "rollup", { relationPropertyId: calcItems.id, targetPropertyId: score, rollupFunction: "sum" });
   const calcWeighted = await calcProp(calcMiddle.id, "Weighted", "formula", { expression: 'prop("Subtotal") * 3' });
   const calcGroups = await calcProp(calcRoot.id, "Groups", "relation", { databaseId: calcMiddle.id });
-  await calcProp(calcRoot.id, "Total", "rollup", { relationPropertyId: calcGroups.id, targetPropertyId: calcWeighted.id, rollupFunction: "sum" });
+  const calcTotal = await calcProp(calcRoot.id, "Total", "rollup", { relationPropertyId: calcGroups.id, targetPropertyId: calcWeighted.id, rollupFunction: "sum" });
   await calcProp(calcRoot.id, "Derived", "formula", { expression: 'prop("Total") + 1' });
+  const goal = await calcProp(calcRoot.id, "Goal", "number", {});
+  const completion = await calcProp(calcRoot.id, "Completion", "formula", { expression: 'prop("Total") / prop("Goal")' });
+  const signed = await calcProp(database.id, "Signed", "formula", { expression: 'prop("Score") - 5' });
+  const computedGroup = await calcProp(database.id, "Computed group", "formula", { expression: 'prop("Score") > 5' });
   const calcGroup = await calcRow(calcMiddle.id, { [calcItems.id]: [row.id] });
-  const calcParent = await calcRow(calcRoot.id, { [calcRoot.properties[0].id]: "Calculation row", [calcGroups.id]: [calcGroup.id] });
+  const calcParent = await calcRow(calcRoot.id, { [calcRoot.properties[0].id]: "Calculation row", [calcGroups.id]: [calcGroup.id], [goal.id]: 60 });
+  const calcDashboard = await call("create_page", { spaceId: workspaceId, title: "Synthetic calculated visualization", markdown: "Calculated visualization control." });
+  const calcWidgetList = () => call("list_dashboard_widgets", { pageId: calcDashboard.id });
+  const calcConfigs = [
+    { kind: "chart", databaseId: calcRoot.id, groupBy: calcRoot.properties[0].id, measure: calcTotal.id, chartType: "bar" },
+    { kind: "chart", databaseId: database.id, groupBy: computedGroup.id, measure: signed.id, chartType: "column" },
+    { kind: "chart", databaseId: database.id, groupBy: computedGroup.id, measure: signed.id, chartType: "line" },
+    { kind: "chart", databaseId: database.id, groupBy: computedGroup.id, measure: signed.id, chartType: "donut" },
+    { kind: "progressBar", databaseId: calcRoot.id, calculation: { propertyId: completion.id, unit: "ratio" }, label: "Computed completion" },
+  ];
+  for (const config of calcConfigs) {
+    await call("create_dashboard_widget", { pageId: calcDashboard.id, blockId: randomUUID(), expectedRevision: (await calcWidgetList()).revision, config });
+  }
+  const expectedCalcWidgets = (await calcWidgetList()).blocks;
   const assertCalculation = async (expected: number) => {
     const values = (await call("query_database", { databaseId: calcRoot.id })).rows.find((r: { id: string }) => r.id === calcParent.id).values;
     assert.deepEqual(values.Total, { kind: "number", value: expected });
@@ -196,6 +213,8 @@ try {
   console.log("MCP attachment and row association survived database/server restart.");
   await assertCalculation(30);
   console.log("Nested native rollup and formula recomputed after database/server restart.");
+  assert.deepEqual((await calcWidgetList()).blocks, expectedCalcWidgets);
+  console.log("Calculated chart and progress configurations survived restart.");
   assert.deepEqual((await call("list_linked_database_views", { pageId: pubDashboard.id })).blocks, expectedLinked);
   assert.deepEqual(await call("list_database_views", { databaseId: publications.id }), expectedPubViews);
   assert.deepEqual(expectedPubViews.filter((v: { id: string }) => v.id !== widgetView.id), pubOriginal);
@@ -481,6 +500,26 @@ try {
   await calculationVisible(42);
   await assertCalculation(42);
   console.log("Chromium and MCP verified the same nested calculations after a second-hop source edit.");
+
+  await navigate(base + "/page/" + calcDashboard.id);
+  const visual = (total: number, progress: number) => visible(
+    "!!document.querySelector('[data-chart=bar] [data-chart-value=\\"" + total + "\\"]') && !!document.querySelector('[data-widget=progress] [data-progress=\\"" + progress + "\\"]')"
+  );
+  await visual(42, 70);
+  await visible("(() => { const c = document.querySelector('[data-chart=column]'); const n = c?.querySelector('[data-chart-value=\\"-3\\"]'); const p = c?.querySelector('[data-chart-value=\\"9\\"]'); const zero = c?.querySelector('[data-chart-zero]'); return !!n && !!p && !!zero && Number(n.getAttribute('height')) > 0 && Number(p.getAttribute('height')) > 0 && Math.abs(Number(n.getAttribute('y')) - Number(zero.getAttribute('y1'))) < 0.1 && Number(p.getAttribute('y')) < Number(zero.getAttribute('y1')); })()");
+  await visible("(() => { const c = document.querySelector('[data-chart=line]'); const n = c?.querySelector('[data-chart-value=\\"-3\\"]'); const p = c?.querySelector('[data-chart-value=\\"9\\"]'); const z = c?.querySelector('[data-chart-zero]'); return !!n && !!p && !!z && Number(n.getAttribute('cy')) > Number(z.getAttribute('y1')) && Number(p.getAttribute('cy')) < Number(z.getAttribute('y1')); })()");
+  await visible("document.querySelectorAll('[data-widget=chart] [data-widget-value-unavailable]').length === 1 && !document.querySelector('[data-chart=donut]')");
+  await call("update_database_row", { databaseId: database.id, rowId: row.id, values: { Score: 16 } });
+  // Existing dependency-aware polling, without a reload or a second computation engine.
+  await visual(48, 80);
+  await visible("!!document.querySelector('[data-chart=column] [data-chart-value=\\"11\\"]')");
+  await call("update_database_row", { databaseId: calcRoot.id, rowId: calcParent.id, values: { Goal: 0 } });
+  await visible("!!document.querySelector('[data-widget=progress] [data-widget-value-unavailable]') && !document.querySelector('[data-widget=progress] [data-progress]')");
+  await call("update_database_row", { databaseId: calcRoot.id, rowId: calcParent.id, values: { Goal: 60 } });
+  await call("update_database_row", { databaseId: database.id, rowId: row.id, values: { Score: 0 } });
+  await visual(0, 0);
+  await assertCalculation(0);
+  console.log("Chromium verified signed columns/line, negative donut refusal, nested rollup and computed progress recalculation, unavailable versus legitimate zero.");
 
 } finally {
   socket?.close();
