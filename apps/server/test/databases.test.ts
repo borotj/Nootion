@@ -528,9 +528,13 @@ describe("formula columns", () => {
       relationPropertyId: items.id, targetPropertyId: score.id, rollupFunction: "sum",
     });
     const weighted = await addProp(boris, groups.id, "Weighted", "formula", { expression: 'prop("Subtotal") * 2' });
+    const direct = await addProp(boris, groups.id, "Direct total", "formula", { expression: 'sum(prop("Entries").map(current.prop("Score")))' });
     const links = await addProp(boris, summary.id, "Groups", "relation", { databaseId: groups.id });
     const aggregate = await addProp(boris, summary.id, "Aggregate", "rollup", {
       relationPropertyId: links.id, targetPropertyId: weighted.id, rollupFunction: "sum",
+    });
+    const directAggregate = await addProp(boris, summary.id, "Direct aggregate", "rollup", {
+      relationPropertyId: links.id, targetPropertyId: direct.id, rollupFunction: "sum",
     });
     const distinct = await addProp(boris, summary.id, "Distinct", "formula", {
       expression: 'prop("Groups").map(current.prop("Entries")).flat().unique().length()',
@@ -560,6 +564,7 @@ describe("formula columns", () => {
     const values = before.rows.find(r => r.id === root.id)!.values;
     expect((await getDb(boris, groups.id)).rows.find(r => r.id === g1.id)!.values[weighted.id]).toEqual({ kind: "number", value: 10 });
     expect(values[aggregate.id]).toEqual({ kind: "number", value: 16 });
+    expect(values[directAggregate.id]).toEqual({ kind: "number", value: 8 });
     expect(values[derived.id]).toEqual({ kind: "number", value: 17 });
     expect(values[distinct.id]).toEqual({ kind: "number", value: 2 });
     expect(values[identities.id]).toEqual({ kind: "list", value: [a.id, b.id] });
@@ -583,15 +588,45 @@ describe("formula columns", () => {
     const exact = await boris.get(`/api/databases/${summary.id}/rows/${root.id}`);
     expect(exact.json().row.values[aggregate.id]).toEqual({ kind: "number", value: 24 });
 
+    // A genuinely empty, authorized intermediate relation is a valid zero.
+    const emptyGroup = await addRow(groups, {});
+    expect((await boris.patch(`/api/databases/${summary.id}/rows/${empty.id}`, { values: { [links.id]: [emptyGroup.id] } })).statusCode).toBe(200);
+    const authorizedEmpty = (await getDb(boris, summary.id)).rows.find(r => r.id === empty.id)!.values;
+    expect(authorizedEmpty[aggregate.id]).toEqual({ kind: "number", value: 0 });
+    expect(authorizedEmpty[directAggregate.id]).toEqual({ kind: "number", value: 0 });
+    expect(authorizedEmpty[distinct.id]).toEqual({ kind: "number", value: 0 });
+    expect((await getDb(boris, groups.id)).rows.find(r => r.id === emptyGroup.id)!.values[items.id]).toBeNull();
+
     // A denied second hop must not expose titles, IDs, numeric values or a successful rollup.
     for (const d of [summary, groups]) {
       expect((await boris.put(`/api/pages/${d.id}/shares`, { userId: await alice.id(), role: "viewer" })).statusCode).toBe(200);
     }
-    const hidden = await rowValues(alice);
-    expect(hidden[identities.id]).toBeNull();
-    expect(hidden[titles.id]).toBeNull();
-    expect(hidden[aggregate.id]).toBeNull();
-    expect(hidden[derived.id]).toMatchObject({ kind: "error" });
+    const hiddenDb = await getDb(alice, summary.id);
+    const hidden = hiddenDb.rows.find(r => r.id === root.id)!.values;
+    const hiddenEmpty = hiddenDb.rows.find(r => r.id === empty.id)!.values;
+    for (const v of [hidden, hiddenEmpty]) {
+      expect(v[identities.id]).toMatchObject({ kind: "error" });
+      expect(v[titles.id]).toMatchObject({ kind: "error" });
+      expect(v[distinct.id]).toMatchObject({ kind: "error" });
+      expect(v[aggregate.id]).toBeNull();
+      expect(v[directAggregate.id]).toBeNull();
+      expect(v[derived.id]).toMatchObject({ kind: "error" });
+    }
+    // A denied target yields the same error regardless of its stored membership.
+    expect(hiddenEmpty[distinct.id]).toEqual(hidden[distinct.id]);
+    expect(hiddenEmpty[identities.id]).toEqual(hidden[identities.id]);
+    expect(hidden[links.id]).toEqual([g1.id, g2.id]);
+    expect(Object.keys(hiddenDb.related).sort()).toEqual([g1.id, g2.id, emptyGroup.id].sort());
+    const hiddenGroups = await getDb(alice, groups.id);
+    expect(hiddenGroups.related).toEqual({});
+    for (const r of hiddenGroups.rows) {
+      expect(r.values[items.id]).toBeNull();
+      expect(r.values[direct.id]).toEqual(hiddenGroups.rows[0]!.values[direct.id]);
+      expect(r.values[direct.id]).toMatchObject({ kind: "error" });
+    }
+    expect(JSON.stringify(hiddenDb.rows)).not.toContain(a.id);
+    expect(JSON.stringify(hiddenDb.rows)).not.toContain(b.id);
+    expect(JSON.stringify(hiddenDb.rows)).not.toContain("Same title");
 
     // A failing input must not be discarded into a partial sum or represented as a valid zero.
     expect((await boris.patch(`/api/databases/${groups.id}/properties/${weighted.id}`, {

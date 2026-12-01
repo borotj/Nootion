@@ -511,6 +511,10 @@ export function enrichRows(db: DbLike, properties: DatabaseProperty[], rows: Dat
     const ids = Array.isArray(value) ? value as string[] : [];
     if (state) spend(state, ids.length);
     const t = relationTarget(p);
+    // Projection retains historical redaction. Evaluation must not treat a configured
+    // but unavailable target as empty, even when the visible membership is empty.
+    // The failure is independent of stored membership and exposes no target details.
+    if (state && p.config.databaseId && !t) throw columnError(p);
     return t ? ids.filter(id => targetRow(t, id) !== null) : [];
   };
   const rollupRelation = (data: RelatedRowData, p: DatabaseProperty) =>

@@ -371,8 +371,20 @@ try {
   await linkedTab("Publication timeline");
   await linkedHas('[data-timeline] [data-row="' + recent.id + '"]');
   console.log("Chromium verified all six native linked view types, source sharing, local filters, date configuration and editorial preservation.");
+  // Separate source/view correctness from browser transport or mounting failures.
+  const widgetSource = await call("query_database", { databaseId: publications.id, viewId: widgetView.id });
+  assert.deepEqual(widgetSource.rows.map((r: { id: string }) => r.id), [recent.id]);
   await navigate(base + "/page/" + widgetsPage.id);
-  await visible("(() => { const w = document.querySelector('[data-widget=rows]'); return !!w && w.textContent.includes('Recent article') && !w.textContent.includes('Omitted article') && !w.textContent.includes('Earlier article'); })()");
+  try {
+    await visible("(() => { const w = document.querySelector('[data-widget=rows]'); return !!w && w.textContent.includes('Recent article') && !w.textContent.includes('Omitted article') && !w.textContent.includes('Earlier article'); })()");
+  } catch (error) {
+    const state = await cdp("Runtime.evaluate", { expression: "({path:location.pathname, ready:document.readyState, editorCount:document.querySelectorAll('.nootion-content').length, widget:document.querySelector('[data-widget=rows]')?.textContent, body:document.body?.innerText.slice(0,500)})", returnByValue: true });
+    console.log("Synthetic rows widget state:", JSON.stringify(state.result.value));
+    console.log("Synthetic rows widget errors:", JSON.stringify(layoutExceptions.slice(-10)));
+    console.log("Synthetic rows widget network:", JSON.stringify(browserNetwork.slice(-40)));
+    console.log("Synthetic rows widget pending:", JSON.stringify([...pendingRequests.values()].slice(-30)), "active event streams:", activeEventStreams.size);
+    throw error;
+  }
   await visible("!!document.querySelector('[data-widget=progress] [data-progress=\"0\"]')");
   await visible("(() => { const c = document.querySelector('[data-chart=bar]'); return !!c && /A/.test(c.textContent) && /9/.test(c.textContent); })()");
   const recentSelector = "[data-row=\"" + recent.id + "\"]";
