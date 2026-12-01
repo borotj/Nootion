@@ -50,6 +50,29 @@ async function invoke(client: McpClient, name: string, args: Record<string, unkn
 const item = (values: Record<string, unknown>, markdown?: string) => ({ operationId: randomUUID(), values, ...(markdown === undefined ? {} : { markdown }) });
 
 describe("bounded bulk row safety", () => {
+  it("negotiates the opt-in v2 contract, issues a scoped identity and stops on an absent legacy UUID", async () => {
+    const f = await fixture();
+    const client = await connect(f.base, f.bearer);
+    expect(await invoke(client, "list_databases", {})).toEqual(expect.any(Array));
+    const discovery = await invoke(client, "list_databases", { includeBulkContract: true });
+    expect(discovery.bulkContract).toEqual({ contractVersion: 2, admissionMode: "v2_only", legacyReplay: "retained_only", identityFormat: "server_issued_v2", maxItems: 30 });
+    const issued = await invoke(client, "issue_bulk_operation_ids", { databaseId: f.databaseId, targets: [{ kind: "create" }] });
+    const operationId = issued.operationIds[0] as string;
+    expect(operationId).toMatch(/^v2\./);
+    expect(f.app.db.$client.prepare("SELECT count(*) AS n FROM bulk_row_receipts").get()).toEqual({ n: 0 });
+    const fresh = { operationId, values: { [f.score]: 7 } };
+    const add = (items: { operationId: string; values: Record<string, unknown> }[]) => invoke(client, "add_database_rows", { databaseId: f.databaseId, items });
+    const stopped = await add([item({ [f.score]: 1 }), fresh]);
+    expect(stopped.results).toMatchObject([
+      { status: "conflict", code: "legacy_admission_closed", retryable: false },
+      { status: "not_attempted", code: "previous_identity_refused", retryable: false },
+    ]);
+    const result = (await add([fresh])).results[0];
+    expect(result.status).toBe("committed");
+    expect((await add([fresh])).results[0]).toMatchObject({ status: "replayed", rowId: result.rowId });
+    expect((await invoke(client, "query_database", { databaseId: f.databaseId })).total).toBe(1);
+  });
+
   it("fails closed before core and after core, stops the batch, and never redispatches a pending key", async () => {
     const f = await fixture();
     const client = await connect(f.base, f.bearer);
