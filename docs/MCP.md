@@ -327,6 +327,16 @@ Use `list_database_views` to read saved configuration. `create_database_view` cr
 
 `append_database_chart` adds a dynamic native chart to a page without replacing its existing content: `pageId`, `databaseId`, optional `viewId`, `kind` (bar, column, line, donut), optional `groupBy` property ID, and `measure` (count or numeric property ID). `list_database_charts` reads accessible top-level chart configurations. Use the widget tools below for stable chart identity, placement and editing. The legacy chart tools retain their existing inputs and outputs.
 
+### Exact relation membership
+
+Use `contains_id` or `not_contains_id` on relation columns in `query_database`; the value is a native target row UUID, never a title or a display ID. For example, with synthetic identifiers:
+
+```json
+{"databaseId":"<source-id>","filters":[{"column":"Links","operator":"contains_id","value":"<target-row-uuid>"}]}
+```
+
+For persisted view rules use `propertyId` and the same operator/value in the existing view settings. The referenced row must be live, belong to the configured target database and be readable under the current token. Unavailable references fail closed, even in negative or OR filters; saved configuration reads project unavailable values as null. Explicitly repair or remove such rules. The text operators are unchanged. No new tool or additional scope is needed.
+
 ### Downstream linked database views
 
 Use `list_linked_database_views(pageId)` to read `revision`, `topLevelBlockCount`, and `blocks` containing the source `databaseId`, page-local `linkId`, optional global `blockId`, ordered `path`, saved `views`, `initialized` and `canEditViews`. Paths use zero-based child indices. Discovery follows physical nested blocks only, omits inaccessible or ambiguous sources and does not create missing views.

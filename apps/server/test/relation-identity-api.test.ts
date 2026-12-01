@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
-import type { DatabaseData, DatabaseProperty, DatabaseRow } from "@nootion/shared";
+import { applyViewOrUnavailable, type DatabaseData, type DatabaseProperty, type DatabaseRow } from "@nootion/shared";
 import { Client, makeApp, setupAdmin } from "./helpers.js";
 import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -164,6 +164,13 @@ describe("relation identity filters through native REST and MCP", () => {
     const discovered = await scoped.request("GET", `/api/databases/${source.id}`, undefined, { authorization: `Bearer ${bearer}` });
     expect(discovered.statusCode).toBe(200);
     expect(discovered.body).not.toContain(a.id);
+    const projected: DatabaseData = discovered.json().database;
+    expect(projected.views[0]!.config.filters).toEqual([filter(p.id, null, "not_contains_id")]);
+    expect(applyViewOrUnavailable(projected, projected.views[0]!.config)).toBeNull();
+    const scopedWriter = await token([local], false);
+    const headers = { authorization: `Bearer ${scopedWriter}` };
+    const roundtrip = await scoped.request("PATCH", `/api/databases/${source.id}/views/${viewId}`, { config: projected.views[0]!.config }, headers);
+    expect(roundtrip.statusCode).toBe(400);
     expect((await admin.get(`/api/databases/${source.id}`)).json().database.views[0].config.filters).toEqual([known]);
     expect((await admin.patch(`/api/databases/${source.id}/views/${viewId}`, { config: { filters: [filter(p.id, null)] } })).statusCode).toBe(400);
 

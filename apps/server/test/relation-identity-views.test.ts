@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyView, isActiveFilter, type DatabaseProperty, type DatabaseRow, type ViewContext, type ViewFilter } from "@nootion/shared";
+import { applyView, applyViewOrUnavailable, isActiveFilter, type DatabaseProperty, type DatabaseRow, type ViewContext, type ViewFilter } from "@nootion/shared";
 
 const a = "10000000-0000-4000-8000-000000000001";
 const b = "10000000-0000-4000-8000-000000000002";
@@ -40,6 +40,12 @@ describe("native relation identity predicates", () => {
   it("accepts a validated live target not referenced by any row", () => {
     expect(ids(context, membership("contains_id", c))).toEqual([]);
     expect(ids(context, membership("not_contains_id", c))).toEqual(context.rows.map(r => r.id));
+  });
+
+  it("distinguishes an unavailable identity view from a valid empty result", () => {
+    expect(applyViewOrUnavailable(context, { filters: [membership("contains_id", c)] })).toEqual([]);
+    expect(applyViewOrUnavailable(context, { filters: [membership("not_contains_id", null)] })).toBeNull();
+    expect(applyViewOrUnavailable({ ...context, relationIdentityTargets: undefined }, { filters: [membership("contains_id")] })).toBeNull();
   });
 
   it("preserves title-text matching and legacy incomplete filters", () => {

@@ -51,6 +51,7 @@ import {
   enrichRows,
   listProperties,
   listRowPages,
+  getRowPage,
   findView,
   viewScope,
   listRowTemplates,
@@ -340,8 +341,18 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
         throw error;
       }
     }
-    const { related, rollupTargets } = enrichRows(db, properties, all, canRead);
-    if (relationIdentityTargets && Object.keys(related).some(id => !canRead(id))) throw unavailable();
+    if (relationIdentityTargets) {
+      for (const prop of properties.filter(p => p.type === "relation" && p.config.databaseId)) {
+        const members = new Set(all.flatMap(row => {
+          const value = row.values[prop.id];
+          return Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : [];
+        }));
+        for (const member of members) {
+          if (getRowPage(db, prop.config.databaseId!, member) && !canRead(member)) throw unavailable();
+        }
+      }
+    }
+    const { related, rollupTargets } = enrichRows(db, properties, all, canRead, !!relationIdentityTargets);
     const people = collectPeople(db, properties, all, rollupTargets);
     const rows = applyView({ properties, rows: all, people, related, rollupTargets, me: user.id, relationIdentityTargets }, {
       filters,
