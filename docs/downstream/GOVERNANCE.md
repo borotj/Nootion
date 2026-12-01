@@ -27,6 +27,16 @@ Review the complete diff and exact tested revision; a green check alone does not
 Preserve history; no force pushes or direct integration/release pushes. The owner approves merges, restricted candidate publication policy and risk acceptance; stable releases require individual approval.
 Record results, exact revisions, limitations and next steps in the issue; close only when all gates are met. Keep issue bodies as concise acceptance/evidence indexes; do not duplicate policy or maintain progress journals. Preserve historical PRs and evidence links. Owner approval is recorded on the issue or PR; repository PR enforcement is not itself proof of human approval.
 
+## CI performance and test ownership
+
+Permanent regression tests must own an identifiable behavior, failure mode or risk. Preserve upstream tests and unique functional, authorization, security and provenance coverage. Prefer small deterministic synthetic fixtures, native helpers, bounded setup and event-driven assertions; do not introduce real waits, repeated workloads or duplicate suites when equivalent deterministic coverage exists. Do not remove a test solely for its duration: document the retained behavior, replacement or reason that the guarantee is obsolete.
+
+Benchmarks, experiments and one-time acceptance exercises belong outside default test discovery. Record their purpose, opt-in entrypoint, and disposition (remove after acceptance or retain for reproducible measurements). For bulk performance, run `pnpm --filter @nootion/server bench:bulk` explicitly; native rate limiting remains enabled. Do not make a manual benchmark, a timing threshold or a new long governance test a required PR check. The compact bulk behavioral suite remains permanent.
+
+Budget for successful PR CI in normal conditions, from first job start through the final required gate, excluding and separately reporting initial runner queue: aim near the upstream reference (~180 s), median <=210 s and p95 <=270 s. A duration of 240–270 s requires measured justification for essential work; investigate and correct recurring excess rather than skip controls. Compare test-job durations separately against upstream's equivalent jobs. Report sample size, exact source/run/attempt, event, cache state, job/step durations, queue and external outliers; p95 is provisional for small samples. Distinguish PR feedback from integrated preparation, promotion and independent review. Use multiple comparable cold/warm runs where possible.
+
+Each PR that adds or materially changes tests or workflows records their coverage and measured duration impact in review. Justify lasting increases or exceptions, including new fixtures or external setup; remove redundant execution only with a documented mapping. Preserve fail-closed required checks and exact source/attempt evidence. A failed provision, missing artifact or security scan is not an acceptable performance optimization.
+
 ## Public-data hygiene
 
 Use synthetic data and example.org placeholders. Never add personal or workspace data, production configuration,
