@@ -473,26 +473,45 @@ const calculationLimit = () => new FormulaError(t("formula.error.tooLong", { fn:
 export function enrichRows(db: DbLike, properties: DatabaseProperty[], rows: DatabaseRow[], canRead: CanRead, strictRead = false) {
   const related: Record<string, RelatedRow> = {};
   const rollupTargets: Record<string, DatabaseProperty | null> = {};
-  const targetCache = new Map<string, { properties: DatabaseProperty[]; rows: Map<string, DatabaseRow> } | null>();
-  const target = (databaseId: string) => {
+  interface Target {
+    id: string;
+    properties: DatabaseProperty[];
+    rows: Map<string, DatabaseRow | null>;
+    complete: boolean;
+  }
+  const targetCache = new Map<string, Target | null>();
+  const target = (databaseId: string, eager = false) => {
     if (!targetCache.has(databaseId)) {
       const isDatabase = db.select({ id: pages.id }).from(pages).where(and(eq(pages.id, databaseId), eq(pages.kind, "database"), isNull(pages.deletedAt))).get();
-      if (!isDatabase || !canRead(databaseId)) targetCache.set(databaseId, null);
-      else {
-        const props = listProperties(db, databaseId);
-        const targetRows = listRowPages(db, databaseId).filter(r => !strictRead || canRead(r.id)).map(r => toRow(r, props));
-        targetCache.set(databaseId, { properties: props, rows: new Map(targetRows.map(r => [r.id, r])) });
-      }
+      targetCache.set(databaseId, isDatabase && canRead(databaseId)
+        ? { id: databaseId, properties: listProperties(db, databaseId), rows: new Map(), complete: false }
+        : null);
     }
-    return targetCache.get(databaseId)!;
+    const t = targetCache.get(databaseId)!;
+    // Keep the existing batched direct-relation read. For deeper dependencies only
+    // fetch referenced live rows; never load the contents of an unrelated database.
+    if (t && eager && !t.complete) {
+      for (const r of listRowPages(db, databaseId)) {
+        if (!strictRead || canRead(r.id)) t.rows.set(r.id, toRow(r, t.properties));
+      }
+      t.complete = true;
+    }
+    return t;
   };
-  const relationTarget = (p: DatabaseProperty) => p.config.databaseId ? target(p.config.databaseId) : null;
+  const targetRow = (t: Target, id: string): DatabaseRow | null => {
+    if (!t.complete && !t.rows.has(id)) {
+      const r = getRowPage(db, t.id, id);
+      t.rows.set(id, r && (!strictRead || canRead(id)) ? toRow(r, t.properties) : null);
+    }
+    return t.rows.get(id) ?? null;
+  };
+  const relationTarget = (p: DatabaseProperty, eager = false) => p.config.databaseId ? target(p.config.databaseId, eager) : null;
   const liveIds = (data: RelatedRowData, p: DatabaseProperty, state?: CalculationState) => {
     const value = data.row.values[p.id];
     const ids = Array.isArray(value) ? value as string[] : [];
     if (state) spend(state, ids.length);
     const t = relationTarget(p);
-    return t ? ids.filter(id => t.rows.has(id)) : [];
+    return t ? ids.filter(id => targetRow(t, id) !== null) : [];
   };
   const rollupRelation = (data: RelatedRowData, p: DatabaseProperty) =>
     data.properties.find(x => x.id === p.config.relationPropertyId && x.type === "relation");
@@ -523,7 +542,7 @@ export function enrichRows(db: DbLike, properties: DatabaseProperty[], rows: Dat
       const next = follow(hops);
       spend(state);
       const t = relationTarget(p);
-      const row = t?.rows.get(id);
+      const row = t ? targetRow(t, id) : null;
       if (!t || !row) throw columnError(p);
       const child: RelatedRowData = { row, properties: t.properties };
       return {
@@ -536,12 +555,14 @@ export function enrichRows(db: DbLike, properties: DatabaseProperty[], rows: Dat
   const readProperty = (data: RelatedRowData, name: string, hops: number, state: CalculationState): FValue => {
     const p = data.properties.find(x => x.name === name);
     if (!p) throw new FormulaError(t("formula.error.unknownColumn", { name }));
+    if (p.type === "title") return data.row.title || null;
     return toFormulaValue(p, readCell(data, p, hops, state), context(data, hops, state));
   };
   const readCell = (data: RelatedRowData, p: DatabaseProperty, hops: number, state: CalculationState): CellValue => {
     spend(state);
-    if (p.type === "title") return data.row.title || null;
+    if (p.type === "title") return data.row.title;
     if (p.type === "relation") {
+      follow(hops);
       const ids = liveIds(data, p, state);
       return ids.length ? ids : null;
     }
@@ -567,12 +588,13 @@ export function enrichRows(db: DbLike, properties: DatabaseProperty[], rows: Dat
         const fn = p.config.rollupFunction as CalcFunction | "show_original" | undefined;
         // An unconfigured rollup remains empty; an unavailable configured dependency is a failure.
         if (p.config.relationPropertyId && p.config.targetPropertyId && fn) {
+          const next = follow(hops);
           const relation = rollupRelation(data, p);
           const t = relation ? relationTarget(relation) : null;
           const targetProp = rollupTarget(data, p);
           if (!relation || !t || !targetProp) throw columnError(p);
           const ids = liveIds(data, relation, state);
-          const values = ids.map(id => readCell({ row: t.rows.get(id)!, properties: t.properties }, targetProp, follow(hops), state));
+          const values = ids.map(id => readCell({ row: targetRow(t, id)!, properties: t.properties }, targetProp, next, state));
           if (fn === "show_original") {
             const shown = values.filter(v => v !== null && !(Array.isArray(v) && v.length === 0));
             result = shown.length ? { kind: "list", values: shown } : null;
@@ -595,12 +617,12 @@ export function enrichRows(db: DbLike, properties: DatabaseProperty[], rows: Dat
   // Keep the public relation and rollup-target projections exactly one level deep.
   for (const prop of properties) {
     if (prop.type === "relation") {
-      const t = relationTarget(prop);
+      const t = relationTarget(prop, true);
       for (const row of rows) {
         const ids = liveIds({ row, properties }, prop);
         row.values[prop.id] = ids.length ? ids : null;
         for (const id of ids) {
-          const r = t!.rows.get(id)!;
+          const r = targetRow(t!, id)!;
           related[id] = { title: r.title, icon: r.icon, databaseId: prop.config.databaseId! };
         }
       }
