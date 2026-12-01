@@ -51,7 +51,7 @@ export function apiIfChanged<T>(path: string, etag: string | null | undefined) {
   return request<T>(path, { etag });
 }
 
-async function request<T>(path: string, init: { method?: string; body?: unknown; etag?: string | null }): Promise<{ data: T | null; etag: string | null }> {
+async function request<T>(path: string, init: { method?: string; body?: unknown; etag?: string | null }): Promise<{ data: T | null; etag: string | null; fromOffline: boolean }> {
   let res: Response;
   const headers: Record<string, string> = {};
   if (init.body !== undefined) headers["content-type"] = "application/json";
@@ -72,11 +72,12 @@ async function request<T>(path: string, init: { method?: string; body?: unknown;
     throw new ApiError(0, "offline", t("offline.unavailable"));
   }
   // The service worker marks the answers it takes from its offline copy.
-  setReachable(!res.headers.has("x-nootion-offline"));
-  if (res.status === 304 && init.etag) return { data: null, etag: init.etag };
+  const fromOffline = res.headers.has("x-nootion-offline");
+  setReachable(!fromOffline);
+  if (res.status === 304 && init.etag) return { data: null, etag: init.etag, fromOffline };
   const data = res.headers.get("content-type")?.includes("application/json") ? await res.json() : null;
   if (!res.ok) {
     throw new ApiError(res.status, data?.error ?? "error", data?.message ?? t("common.errorStatus", { status: res.status }));
   }
-  return { data: data as T, etag: res.headers.get("etag") };
+  return { data: data as T, etag: res.headers.get("etag"), fromOffline };
 }

@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { apiIfChanged } from "../src/lib/api";
 import type { PageSummary } from "@nootion/shared";
 import { parseNumberInput } from "../src/database/format";
 import { buildTree, pageTitle } from "../src/lib/tree";
@@ -34,5 +35,20 @@ describe("numbers typed in a cell", () => {
   it("are empty or refused otherwise", () => {
     expect(parseNumberInput("  ")).toBeNull();
     expect(parseNumberInput("douze")).toBeNaN();
+  });
+});
+
+describe("native conditional response provenance", () => {
+  it("distinguishes a cached offline response from a real response or conditional confirmation", async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ value: 7 }), { headers: { "content-type": "application/json", "etag": "cached", "x-nootion-offline": "1" } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ value: 8 }), { headers: { "content-type": "application/json", "etag": "live" } }))
+      .mockResolvedValueOnce(new Response(null, { status: 304 }));
+    vi.stubGlobal("fetch", fetch);
+    try {
+      expect(await apiIfChanged("/databases/example", null)).toEqual({ data: { value: 7 }, etag: "cached", fromOffline: true });
+      expect(await apiIfChanged("/databases/example", null)).toEqual({ data: { value: 8 }, etag: "live", fromOffline: false });
+      expect(await apiIfChanged("/databases/example", "live")).toEqual({ data: null, etag: "live", fromOffline: false });
+    } finally { vi.unstubAllGlobals(); }
   });
 });

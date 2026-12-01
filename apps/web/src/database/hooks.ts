@@ -23,6 +23,12 @@ interface RowResponse {
  */
 const versions = new WeakMap<DatabaseData, string>();
 
+// Browser-cache metadata, not a stored property or server response field. Keep it with
+// the particular snapshot through React Query structural sharing, not global reachability.
+type DatabaseSnapshot = DatabaseData & { nativeSnapshotVerified?: boolean };
+export const isNativeDatabaseSnapshot = (data: DatabaseData | undefined) =>
+  (data as DatabaseSnapshot | undefined)?.nativeSnapshotVerified === true;
+
 /** A database; with `owner`, as shown in that linked view (its own views). */
 export function useDatabase(id: string, owner?: ViewOwner | null) {
   const { pending } = useOfflineQueue();
@@ -31,12 +37,15 @@ export function useDatabase(id: string, owner?: ViewOwner | null) {
   return useQuery({
     queryKey: key,
     queryFn: async () => {
-      const current = qc.getQueryData<DatabaseData>(key);
-      const res = await apiIfChanged<{ database: DatabaseData }>(`/databases/${id}${linkedQuery(owner)}`, current && versions.get(current));
-      // Unchanged: the same object, so nothing renders again.
-      if (!res.data) return current!;
-      if (res.etag) versions.set(res.data.database, res.etag);
-      return res.data.database;
+      const current = qc.getQueryData<DatabaseSnapshot>(key);
+      const res = await apiIfChanged<{ database: DatabaseData }>(`/databases/${id}${linkedQuery(owner)}`, current && isNativeDatabaseSnapshot(current) ? versions.get(current) : undefined);
+      // A real conditional 304 validates the existing snapshot. Never certify a
+      // service-worker offline response, even if another request later reconnects.
+      const nativeSnapshotVerified = !res.fromOffline;
+      if (!res.data && current?.nativeSnapshotVerified === nativeSnapshotVerified) return current;
+      const snapshot: DatabaseSnapshot = { ...(res.data?.database ?? current!), nativeSnapshotVerified };
+      if (nativeSnapshotVerified && res.etag) versions.set(snapshot, res.etag);
+      return snapshot;
     },
     // Cells changed offline show their new value until the server has them.
     select: pending ? withQueuedChanges : undefined,
@@ -55,7 +64,7 @@ export function useDatabaseList() {
 export function useDatabaseActions(id: string, owner?: ViewOwner | null) {
   const qc = useQueryClient();
   const key = linkedKey(id, owner);
-  const patch = (fn: (d: DatabaseData) => DatabaseData) => qc.setQueryData<DatabaseData>(key, (d) => (d ? fn(d) : d));
+  const patch = (fn: (d: DatabaseData) => DatabaseData) => qc.setQueryData<DatabaseSnapshot>(key, (d) => (d ? { ...fn(d), nativeSnapshotVerified: false } : d));
   // Every copy of the database: the page itself and its linked views.
   const refresh = () => qc.invalidateQueries({ queryKey: dbKey(id) });
 

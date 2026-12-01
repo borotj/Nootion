@@ -134,7 +134,7 @@ export function ChartView({ node, updateAttributes, editor, extension }: NodeVie
         <p role="alert" data-widget-invalid-view className={empty}>{identityUnavailable ? t("filter.identityUnavailable") : `${t("widget.view")}: ${t("error.notFound")}`}</p>
       ) : !data || (computed && !calculationReady && db.isFetching) ? (
         <p className={empty}>{t("common.loading")}</p>
-      ) : list === null ? (
+      ) : list === null || (!list.length && rows.length > 0) ? (
         <p role="alert" data-widget-value-unavailable className={empty}>{t("widget.valueUnavailable")}</p>
       ) : !list.length ? (
         <p className={empty}>{t("widget.rowsEmpty")}</p>

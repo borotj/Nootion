@@ -7,7 +7,7 @@ import { useIsMutating } from "@tanstack/react-query";
 import { useSession } from "../../lib/session";
 import { pageTitle } from "../../lib/tree";
 import { pageIcon } from "../../lib/icons";
-import { useDatabase, useDatabaseList } from "../../database/hooks";
+import { isNativeDatabaseSnapshot, useDatabase, useDatabaseList } from "../../database/hooks";
 import { Popover } from "../../database/Popover";
 import { tool } from "../HomeWidgets";
 
@@ -101,7 +101,7 @@ export function useViewRows(databaseId: string | null, viewId: string | null) {
   }, [ctx, missingView, view?.config, online, db.isError]);
   const identityUnavailable = evaluated === null;
   // Computed widgets must not present cached/offline or optimistic values as newly resolved data.
-  const calculationReady = online && db.isSuccess && db.isFetchedAfterMount && !db.isFetching && pending === 0 && mutating === 0;
+  const calculationReady = online && db.isSuccess && db.isFetchedAfterMount && !db.isFetching && isNativeDatabaseSnapshot(data) && pending === 0 && mutating === 0;
   const { hasComputedFilters, computedFilterUnavailable } = useMemo(() => {
     const computedFilters = [...(view?.config.simpleFilters ?? []), ...(view?.config.filters ?? [])]
       .map(f => data?.properties.find(p => p.id === f.propertyId))
