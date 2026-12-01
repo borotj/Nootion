@@ -62,7 +62,7 @@ test('direct PR deduplicates execution, not required evidence', () => {
   assert.match(job('pr-classify'), /\.schema_version == 2 and \.mode == "direct"/);
   assert.match(job('pr-fast-shadow'), /needs: pr-classify/);
   assert.match(job('pr-fast-shadow'), /git merge-base --is-ancestor "\$BASE_SHA" "\$HEAD_SHA"/);
-  for (const step of job('pr-fast-shadow').split(/\n      - /).slice(3)) {
+  for (const step of job('pr-fast-shadow').split(/\n {6}- /).slice(3)) {
     assert.match(step, /if: needs\.pr-classify\.outputs\.direct != 'true'/);
   }
   for (const check of ['node --test scripts/downstream/*.test.mjs','pnpm typecheck','pnpm lint','pnpm i18n:check','pnpm audit --prod --audit-level high','pnpm test','pnpm build','test/mcp-attachments-browser.ts']) {
