@@ -457,7 +457,7 @@ describe("additive bulk receipt migration", () => {
     let preDb: ReturnType<typeof openDb>;
     try { preDb = openDb(filename); }
     finally { if (oldEnv === undefined) delete process.env.MIGRATIONS_DIR; else process.env.MIGRATIONS_DIR = oldEnv; }
-    const legacyIdentity = randomUUID();
+    const legacyIdentity = "ffffffff-ffff-ffff-ffff-ffffffffffff";
     const legacyValues = { [title]: "Legacy row" };
     const legacyRow = preDb.$client.prepare("SELECT id, created_by FROM pages WHERE parent_id=? AND kind='row'").get(database.id) as { id: string; created_by: string };
     preDb.$client.prepare("INSERT INTO bulk_row_receipts (user_id,database_id,operation_id,kind,row_id,digest,phase,historical_revision) VALUES (?,?,?,?,?,?,?,?)").run(legacyRow.created_by, database.id, legacyIdentity, "create", legacyRow.id, digest({ kind: "create", input: rowInput.parse({ values: legacyValues }), markdown: null }), "committed", "a".repeat(64));
