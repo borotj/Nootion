@@ -204,6 +204,52 @@ change, omit it from that patch. Verify the resulting data with a bounded query 
 mandatory per-item readback. This example does not bypass token scope, request limits, or the
 need for separate authorization to write the database.
 
+### Downstream lossless file property readback
+
+Both `read_page` (database rows) and `query_database` accept optional
+`includeFileProperties: true`. The usual `values` projection remains name-based;
+a new `fileProperties` object is keyed by native property ID, with each file
+property's name and ordered native membership. For example:
+
+```json
+{
+  "fileProperties": {
+    "<file-property-id>": {
+      "name": "Documents",
+      "files": [
+        {"id": "<first-attachment-id>", "name": "same.txt"},
+        {"id": "<second-attachment-id>", "name": "same.txt"}
+      ]
+    },
+    "<empty-property-id>": {"name": "Other", "files": []}
+  }
+}
+```
+
+Names are the stored cell display names, not an identity lookup. Unassociated uploads
+are absent; IDs are checked against native attachment ownership by that row. Empty
+cells are explicit arrays. A stale, malformed or foreign reference makes that whole
+cell `files: null`; no partial list or unverified filename is returned for that cell
+in opt-in mode. Never treat null as empty or use it to replace a property. Omission
+or false preserves the historical filename-only projection (empty values omitted).
+Only actual file properties are included, not rollups, covers or page content.
+
+To append a file, read the cell, retain its ordered IDs and names, upload separately,
+and pass the complete intended array using the native property ID in
+`update_database_row` or `update_database_rows`. After an uncertain response,
+read the cell again and compare actual membership; do not infer identity from names.
+When using guarded bulk updates, request `includeRowRevision: true` together with
+`includeFileProperties: true` and use the fresh revision and a distinct operation UUID.
+The existing receipt/retry contract remains unchanged.
+
+`read_page` reads row values through the exact native row route instead of scanning
+a parent database listing (formerly limited to 1000 rows). It works for a row
+individually shared within the token's allowed spaces even without database access.
+It now also accepts optional `includeRowRevision: true` for such exact guarded
+reconciliation. Plain pages and row templates keep their page-only projection.
+Query pagination and the existing 200-row MCP limit are unchanged. No new tool,
+permission boundary, migration, file transfer or general projection framework.
+
 ### Downstream attachment transfer
 
 `upload_attachment` accepts a page/row ID, filename, MIME type (PNG, JPEG, GIF, WebP, PDF or plain text) and canonical base64 bytes, up to 1 MiB and the server's configured limit. It returns the native attachment ID, filename, size and SHA-256. To associate it with a row's file property, use `update_database_row` with a value such as `[{ "id": "<attachment-id>", "name": "image.png" }]`. This replaces that cell's value; preserve any existing files. Upload and association are separate operations; do not blindly retry after partial failure.

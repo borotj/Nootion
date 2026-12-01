@@ -38,6 +38,7 @@ import { recordAgentVersion } from "../history.js";
 import { parseMarkdown } from "../markdown-in.js";
 import {
   collectPeople,
+  readFileProperties,
   convertColumn,
   assignUniqueIds,
   createDatabase,
@@ -147,6 +148,7 @@ const queryInput = z.object({
   limit: z.number().int().min(1).max(1000).default(100),
   cursor: z.string().regex(/^\d+$/).optional(),
   includeRowRevision: z.boolean().optional(),
+  includeFileProperties: z.boolean().optional(),
 });
 
 /** After a row's links were written: a row given as a sub-item leaves its previous parent. */
@@ -318,10 +320,14 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
     const start = Number(input.cursor ?? 0);
     const slice = rows.slice(start, start + input.limit);
     const next = start + input.limit < rows.length ? String(start + input.limit) : null;
-    const responseRows = input.includeRowRevision ? slice.map(row => ({
-      ...row,
-      ...(atLeast(getPageRole(db, user.id, row.id), "viewer") ? { revision: rowRevision(db, page.id, row.id, properties) } : {}),
-    })) : slice;
+    const responseRows = input.includeRowRevision || input.includeFileProperties ? slice.map(row => {
+      const visible = atLeast(getPageRole(db, user.id, row.id), "viewer");
+      return {
+        ...row,
+        ...(input.includeRowRevision && visible ? { revision: rowRevision(db, page.id, row.id, properties) } : {}),
+        ...(input.includeFileProperties ? { fileProperties: visible ? readFileProperties(db, properties, row) : {} } : {}),
+      };
+    }) : slice;
     return { properties, rows: responseRows, total: rows.length, nextCursor: next, people, related };
   });
 
@@ -664,7 +670,7 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
     return { ok: true };
   });
 
-  app.get<{ Params: { id: string; rowId: string } }>("/:id/rows/:rowId", async (req) => {
+  app.get<{ Params: { id: string; rowId: string }; Querystring: { includeFileProperties?: string; includeRowRevision?: string } }>("/:id/rows/:rowId", async (req) => {
     const user = requireUser(req);
     // Reading a row only needs access to the row (it may have been shared on its own).
     const { role } = requireRow(db, user.id, req.params.id, req.params.rowId, "viewer");
@@ -676,6 +682,8 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
       properties,
       row: data,
       role,
+      ...(req.query.includeFileProperties === "true" ? { fileProperties: readFileProperties(db, properties, data) } : {}),
+      ...(req.query.includeRowRevision === "true" && !row.template ? { revision: rowRevision(db, req.params.id, data.id, properties) } : {}),
       people: collectPeople(db, properties, [data], rollupTargets),
       related,
       rollupTargets,

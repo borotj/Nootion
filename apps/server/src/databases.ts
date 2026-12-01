@@ -192,6 +192,31 @@ export function toRow(r: RowPage, properties: DatabaseProperty[]): DatabaseRow {
   return { id: r.id, title: r.title, icon: r.icon, values, cover: r.cover, coverPosition: r.coverPosition, createdAt: r.createdAt.toISOString(), updatedAt: r.updatedAt.toISOString(), createdBy: r.createdBy };
 }
 
+/** Exact stored file membership, keyed by native property ID. Null marks a cell that cannot be safely reconciled. */
+export type FilePropertyReadback = Record<string, { name: string; files: { id: string; name: string }[] | null }>;
+
+/** Called only after native viewer authorization for the row. Never resolve a reference by filename. */
+export function readFileProperties(db: DbLike, properties: DatabaseProperty[], row: DatabaseRow): FilePropertyReadback {
+  const cells = properties.filter(p => p.type === "file").map(p => {
+    const value = row.values[p.id];
+    const files = value == null ? [] : Array.isArray(value) && value.every(f =>
+      f !== null && typeof f === "object" && "id" in f && typeof f.id === "string" && "name" in f && typeof f.name === "string"
+    ) ? (value as { id: string; name: string }[]).map(f => ({ id: f.id, name: f.name })) : null;
+    return { property: p, files };
+  });
+  const ids = [...new Set(cells.flatMap(c => c.files?.map(f => f.id) ?? []))];
+  const owned = new Set<string>();
+  // Bound SQL parameters independently of the number of references in a stored row.
+  for (let offset = 0; offset < ids.length; offset += 500) {
+    for (const a of db.select({ id: attachments.id }).from(attachments)
+      .where(and(eq(attachments.pageId, row.id), inArray(attachments.id, ids.slice(offset, offset + 500)))).all()) owned.add(a.id);
+  }
+  return Object.fromEntries(cells.map(({ property, files }) => [property.id, {
+    name: property.name,
+    files: files?.every(f => owned.has(f.id)) ? files : null,
+  }]));
+}
+
 /** Names of the users referenced in person and "created by" cells. */
 export function collectPeople(
   db: DbLike,

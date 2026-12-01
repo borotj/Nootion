@@ -5,6 +5,7 @@ import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { Client, inviteUser, makeApp, setupAdmin } from "./helpers.js";
 import { writeContent } from "../src/collab.js";
+import { createApiToken } from "../src/api-tokens.js";
 
 let app: FastifyInstance;
 let boris: Client;
@@ -175,6 +176,13 @@ describe("MCP server", () => {
         const { tools } = await client.listTools();
         expect(tools).toHaveLength(readOnly ? 14 : 38);
         for (const tool of tools) checkPatterns(tool.inputSchema, tool.name);
+        for (const name of ["read_page", "query_database"]) {
+          const schema = tools.find(t => t.name === name)!.inputSchema;
+          expect(schema.properties?.includeFileProperties).toMatchObject({ type: "boolean" });
+          expect(schema.properties?.includeRowRevision).toMatchObject({ type: "boolean" });
+          expect(schema.required ?? []).not.toContain("includeFileProperties");
+          expect(schema.required ?? []).not.toContain("includeRowRevision");
+        }
         if (!readOnly) {
           for (const name of ["add_database_rows", "update_database_rows"]) {
             const schema = tools.find(t => t.name === name)!.inputSchema;
@@ -415,6 +423,116 @@ describe("MCP server", () => {
     expect(partial).toMatchObject({ data: bytes.subarray(2, 7).toString("base64"), nextOffset: 7 });
     const queried = (await call(read, "query_database", { databaseId: db.id })).json();
     expect(queried.rows[0].values.Image).toEqual(["pixel.png"]);
+  });
+
+  it("reads exact ordered file membership and safely reconciles single and guarded bulk writes", async () => {
+    const client = await connect(await token([personal], false));
+    const read = await connect(await token([personal], true));
+    const invoke = async (name: string, args: Record<string, unknown>, c = client) => {
+      const result = await call(c, name, args);
+      expect(result.error, result.text).toBe(false);
+      return result.json();
+    };
+    const readRow = async (pageId: string, opts: Record<string, unknown> = {}, c = read) => {
+      const result = await call(c, "read_page", { pageId, ...opts });
+      expect(result.error, result.text).toBe(false);
+      return JSON.parse(result.text.split("\n\n")[0]!);
+    };
+    try {
+      const db = await invoke("create_database", { spaceId: personal, title: "Synthetic files", columns: [{ name: "Files", type: "file" }, { name: "Empty", type: "file" }, { name: "Score", type: "number" }] });
+      const schema = await invoke("get_database_schema", { databaseId: db.id });
+      const fileId = schema.properties.find((p: { name: string }) => p.name === "Files").id;
+      const emptyId = schema.properties.find((p: { name: string }) => p.name === "Empty").id;
+      const row = await invoke("add_database_row", { databaseId: db.id, values: { Score: 1 }, markdown: "Keep content" });
+      const other = await invoke("add_database_row", { databaseId: db.id, values: {} });
+      const upload = async (pageId: string, value: string) => {
+        const a = await invoke("upload_attachment", { pageId, filename: "same.txt", mimeType: "text/plain", data: Buffer.from(value).toString("base64") });
+        return { id: a.id, name: a.filename };
+      };
+      const a = await upload(row.id, "first"), b = await upload(row.id, "second"), unused = await upload(row.id, "unused"), foreign = await upload(other.id, "foreign");
+      expect(new Set([a.id, b.id, unused.id, foreign.id]).size).toBe(4);
+      const target = { databaseId: db.id, rowId: row.id };
+      const original = [b, a];
+      await invoke("update_database_row", { ...target, values: { [fileId]: original } });
+      const options = { includeFileProperties: true, includeRowRevision: true };
+      const get = async () => (await invoke("query_database", { databaseId: db.id, ...options }, read)).rows.find((r: { id: string }) => r.id === row.id);
+      const legacy = await readRow(row.id);
+      expect(legacy.values.Files).toEqual(["same.txt", "same.txt"]);
+      expect(legacy.values).not.toHaveProperty("Empty");
+      expect(legacy).not.toHaveProperty("fileProperties");
+      expect(legacy).not.toHaveProperty("revision");
+      const defaultQuery = (await invoke("query_database", { databaseId: db.id }, read)).rows.find((r: { id: string }) => r.id === row.id);
+      expect(defaultQuery.values).toEqual(legacy.values);
+      expect(defaultQuery).not.toHaveProperty("fileProperties");
+      const before = await get();
+      expect(before.fileProperties).toEqual({ [fileId]: { name: "Files", files: original }, [emptyId]: { name: "Empty", files: [] } });
+      expect(await readRow(row.id, options)).toMatchObject({ fileProperties: before.fileProperties, revision: before.revision });
+      expect((await readRow(row.id, { includeFileProperties: false })).values).toEqual(legacy.values);
+      expect((await call(client, "update_database_row", { ...target, values: { [fileId]: [foreign] } })).error).toBe(true);
+      // Treat the successful response as lost: read persisted membership rather than guessing by filename.
+      await call(client, "update_database_row", { ...target, values: { [fileId]: [...before.fileProperties[fileId].files, unused] } });
+      const recovered = await get();
+      expect(recovered.fileProperties[fileId].files).toEqual([b, a, unused]);
+      const item = { operationId: randomUUID(), rowId: row.id, expectedRevision: recovered.revision, values: { [fileId]: recovered.fileProperties[fileId].files, Score: 2 } };
+      expect((await invoke("update_database_rows", { databaseId: db.id, items: [item] })).results[0].status).toBe("committed");
+      expect((await invoke("update_database_rows", { databaseId: db.id, items: [item] })).results[0].status).toBe("replayed");
+      expect((await invoke("update_database_rows", { databaseId: db.id, items: [{ ...item, operationId: randomUUID() }] })).results[0].status).toBe("conflict");
+      const final = await get();
+      expect(final.values.Score).toBe(2);
+      expect(final.fileProperties[fileId].files).toEqual([b, a, unused]);
+      expect((await readRow(row.id, options)).revision).toBe(final.revision);
+      // Simulate a stale or foreign persisted reference, which native writes reject.
+      app.db.$client.prepare("UPDATE pages SET props = ? WHERE id = ?").run(JSON.stringify({ [fileId]: [a, { id: foreign.id, name: "unavailable.txt" }] }), row.id);
+      const unsafe = await get();
+      expect(unsafe.fileProperties[fileId]).toEqual({ name: "Files", files: null });
+      expect(unsafe.values).not.toHaveProperty("Files");
+      expect(JSON.stringify(unsafe)).not.toContain(foreign.id);
+      expect((await readRow(row.id, options)).fileProperties[fileId].files).toBeNull();
+      // The exact row route must not be restricted to the first 1000 rows.
+      const insert = app.db.$client.prepare("INSERT INTO pages (id, workspace_id, parent_id, kind, title, position) VALUES (?, ?, ?, 'row', ?, ?)");
+      app.db.$client.transaction(() => {
+        for (let i = 0; i < 1001; i++) insert.run(randomUUID(), personal, db.id, "Synthetic filler", -2000 + i);
+      })();
+      expect((await readRow(row.id, options)).fileProperties[fileId].files).toBeNull();
+      expect((await readRow(other.id, options)).fileProperties[fileId].files).toEqual([]);
+      // A token scoped to another space must not see the row or its attachments.
+      const outside = await connect(await token([team], true));
+      try {
+        expect((await call(outside, "read_page", { pageId: row.id, ...options })).error).toBe(true);
+        expect((await call(outside, "query_database", { databaseId: db.id, ...options })).error).toBe(true);
+        expect((await call(outside, "download_attachment", { attachmentId: a.id })).error).toBe(true);
+      } finally { await outside.close(); }
+    } finally { await read.close(); await client.close(); }
+  });
+
+  it("uses native exact-row permissions for a row shared independently of its database", async () => {
+    const owner = await connect(await token([team], false));
+    const member = await inviteUser(app, boris, { name: "Synthetic reader", email: "row-reader@example.org", password: "synthetic-password" });
+    const memberId = await member.id();
+    const db = (await call(owner, "create_database", { spaceId: team, title: "Synthetic isolated rows", columns: [{ name: "Files", type: "file" }] })).json();
+    const row = (await call(owner, "add_database_row", { databaseId: db.id, values: {} })).json();
+    const other = (await call(owner, "add_database_row", { databaseId: db.id, values: {} })).json();
+    const a = (await call(owner, "upload_attachment", { pageId: row.id, filename: "shared.txt", mimeType: "text/plain", data: Buffer.from("shared").toString("base64") })).json();
+    expect((await call(owner, "update_database_row", { databaseId: db.id, rowId: row.id, values: { Files: [{ id: a.id, name: a.filename }] } })).error).toBe(false);
+    expect((await boris.put("/api/pages/" + row.id + "/shares", { userId: memberId, role: "viewer" })).statusCode).toBe(200);
+    // Construct a scoped token directly in this isolated fixture: token creation itself requires membership.
+    const bearer = createApiToken(app.db, memberId, { name: "Synthetic scoped reader", workspaceIds: [team], readOnly: true, expiresInDays: null }).token;
+    const client = await connect(bearer);
+    try {
+      const args = { pageId: row.id, includeFileProperties: true, includeRowRevision: true };
+      const result = await call(client, "read_page", args);
+      expect(result.error, result.text).toBe(false);
+      const parsed = JSON.parse(result.text.split("\n\n")[0]!);
+      expect(Object.values(parsed.fileProperties)).toContainEqual({ name: "Files", files: [{ id: a.id, name: a.filename }] });
+      expect(typeof parsed.revision).toBe("string");
+      expect((await call(client, "read_page", { pageId: row.id })).error).toBe(false);
+      expect((await call(client, "read_page", { ...args, pageId: other.id })).error).toBe(true);
+      expect((await call(client, "query_database", { databaseId: db.id, includeFileProperties: true })).error).toBe(true);
+      expect((await call(client, "download_attachment", { attachmentId: a.id })).error).toBe(false);
+      await boris.delete("/api/pages/" + row.id + "/shares/" + memberId);
+      expect((await call(client, "read_page", args)).error).toBe(true);
+      expect((await call(client, "download_attachment", { attachmentId: a.id })).error).toBe(true);
+    } finally { await client.close(); await owner.close(); }
   });
 
   it("rejects invalid attachment inputs and cross-space access", async () => {
