@@ -517,6 +517,107 @@ describe("formula columns", () => {
     expect(data.rows[0].values[count.id]).toEqual({ kind: "text", value: "2 factures, 36 €" });
   });
 
+  it("evaluates nested rollups and native reference identities, and refreshes after source edits", async () => {
+    const entries = await createDb(boris, "Entries");
+    const groups = await createDb(boris, "Groups");
+    const summary = await createDb(boris, "Summary");
+    const score = await addProp(boris, entries.id, "Score", "number");
+    const items = await addProp(boris, groups.id, "Entries", "relation", { databaseId: entries.id });
+    const subtotal = await addProp(boris, groups.id, "Subtotal", "rollup", {
+      relationPropertyId: items.id, targetPropertyId: score.id, rollupFunction: "sum",
+    });
+    const weighted = await addProp(boris, groups.id, "Weighted", "formula", { expression: 'prop("Subtotal") * 2' });
+    const links = await addProp(boris, summary.id, "Groups", "relation", { databaseId: groups.id });
+    const aggregate = await addProp(boris, summary.id, "Aggregate", "rollup", {
+      relationPropertyId: links.id, targetPropertyId: weighted.id, rollupFunction: "sum",
+    });
+    const distinct = await addProp(boris, summary.id, "Distinct", "formula", {
+      expression: 'prop("Groups").map(current.prop("Entries")).flat().unique().length()',
+    });
+    const identities = await addProp(boris, summary.id, "Identities", "formula", {
+      expression: 'prop("Groups").map(current.prop("Entries")).flat().unique().map(id(current))',
+    });
+    const titles = await addProp(boris, summary.id, "Titles", "formula", {
+      expression: 'prop("Groups").map(current.prop("Entries")).flat().unique()',
+    });
+    const derived = await addProp(boris, summary.id, "Derived", "formula", { expression: 'prop("Aggregate") + 1' });
+    const addRow = async (database: DatabaseData, values: Record<string, unknown>) => {
+      const res = await boris.post(`/api/databases/${database.id}/rows`, { values });
+      expect(res.statusCode, res.body).toBe(200);
+      return res.json().row as DatabaseData["rows"][number];
+    };
+    const a = await addRow(entries, { [entries.properties[0].id]: "Same title", [score.id]: 2 });
+    const b = await addRow(entries, { [entries.properties[0].id]: "Same title", [score.id]: 3 });
+    const g1 = await addRow(groups, { [items.id]: [a.id, b.id] });
+    const g2 = await addRow(groups, { [items.id]: [b.id] });
+    const root = await addRow(summary, { [links.id]: [g1.id, g2.id] });
+    const empty = await addRow(summary, {});
+    const rowValues = async (c = boris) => (await getDb(c, summary.id)).rows.find(r => r.id === root.id)!.values;
+    const initial = await boris.get(`/api/databases/${summary.id}`);
+    expect(initial.statusCode).toBe(200);
+    const before = initial.json().database as DatabaseData;
+    const values = before.rows.find(r => r.id === root.id)!.values;
+    expect((await getDb(boris, groups.id)).rows.find(r => r.id === g1.id)!.values[weighted.id]).toEqual({ kind: "number", value: 10 });
+    expect(values[aggregate.id]).toEqual({ kind: "number", value: 16 });
+    expect(values[derived.id]).toEqual({ kind: "number", value: 17 });
+    expect(values[distinct.id]).toEqual({ kind: "number", value: 2 });
+    expect(values[identities.id]).toEqual({ kind: "list", value: [a.id, b.id] });
+    expect(values[titles.id]).toEqual({ kind: "list", value: ["Same title", "Same title"] });
+    expect(Object.keys(before.related).sort()).toEqual([g1.id, g2.id].sort());
+    expect(before.rows.find(r => r.id === empty.id)!.values[aggregate.id]).toEqual({ kind: "number", value: 0 });
+    expect(before.rows.find(r => r.id === empty.id)!.values[distinct.id]).toEqual({ kind: "number", value: 0 });
+
+    const rejected = await boris.post(`/api/databases/${summary.id}/properties`, {
+      name: "Unsupported", type: "rollup",
+      config: { relationPropertyId: links.id, targetPropertyId: subtotal.id, rollupFunction: "sum" },
+    });
+    expect(rejected.statusCode).toBe(400);
+
+    expect((await boris.patch(`/api/databases/${entries.id}/rows/${b.id}`, { values: { [score.id]: 5 } })).statusCode).toBe(200);
+    const refreshed = await boris.request("GET", `/api/databases/${summary.id}`, undefined, { "if-none-match": initial.headers.etag as string });
+    expect(refreshed.statusCode).toBe(200);
+    expect((refreshed.json().database as DatabaseData).rows.find(r => r.id === root.id)!.values[aggregate.id]).toEqual({ kind: "number", value: 24 });
+    const unchanged = await boris.request("GET", `/api/databases/${summary.id}`, undefined, { "if-none-match": refreshed.headers.etag as string });
+    expect(unchanged.statusCode).toBe(304);
+    const exact = await boris.get(`/api/databases/${summary.id}/rows/${root.id}`);
+    expect(exact.json().row.values[aggregate.id]).toEqual({ kind: "number", value: 24 });
+
+    // A denied second hop must not expose titles, IDs, numeric values or a successful rollup.
+    for (const d of [summary, groups]) {
+      expect((await boris.put(`/api/pages/${d.id}/shares`, { userId: await alice.id(), role: "viewer" })).statusCode).toBe(200);
+    }
+    const hidden = await rowValues(alice);
+    expect(hidden[identities.id]).toBeNull();
+    expect(hidden[titles.id]).toBeNull();
+    expect(hidden[aggregate.id]).toBeNull();
+    expect(hidden[derived.id]).toMatchObject({ kind: "error" });
+
+    // A failing input must not be discarded into a partial sum or represented as a valid zero.
+    expect((await boris.patch(`/api/databases/${groups.id}/properties/${weighted.id}`, {
+      config: { expression: 'if(prop("Subtotal") > 5, 1 / 0, prop("Subtotal") * 2)' },
+    })).statusCode).toBe(200);
+    const failed = await rowValues();
+    expect(failed[aggregate.id]).toBeNull();
+    expect(failed[derived.id]).toMatchObject({ kind: "error" });
+    expect((await boris.patch(`/api/databases/${groups.id}/properties/${weighted.id}`, {
+      config: { expression: '"not numeric"' },
+    })).statusCode).toBe(200);
+    expect((await rowValues())[aggregate.id]).toBeNull();
+
+    // A cross-database computed cycle is not a forbidden reciprocal relation.
+    const back = await addProp(boris, groups.id, "Summary", "relation", { databaseId: summary.id });
+    expect((await boris.patch(`/api/databases/${groups.id}/rows/${g1.id}`, { values: { [back.id]: [root.id] } })).statusCode).toBe(200);
+    expect((await boris.patch(`/api/databases/${groups.id}/properties/${weighted.id}`, {
+      config: { expression: 'sum(prop("Summary").map(current.prop("Aggregate")))' },
+    })).statusCode).toBe(200);
+    expect((await rowValues())[aggregate.id]).toBeNull();
+    expect((await getDb(boris, groups.id)).rows.find(r => r.id === g1.id)!.values[weighted.id]).toMatchObject({ kind: "error" });
+    expect((await boris.patch(`/api/databases/${groups.id}/properties/${weighted.id}`, {
+      config: { expression: 'prop("Subtotal") * 2' },
+    })).statusCode).toBe(200);
+    expect((await rowValues())[aggregate.id]).toEqual({ kind: "number", value: 24 });
+  });
+
   it("views: create, duplicate, configure, delete", async () => {
     const d = await createDb(boris);
     const first = d.views[0];
