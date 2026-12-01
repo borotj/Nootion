@@ -1,0 +1,134 @@
+import { randomUUID } from "node:crypto";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { FastifyInstance } from "fastify";
+import type { DatabaseData, DatabaseProperty, DatabaseRow } from "@nootion/shared";
+import { Client, makeApp, setupAdmin } from "./helpers.js";
+import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { writeContent } from "../src/collab.js";
+
+let app: FastifyInstance;
+let admin: Client;
+let local: string;
+let remote: string;
+let base: string;
+
+beforeEach(async () => {
+  app = await makeApp();
+  admin = await setupAdmin(app);
+  local = await admin.personalWorkspace();
+  remote = (await admin.post("/api/workspaces", { name: "Synthetic other space" })).json().workspace.id;
+  base = await app.listen({ port: 0, host: "127.0.0.1" });
+});
+afterEach(async () => { await app.close(); });
+
+async function database(workspaceId = local): Promise<DatabaseData> {
+  const res = await admin.post("/api/databases", { workspaceId, title: "Synthetic database" });
+  expect(res.statusCode, res.body).toBe(200);
+  return res.json().database;
+}
+async function relation(source: DatabaseData, target: DatabaseData): Promise<DatabaseProperty> {
+  const res = await admin.post(`/api/databases/${source.id}/properties`, {
+    name: "Links", type: "relation", config: { databaseId: target.id },
+  });
+  expect(res.statusCode, res.body).toBe(200);
+  return res.json().property;
+}
+async function row(db: DatabaseData, title: string, values: Record<string, unknown> = {}): Promise<DatabaseRow> {
+  const res = await admin.post(`/api/databases/${db.id}/rows`, { title, values });
+  expect(res.statusCode, res.body).toBe(200);
+  return res.json().row;
+}
+async function token(workspaceIds: string[], readOnly = true): Promise<string> {
+  const res = await admin.post("/api/tokens", { name: "Synthetic scoped token", workspaceIds, readOnly, expiresInDays: null });
+  expect(res.statusCode, res.body).toBe(200);
+  return res.json().token;
+}
+const query = (client: Client, source: DatabaseData, input: unknown, bearer?: string) =>
+  client.post(`/api/databases/${source.id}/query`, input, bearer ? { authorization: `Bearer ${bearer}` } : undefined);
+const ids = (res: { json(): { rows: DatabaseRow[] } }) => res.json().rows.map(r => r.id);
+const filter = (propertyId: string, value: unknown, operator = "contains_id") => ({ propertyId, operator, value });
+
+describe("relation identity filters through native REST and MCP", () => {
+  it("uses exact membership across duplicates, title changes, pagination and saved view readback", async () => {
+    const source = await database(), target = await database();
+    const p = await relation(source, target);
+    const a = await row(target, "Same"), b = await row(target, "Same"), c = await row(target, "Unreferenced");
+    const lookalike = await row(target, a.id);
+    const one = await row(source, "One", { [p.id]: [a.id] });
+    const two = await row(source, "Two", { [p.id]: [b.id] });
+    const both = await row(source, "Both", { [p.id]: [b.id, a.id] });
+    const empty = await row(source, "Empty");
+    const other = await row(source, "Other", { [p.id]: [lookalike.id] });
+    const f = filter(p.id, a.id);
+    const first = await query(admin, source, { filters: [f], limit: 1 });
+    expect(first.statusCode, first.body).toBe(200);
+    expect(first.json()).toMatchObject({ total: 2, nextCursor: "1" });
+    expect(ids(first)).toEqual([one.id]);
+    expect(ids(await query(admin, source, { filters: [f], limit: 1, cursor: "1" }))).toEqual([both.id]);
+    expect(ids(await query(admin, source, { filters: [filter(p.id, a.id, "not_contains_id")] }))).toEqual([two.id, empty.id, other.id]);
+    expect(ids(await query(admin, source, { filters: [filter(p.id, c.id, "not_contains_id")] }))).toEqual([one.id, two.id, both.id, empty.id, other.id]);
+    expect(ids(await query(admin, source, { filters: [filter(p.id, a.id, "contains")] }))).toEqual([other.id]);
+
+    const viewId = source.views[0]!.id;
+    const save = await admin.patch(`/api/databases/${source.id}/views/${viewId}`, { config: { filters: [f] } });
+    expect(save.statusCode, save.body).toBe(200);
+    expect((await admin.get(`/api/databases/${source.id}`)).json().database.views[0].config.filters).toEqual([f]);
+    const rename = await admin.patch(`/api/pages/${a.id}`, { title: "Renamed" });
+    expect(rename.statusCode, rename.body).toBe(200);
+    expect(ids(await query(admin, source, { viewId }))).toEqual([one.id, both.id]);
+
+    const client = new McpClient({ name: "synthetic", version: "1.0.0" });
+    try {
+      await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
+        requestInit: { headers: { authorization: `Bearer ${await token([local])}` } },
+      }));
+      for (const args of [{ filters: [{ column: "Links", operator: "contains_id", value: a.id }] }, { viewId }]) {
+        const res = await client.callTool({ name: "query_database", arguments: { databaseId: source.id, ...args } }) as { isError?: boolean; content: { text: string }[] };
+        expect(res.isError ?? false, res.content[0]!.text).toBe(false);
+        const result = JSON.parse(res.content[0]!.text);
+        expect(result.total).toBe(2);
+        expect(result.rows.map((r: DatabaseRow) => r.id)).toEqual([one.id, both.id]);
+      }
+    } finally { await client.close(); }
+  });
+
+  it("rejects malformed, wrong-database, template, trashed and out-of-scope targets without a negative or OR result", async () => {
+    const source = await database(), target = await database(remote);
+    const p = await relation(source, target);
+    const a = await row(target, "Synthetic target");
+    const own = await row(source, "Synthetic source", { [p.id]: [a.id] });
+    const template = (await admin.post(`/api/databases/${target.id}/templates`)).json().template.id;
+    const deleted = await row(target, "Trashed");
+    expect((await admin.delete(`/api/pages/${deleted.id}`)).statusCode).toBe(200);
+    const malformed = [filter(p.id, "title"), filter(p.id, null), filter(p.id, 12), filter(source.properties[0]!.id, a.id)];
+    for (const f of malformed) expect((await query(admin, source, { filters: [f] })).statusCode).toBe(400);
+    const known = filter(p.id, a.id, "not_contains_id");
+    const viewId = source.views[0]!.id;
+    expect((await admin.patch(`/api/databases/${source.id}/views/${viewId}`, { config: { filters: [known] } })).statusCode).toBe(200);
+    const bearer = await token([local]);
+    const scoped = new Client(app);
+    const always = filter(source.properties[0]!.id, "impossible", "is_not");
+    const unavailable = [];
+    for (const id of [own.id, template, deleted.id, randomUUID()]) {
+      const res = await query(admin, source, { filters: [always, filter(p.id, id, "not_contains_id")], filterMode: "or" });
+      expect(res.statusCode, res.body).toBe(400);
+      unavailable.push(res.json());
+    }
+    const scopedRes = await query(scoped, source, { filters: [known] }, bearer);
+    expect(scopedRes.statusCode, scopedRes.body).toBe(400);
+    for (const err of unavailable) expect(err).toEqual(scopedRes.json());
+    const scopedSaved = await query(scoped, source, { viewId }, bearer);
+    expect(scopedSaved.statusCode).toBe(400);
+    const discovered = await scoped.request("GET", `/api/databases/${source.id}`, undefined, { authorization: `Bearer ${bearer}` });
+    expect(discovered.statusCode).toBe(200);
+    expect(discovered.body).not.toContain(a.id);
+    expect((await admin.get(`/api/databases/${source.id}`)).json().database.views[0].config.filters).toEqual([known]);
+    expect((await admin.patch(`/api/databases/${source.id}/views/${viewId}`, { config: { filters: [filter(p.id, null)] } })).statusCode).toBe(400);
+
+    const host = await admin.createPage(remote, "Synthetic host");
+    await writeContent(app.collab, app.db, host, { type: "doc", content: [{ type: "databaseBlock", attrs: { pageId: source.id, linked: true, linkId: "synthetic-linked" } }] });
+    const localView = (await admin.get(`/api/databases/${source.id}?page=${host}&block=synthetic-linked`)).json().database.views[0].id;
+    expect((await query(scoped, source, { viewId: localView }, bearer)).statusCode).toBe(404);
+  });
+});
