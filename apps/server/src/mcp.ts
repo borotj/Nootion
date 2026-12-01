@@ -6,6 +6,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { OPTION_COLORS, SEARCH_KINDS, VIEW_TYPES, propertyConfigSchema, type DatabaseRow, type DatabaseViewInfo, uniqueIdText, type PropertyConfig, type PropertyType, type CellValue, type DatabaseProperty, type RelatedRow, type WorkspaceSummary } from "@nootion/shared";
 import { findTokenUser, type TokenScope } from "./api-tokens.js";
+import type { FilePropertyReadback } from "./databases.js";
 import { viewSettings, viewSettingsError } from "./view-settings.js";
 import { linkedCreate, linkedAdd, linkedUpdate } from "./linked-view-contract.js";
 import { widgetCreate, widgetUpdate } from "./dashboard-widget-contract.js";
@@ -51,7 +52,7 @@ const text = (value: string): CallToolResult => ({ content: [{ type: "text", tex
 const json = (value: unknown): CallToolResult => text(JSON.stringify(value, null, 1));
 
 /** Cell values keyed by column name, with option, people and row names instead of ids. */
-function readable(properties: DatabaseProperty[], values: Record<string, CellValue>, people: Record<string, string>, related: Record<string, RelatedRow>) {
+function readable(properties: DatabaseProperty[], values: Record<string, CellValue>, people: Record<string, string>, related: Record<string, RelatedRow>, fileProperties?: FilePropertyReadback) {
   const out: Record<string, unknown> = {};
   for (const p of properties) {
     const v = values[p.id];
@@ -76,9 +77,13 @@ function readable(properties: DatabaseProperty[], values: Record<string, CellVal
       case "relation":
         out[p.name] = (v as string[]).map((id) => ({ id, title: related[id]?.title ?? null }));
         break;
-      case "file":
-        out[p.name] = (v as { name: string }[]).map((f) => f.name);
+      case "file": {
+        // In opt-in mode, do not repeat unverified names from a stale or inaccessible cell.
+        const files = fileProperties?.[p.id]?.files;
+        if (fileProperties === undefined) out[p.name] = (v as { name: string }[]).map((f) => f.name);
+        else if (files) out[p.name] = files.map(f => f.name);
         break;
+      }
       default:
         out[p.name] = v;
     }
@@ -94,12 +99,24 @@ interface DatabaseAnswer {
 }
 interface QueryAnswer {
   properties: DatabaseProperty[];
-  rows: { id: string; title: string; values: Record<string, CellValue>; createdAt: string; updatedAt: string; revision?: string }[];
+  rows: { id: string; title: string; values: Record<string, CellValue>; createdAt: string; updatedAt: string; revision?: string; fileProperties?: FilePropertyReadback }[];
   total: number;
   nextCursor: string | null;
   people: Record<string, string>;
   related: Record<string, RelatedRow>;
 }
+
+interface ExactRowAnswer {
+  properties: DatabaseProperty[];
+  row: DatabaseRow;
+  people: Record<string, string>;
+  related: Record<string, RelatedRow>;
+  fileProperties?: FilePropertyReadback;
+  revision?: string;
+}
+
+const includeFileProperties = z.boolean().optional().describe("Return exact ordered file membership by native property ID, including empty cells; null means membership is not safe to reuse.");
+const includeRowRevision = z.boolean().optional().describe("Return an opaque revision for guarded bulk updates; omit to preserve the default projection.");
 
 const id = (what: string) => z.string().min(1).describe(`The ${what}'s id.`);
 const markdown = z.string().max(2_000_000).describe("Content in Markdown: headings, lists, to-dos (- [ ]), quotes, code, tables, links, images.");
@@ -322,13 +339,13 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
       title: "Read a page",
       description:
         "A page's title, place and content as Markdown. For a database row, also its cell values. For a database, use get_database and query_database.",
-      inputSchema: { pageId: id("page") },
+      inputSchema: { pageId: id("page"), includeFileProperties, includeRowRevision },
       annotations: read,
     },
-    async ({ pageId }) => {
+    async ({ pageId, includeFileProperties: files, includeRowRevision: revision }) => {
       const pid = encodeURIComponent(pageId);
       const { page } = await call<{
-        page: { id: string; kind: string; title: string; parentId: string | null; breadcrumb: { title: string }[]; updatedAt: string };
+        page: { id: string; kind: string; title: string; parentId: string | null; breadcrumb: { title: string }[]; updatedAt: string; template: boolean };
       }>("GET", `/pages/${pid}`);
       if (page.kind === "database") return text(`"${page.title}" is a database: use get_database and query_database with id ${page.id}.`);
       const content = await call<{ markdown: string }>("GET", `/pages/${pid}/content`);
@@ -340,10 +357,15 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
         updatedAt: page.updatedAt,
       };
       if (page.kind === "row" && page.parentId) {
-        const db = await call<QueryAnswer>("POST", `/databases/${encodeURIComponent(page.parentId)}/query`, { limit: 1000 });
-        const row = db.rows.find((r) => r.id === page.id);
         head.databaseId = page.parentId;
-        if (row) head.values = readable(db.properties, row.values, db.people, db.related);
+        // Row templates are not database members; preserve their historical page-only projection.
+        if (!page.template) {
+          const query = [files ? "includeFileProperties=true" : "", revision ? "includeRowRevision=true" : ""].filter(Boolean).join("&");
+          const db = await call<ExactRowAnswer>("GET", `/databases/${encodeURIComponent(page.parentId)}/rows/${pid}${query ? "?" + query : ""}`);
+          head.values = readable(db.properties, db.row.values, db.people, db.related, files ? db.fileProperties ?? {} : undefined);
+          if (files) head.fileProperties = db.fileProperties ?? {};
+          if (revision && db.revision) head.revision = db.revision;
+        }
       }
       return text(`${JSON.stringify(head, null, 1)}\n\n${content.markdown}`);
     },
@@ -403,11 +425,12 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
         viewId: z.string().optional().describe("Use a view's filters and sorts instead."),
         limit: z.number().int().min(1).max(200).optional(),
         cursor: z.string().optional(),
-        includeRowRevision: z.boolean().optional().describe("Return an opaque revision for guarded bulk updates; omit to preserve the default projection."),
+        includeRowRevision,
+        includeFileProperties,
       },
       annotations: read,
     },
-    async ({ databaseId, filters, filterMode, sorts, viewId, limit, cursor, includeRowRevision }) => {
+    async ({ databaseId, filters, filterMode, sorts, viewId, limit, cursor, includeRowRevision, includeFileProperties }) => {
       const res = await call<QueryAnswer>("POST", `/databases/${encodeURIComponent(databaseId)}/query`, {
         ...(filters ? { filters: filters.map((f) => ({ propertyId: f.column, operator: f.operator, value: f.value ?? null })) } : {}),
         ...(filterMode ? { filterMode } : {}),
@@ -416,11 +439,12 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
         limit: limit ?? 50,
         ...(cursor ? { cursor } : {}),
         ...(includeRowRevision ? { includeRowRevision: true } : {}),
+        ...(includeFileProperties ? { includeFileProperties: true } : {}),
       });
       return json({
         total: res.total,
         nextCursor: res.nextCursor,
-        rows: res.rows.map((r) => ({ id: r.id, title: r.title, values: readable(res.properties, r.values, res.people, res.related), updatedAt: r.updatedAt, ...(includeRowRevision && r.revision ? { revision: r.revision } : {}) })),
+        rows: res.rows.map((r) => ({ id: r.id, title: r.title, values: readable(res.properties, r.values, res.people, res.related, includeFileProperties ? r.fileProperties ?? {} : undefined), updatedAt: r.updatedAt, ...(includeRowRevision && r.revision ? { revision: r.revision } : {}), ...(includeFileProperties ? { fileProperties: r.fileProperties ?? {} } : {}) })),
       });
     },
   );

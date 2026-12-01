@@ -183,6 +183,25 @@ Operators, by column type:
 | relation, file | `contains`, `not_contains` | text found in a linked row's title or a file's name |
 | all | `is_empty`, `is_not_empty` | none |
 
+### Downstream file property readback
+
+`POST /api/databases/:id/query` accepts optional `includeFileProperties: true`.
+For each authorized returned row it adds `fileProperties`, keyed by native
+file property ID, with `{ name, files }`. Each complete ordered array contains
+only `{ id, name }` pairs from the stored cell whose attachments belong to that
+row; empty cells are `[]`. Native file value validation (at most 50 entries,
+UUIDs and 255-character names) also applies. Invalid or unavailable membership
+is `null` for the entire affected cell. This opt-in projection does not replace existing native
+row values, expose upload inventory or change default REST responses.
+
+`GET /api/databases/:id/rows/:rowId` is the existing exact row read, requiring
+viewer permission on the row, not necessarily its database. It accepts optional
+query parameters `includeFileProperties=true` and `includeRowRevision=true`
+to add the same file projection and the existing opaque guarded-update revision
+(the latter for actual rows, not templates). Both use the original scoped
+bearer and native permissions. See the [MCP reference](MCP.md#downstream-lossless-file-property-readback).
+No schema migration is required.
+
 ### Downstream bulk row receipts
 
 The two MCP bulk tools call existing `POST /api/databases/:id/rows` and

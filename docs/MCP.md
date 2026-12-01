@@ -8,6 +8,7 @@ search, read and write your pages and databases, as you, within the spaces you c
 - [What an agent can do](#what-an-agent-can-do)
   - [database schema tools](#downstream-database-schema-tools)
   - [bounded bulk row operations](#downstream-bounded-bulk-row-operations)
+  - [lossless file property readback](#downstream-lossless-file-property-readback)
   - [attachment transfer](#downstream-attachment-transfer)
   - [views and charts](#downstream-views-and-charts)
   - [linked database views](#downstream-linked-database-views)
@@ -127,14 +128,14 @@ transaction or rollback. The result is a historical receipt, not a current row r
 | not_attempted | No native mutation was started for this entry; retain the same key and retry within the budget/rate limits. |
 
 `query_database(includeRowRevision: true)` adds `revision` to authorized rows without altering the default read
-projection. The guard hashes native row identity, stored editable state, lock and schema; comparison and patch share
+projection; `read_page(includeRowRevision: true)` can obtain the same guard for an exact row. The guard hashes native row identity, stored editable state, lock and schema; comparison and patch share
 one SQLite transaction. It detects different stored values even when timestamps match. It is not a revision of
 related rows, external effects or all document history; ABA and indirect changes may not be detected. Reciprocal updates
 can invalidate later guards. `historicalRevision` is the snapshot at the previous native completion boundary, not a
 fresh query revision. A row shared individually can still be updated under native row-editor permissions without a
-database-wide editor role; if the caller cannot query the parent, this tool does not confer that read access.
-Use an explicitly authorized unconditional patch where an independent fresh guard is unavailable; the existing
-single-row tools are unchanged.
+database-wide editor role; if the caller cannot query the parent, use the authorized exact `read_page` to obtain
+a fresh guard. This does not confer database-wide read access. Use an explicitly authorized unconditional patch
+only where an independent fresh guard is unavailable; the existing single-row write tools are unchanged.
 
 The durable receipt key is scoped to authenticated user and database, not to an expiring access token. Replays
 recheck current native permissions and relation access; inaccessible, moved or trashed rows cannot be recovered
@@ -203,6 +204,55 @@ a fresh operation UUID and the newly read revision. If another confirmed item ne
 change, omit it from that patch. Verify the resulting data with a bounded query rather than
 mandatory per-item readback. This example does not bypass token scope, request limits, or the
 need for separate authorization to write the database.
+
+### Downstream lossless file property readback
+
+Both `read_page` (database rows) and `query_database` accept optional
+`includeFileProperties: true`. The usual `values` projection remains name-based;
+a new `fileProperties` object is keyed by native property ID, with each file
+property's name and ordered native membership. For example:
+
+```json
+{
+  "fileProperties": {
+    "<file-property-id>": {
+      "name": "Documents",
+      "files": [
+        {"id": "<first-attachment-id>", "name": "same.txt"},
+        {"id": "<second-attachment-id>", "name": "same.txt"}
+      ]
+    },
+    "<empty-property-id>": {"name": "Other", "files": []}
+  }
+}
+```
+
+Names are the stored cell display names, not an identity lookup. Unassociated uploads
+are absent; IDs are checked against native attachment ownership by that row. Empty
+cells are explicit arrays. A stale, malformed or foreign reference makes that whole
+cell `files: null`; no partial list or unverified filename is returned for that cell
+in opt-in mode. Never treat null as empty or use it to replace a property. Omission
+or false preserves the historical filename-only projection (empty values omitted).
+Only actual file properties are included, not rollups, covers or page content.
+The native limits of 50 entries per file cell, UUID attachment IDs and 255-character
+display names apply to complete arrays; there is no truncation. This verifies
+metadata ownership, not the availability or integrity of attachment bytes.
+
+To append a file, read the cell, retain its ordered IDs and names, upload separately,
+and pass the complete intended array using the native property ID in
+`update_database_row` or `update_database_rows`. After an uncertain response,
+read the cell again and compare actual membership; do not infer identity from names.
+When using guarded bulk updates, request `includeRowRevision: true` together with
+`includeFileProperties: true` and use the fresh revision and a distinct operation UUID.
+The existing receipt/retry contract remains unchanged.
+
+`read_page` reads row values through the exact native row route instead of scanning
+a parent database listing (formerly limited to 1000 rows). It works for a row
+individually shared within the token's allowed spaces even without database access.
+It now also accepts optional `includeRowRevision: true` for such exact guarded
+reconciliation. Plain pages and row templates keep their page-only projection.
+Query pagination and the existing 200-row MCP limit are unchanged. No new tool,
+permission boundary, migration, file transfer or general projection framework.
 
 ### Downstream attachment transfer
 
