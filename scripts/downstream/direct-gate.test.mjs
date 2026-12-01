@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import { repository, image, scope, expiry, riskHash, legacyRevocations, ciWorkflow, reviewWorkflow, promotionWorkflow,
   mergeMarker, approvalMarker, revokeMarker, checkDirectControl, checkHistory, checkMerge, checkRun, checkDescriptor, selectArtifact,
   approvalPayload, checkApproval, checkEvent, checkLoadedImage, checkFreshScan, makeManifest, smallLimit, predicateType, checkBuildStatements, checkPromotionStatements } from './direct-gate.mjs';
+import { preflightMerge } from './direct-merge-preflight.mjs';
 import { directPrepareRequest, candidateRequest } from './candidate-policy.mjs';
 import { checkControl } from './candidate-v2-gate.mjs';
 import { checkPublicDirect } from './verify-candidate-direct.mjs';
@@ -62,6 +63,50 @@ test('exact elevated merge needs reviewed parents/tree and completed full PR CI'
   assert.deepEqual(checkMerge(args),descriptor.merge);
   for(const delta of [{parents:[head,base]},{tree:base},{comments:[]},{comments:[c,c]},{comments:[{...c,updated_at:p.merged_at}]},{pr:{...p,merged_by:{id:5,login:'other'}}},{jobs:jobs(['test','pr-gate'])},{run:{...args.run,run_attempt:2}},{run:{...args.run,conclusion:'failure'}}])assert.throws(()=>checkMerge({...args,...delta}));
 });
+
+test('read-only premerge preflight generates raw JSON and reuses exact decision evidence',()=>{
+  const expected={pr:58,base,head,tree,evidence_run:90,evidence_attempt:1};
+  const d={action:'merge-direct',...expected};
+  const p={number:58,state:'open',draft:false,merged:false,mergeable:true,merge_commit_sha:source,
+    base:{ref:'develop',sha:base,repo:{full_name:repository}},head:{sha:head}};
+  const c=comment(mergeMarker,d,{id:700,created_at:'2026-12-01T08:20:00Z',updated_at:'2026-12-01T08:20:00Z'});
+  const api={owner:()=>owner,head:()=>base,pr:()=>p,commit:revision=>revision===head
+    ?{sha:head,tree:{sha:tree}}:{sha:source,tree:{sha:tree},parents:[{sha:base},{sha:head}]},
+    issueComments:()=>[c],run:()=>run(90,ciWorkflow,'pull_request',{head_sha:head,updated_at:'2026-12-01T08:00:00Z'}),
+    jobs:()=>jobs(['test','container','pr-classify','pr-fast-shadow','pr-gate'])};
+  const generated=preflightMerge({...api,issueComments:()=>[]},expected,{now});
+  assert.equal(generated,mergeMarker+'\n'+JSON.stringify(d));
+  assert.deepEqual(JSON.parse(generated.slice(mergeMarker.length)),d);
+  assert.deepEqual(preflightMerge(api,expected,{decisionId:700,now}),descriptor.merge);
+  // Generation is not approval; a previously recorded exact decision must be checked, not duplicated.
+  assert.throws(()=>preflightMerge(api,expected,{now}));
+  for(const delta of [
+    {issueComments:()=>[]},
+    {issueComments:()=>[{...c,body:mergeMarker+'\n\x60\x60\x60json\n'+JSON.stringify(d)+'\n\x60\x60\x60'}]},
+    {issueComments:()=>[{...c,updated_at:'2026-12-01T08:21:00Z'}]},
+    {issueComments:()=>[c,{...c,id:701}]},
+    {issueComments:()=>[{...c,user:{...owner,id:999}}]},
+    {issueComments:()=>[comment(mergeMarker,{...d,tree:base},{id:700})]},
+    {issueComments:()=>[comment(mergeMarker,{...d,extra:true},{id:700})]},
+    {issueComments:()=>[{...c,created_at:'2026-12-01T07:59:00Z',updated_at:'2026-12-01T07:59:00Z'}]},
+    {issueComments:()=>[{...c,created_at:'2026-12-01T10:01:00Z',updated_at:'2026-12-01T10:01:00Z'}]},
+    {head:()=>upstream},
+    {pr:()=>({...p,head:{sha:upstream}})},
+    {pr:()=>({...p,mergeable:null})},
+    {pr:()=>({...p,state:'closed'})},
+    {commit:revision=>({...api.commit(revision),tree:{sha:base}})},
+    {commit:revision=>revision===head?api.commit(revision):{...api.commit(revision),parents:[{sha:upstream},{sha:head}]}},
+    {run:()=>({...api.run(),run_attempt:2})},
+    {run:()=>({...api.run(),conclusion:'failure'})},
+    {jobs:()=>jobs(['test','container','pr-gate'])},
+  ])assert.throws(()=>preflightMerge({...api,...delta},expected,{decisionId:700,now}));
+  assert.throws(()=>preflightMerge(api,expected,{decisionId:701,now}));
+  let reads=0;
+  assert.throws(()=>preflightMerge({...api,head:()=>++reads===1?base:upstream},expected,{decisionId:700,now}),/changed|current/i);
+  let prReads=0;
+  assert.throws(()=>preflightMerge({...api,pr:()=>++prReads===1?p:{...p,head:{sha:upstream}}},expected,{decisionId:700,now}));
+});
+
 test('run evidence must bind exact source, workflow, owner, attempt and required checks',()=>{
   const args={run:run(101,ciWorkflow,'push'),jobs:jobs(['test','container','direct-prepare'],['v2-gate','publish','announce']),source,owner,runId:101,attempt:1,workflow:ciWorkflow,event:['push','workflow_dispatch'],required:['test','container','direct-prepare'],skipped:['v2-gate','publish','announce']};
   assert.doesNotThrow(()=>checkRun(args));

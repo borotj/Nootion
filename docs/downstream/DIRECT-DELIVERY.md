@@ -15,6 +15,20 @@ Refs #6, #2, #41 and #53. [Approved design](https://github.com/borotj/Nootion/is
 
    The verifier never fetches executable code from a manifest or deploys. Old schema-1/2 verifiers reject schema 3. No handoff before a real successful independent consumer verification.
 
+## Read-only merge preflight
+
+Use the helper from an independently trusted, reviewed checkout, never from unreviewed PR code. After independent review and exact green CI, generate the raw decision body:
+
+    GH_TOKEN=<read-only-token> node scripts/downstream/direct-merge-preflight.mjs generate PR BASE HEAD TREE CI_RUN CI_ATTEMPT
+
+Generation is not approval. After explicit owner authorization, record that exact output as an unedited owner comment on the PR. The marker must be followed by raw JSON only (no Markdown fences, prose, or extra fields). Read back the live comment by its GitHub ID and run immediately before a history-preserving merge:
+
+    GH_TOKEN=<read-only-token> node scripts/downstream/direct-merge-preflight.mjs check PR BASE HEAD TREE CI_RUN CI_ATTEMPT DECISION_ID
+
+The helper uses the shared strict decision parser and evidence checks, current develop and open PR metadata, exact Git head tree and GitHub's prospective merge parents/tree. It rejects missing, stale, malformed, edited, ambiguous or mismatched evidence and non-successful required checks. A missing or asynchronously changing merge preview stops; re-read rather than guess. Check the exact returned decision ID and merge with the expected head SHA; verify actual parents/tree afterward. The read-only check cannot lock GitHub refs or replace owner approval, branch protection, postmerge chronology, or publication gates. A changed ref or decision requires reconciliation, not automatic retry or a rewritten authorization.
+
+When introducing the helper itself, independently review its code and verify the original protected parser and exact decision/evidence rules before merging; the existing postmerge verifier remains authoritative. Never repair a malformed historical decision by editing or backdating it. Preserve failed evidence. Recovery through a genuinely corrected new source requires explicit owner reconciliation and independent review of the entire cumulative delta from the last accepted source, exact new premerge approval, and fresh preparation and review; the old unsigned archive is not an eligible candidate. This is not permission for an empty recovery PR or retrospective approval.
+
 ## Permissions and recovery
 
 Preparation PR jobs never publish; only the integrated descriptor job needs narrowly scoped id-token/attestations write, not packages or contents write. Independent review is read-only. Promotion validation is read-only; registry/attestation and release writes are separated. Reuse the existing downstream-candidate environment; no new secrets, PATs, branch administration or deployment credentials. The protected current source, exact owner review and actual evidence, not an event name or an artifact's existence, are authority. Event strings are data, never shell commands.
