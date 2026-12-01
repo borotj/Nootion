@@ -110,7 +110,7 @@ test('a later package in the repository cannot replace reviewed bytes; fresh rel
 });
 test('elevated source can produce v3 promotion manifest without a later ordinary integration',()=>{
   const m=makeManifest({payload,decisionId:900,registryDigest:dg('5'),publicationRun:103,publicationAttempt:1,freshScan:ref(5,'5')},now);
-  assert.equal(m.schema_version,3);assert.equal(m.source_sha,source);assert.equal(m.approval.descriptor.merge.pr,58);
+  assert.equal(m.schema_version,3);assert.equal(m.image,image);assert.equal(m.source_sha,source);assert.equal(m.approval.descriptor.merge.pr,58);
   const bytes=Buffer.from(JSON.stringify(m)),tag='candidate-'+source;
   const release={draft:false,prerelease:true,tag_name:tag,target_commitish:source,assets:[{id:100,name:'candidate.json',state:'uploaded',size:bytes.length,digest:'sha256:'+createHash('sha256').update(bytes).digest('hex'),browser_download_url:'https://github.com/'+repository+'/releases/download/'+tag+'/candidate.json'}]};
   const args={release,tagRef:{ref:'refs/tags/'+tag,object:{type:'commit',sha:source}},assetBytes:bytes,manifest:m};
