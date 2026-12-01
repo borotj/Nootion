@@ -19,6 +19,8 @@ import {
   type PropertyType,
   applyView,
   isRelationIdentityOperator,
+  assertRelationIdentityFilters,
+  RelationIdentityFilterError,
   viewFilterSchema,
   viewSortSchema,
   hasOptions,
@@ -319,7 +321,15 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
     const relationIdentityTargets = requireRelationIdentityTargets(db, properties, effective, canRead);
     const all = listRowPages(db, page.id).map((r) => toRow(r, properties));
     const unavailable = () => new HttpError(400, "unavailable_relation_reference", "Relation filter reference unavailable.");
-    if (relationIdentityTargets && all.some(row => !canRead(row.id))) throw unavailable();
+    if (relationIdentityTargets) {
+      if (all.some(row => !canRead(row.id))) throw unavailable();
+      try {
+        assertRelationIdentityFilters({ properties, rows: all, people: {}, related: {}, rollupTargets: {}, relationIdentityTargets }, effective);
+      } catch (error) {
+        if (error instanceof RelationIdentityFilterError) throw new HttpError(400, error.code, error.message);
+        throw error;
+      }
+    }
     const { related, rollupTargets } = enrichRows(db, properties, all, canRead);
     if (relationIdentityTargets && Object.keys(related).some(id => !canRead(id))) throw unavailable();
     const people = collectPeople(db, properties, all, rollupTargets);
