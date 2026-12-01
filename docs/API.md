@@ -220,14 +220,32 @@ values and optional Markdown; update accepts only values and the guard. Opted-in
 `POST /api/databases/:id/query` accepts optional `includeRowRevision: true`, with per-row opaque revision.
 See [MCP contract](MCP.md#downstream-bounded-bulk-row-operations) for recovery, limits and authorization.
 
-Migration `0051_bulk_row_receipts` is additive. Back up the entire native data directory consistently before an
-authorized upgrade, including the SQLite database with its WAL safely checkpointed or via SQLite's online backup
-and the attachment store; verify restoration on an isolated fixture. The receipt table must travel with the
-database, not be pruned or copied independently. A restore to a pre-operation snapshot loses later receipt
-history and cannot guarantee deduplication across that boundary. An application rollback to a version without
-the bulk contract leaves the additive table in place but cannot honor its receipt or revision semantics;
-disable bulk clients and reconcile outstanding keys before rollback/re-upgrade. Do not remove the table to
-recover capacity. No automatic migration or deployment of consumer instances is authorized by this change.
+V2 positive discovery: `GET /api/databases?includeBulkContract=true` returns the unchanged authorized database
+array plus the typed bulkContract object documented in MCP.md, with Cache-Control no-store. No conditional or
+cached capability authorization. `POST /api/databases/:id/bulk-operation-ids` accepts strictly bounded
+`{targets:[{kind:"create"}|{kind:"update",rowId}]}` and returns ordered nonrenewable IDs, version and advisory
+expiresInMs. Write token and current native database/row editor required; no row/reservation created.
+Both existing bulk write routes accept canonical V2 IDs or normalized retained UUIDs. Absent legacy, retired,
+wrong-scope/invalid ID or closed admission => typed 409; malformed encoding => 400. Existing receipts retain
+the native authorization, digest and result contract.
+
+`GET /api/databases/:id/bulk-receipt-capacity` returns only the caller's principal/database counts with current
+database viewer access (no expansion for row-only shares). Counts and available are advisory scoped estimates;
+the instance cap may also refuse admission. Native administrative session only (no API/OAuth tokens):
+`GET /api/admin/bulk-receipts` returns aggregate instance counts; `POST /api/admin/bulk-receipts/compact`
+with `{confirm:true}` executes at most one audited 250-row batch when explicitly enabled;
+`POST /api/admin/bulk-receipts/close-unknown` accepts one exact user/database/operation reference, reason
+(outcome_unverifiable or partial_effects_reconciled), bounded evidenceRef, acknowledgeUnknownEffects:true
+and priorExecutorStopped:true. Requires current native editor access to relevant evidence and a prior stopped
+boot; no automatic closure, no row mutation or external effect, no admin MCP tool.
+
+Migrations 0051 and 0052 are additive. Existing UUID receipts survive, and their terminal retention starts
+conservatively at migration initialization. **New absent UUIDs are refused irreversibly after transition.**
+Back up SQLite and attachments consistently; no independent receipt import/pruning. Do not start an old
+admission-capable binary after cutover, even after restoring an older snapshot; block all old bulk mutation paths.
+See [receipt lifecycle and recovery](downstream/RECEIPT-LIFECYCLE.md) for the mandatory external launch
+record, offline hold, conservative restore retention and qualified integration procedure. No restore or cutover
+authority follows from this contract.
 
 ## Files
 
