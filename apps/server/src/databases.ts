@@ -552,11 +552,17 @@ export function enrichRows(db: DbLike, properties: DatabaseProperty[], rows: Dat
       };
     },
   });
+  const propertyNames = new Map<DatabaseProperty[], Map<string, DatabaseProperty>>();
   const readProperty = (data: RelatedRowData, name: string, hops: number, state: CalculationState): FValue => {
-    const p = data.properties.find(x => x.name === name);
+    let byName = propertyNames.get(data.properties);
+    if (!byName) {
+      byName = new Map(data.properties.map(p => [p.name, p]));
+      propertyNames.set(data.properties, byName);
+    }
+    const p = byName.get(name);
     if (!p) throw new FormulaError(t("formula.error.unknownColumn", { name }));
-    if (p.type === "title") return data.row.title || null;
-    return toFormulaValue(p, readCell(data, p, hops, state), context(data, hops, state));
+    const value = readCell(data, p, hops, state);
+    return p.type === "title" ? data.row.title || null : toFormulaValue(p, value, context(data, hops, state));
   };
   const readCell = (data: RelatedRowData, p: DatabaseProperty, hops: number, state: CalculationState): CellValue => {
     spend(state);

@@ -2,11 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import type { DatabaseData, DatabaseProperty } from "@nootion/shared";
 import { eq } from "drizzle-orm";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { buildApp } from "../src/app.js";
-import { openDb } from "../src/db/index.js";
+import { enrichRows } from "../src/databases.js";
 import { pages } from "../src/db/schema.js";
 import { Client, inviteUser, makeApp, setupAdmin } from "./helpers.js";
 
@@ -632,34 +628,34 @@ describe("formula columns", () => {
     })).statusCode).toBe(200);
     expect((await rowValues())[bounded.id]).toMatchObject({ kind: "error" });
 
-    // Computed values are projections, not persisted cells. Reopen a SQLite snapshot
-    // in a fresh server and verify the same calculation with the original session.
+    // Computed values remain projections, not persisted cells. The shared browser
+    // smoke test covers the actual server restart and visible recalculation.
     const raw = app.db.select({ props: pages.props }).from(pages).where(eq(pages.id, root.id)).get()!;
     expect(raw.props).not.toHaveProperty(aggregate.id);
     expect(raw.props).not.toHaveProperty(identities.id);
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nootion-calculations-"));
-    const filename = path.join(dir, "snapshot.sqlite");
-    try {
-      await app.db.$client.backup(filename);
-      const db = openDb(filename);
-      try {
-        const restarted = await buildApp({ db, config: app.config });
-        try {
-          const client = new Client(restarted);
-          client.cookie = boris.cookie;
-          const after = await rowValues(client);
-          expect(after[aggregate.id]).toEqual({ kind: "number", value: 24 });
-          expect(after[identities.id]).toEqual({ kind: "list", value: [a.id, b.id] });
-          expect(after[bounded.id]).toMatchObject({ kind: "error" });
-        } finally {
-          await restarted.close();
-        }
-      } finally {
-        db.$client.close();
-      }
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
+
+    // Check recursion and work limits on one in-memory row, without creating
+    // a large database, adding sleeps or timing-dependent assertions.
+    const chain: DatabaseProperty[] = Array.from({ length: 33 }, (_, i) => ({
+      id: `chain-${i}`, name: `Chain ${i}`, type: "formula", position: i,
+      config: { expression: i === 32 ? "1" : `prop("Chain ${i + 1}")` },
+    }));
+    const nestedReads = (depth: number) => {
+      let expression = 'prop("Score")';
+      for (let i = 0; i < depth; i++) expression = `sum(map([0,1,2,3,4,5,6,7,8,9], ${expression}))`;
+      return expression;
+    };
+    const limits: DatabaseProperty[] = [
+      { id: "score", name: "Score", type: "number", position: 33, config: {} },
+      { id: "within", name: "Within", type: "formula", position: 34, config: { expression: nestedReads(4) } },
+      { id: "over", name: "Over", type: "formula", position: 35, config: { expression: nestedReads(5) } },
+    ];
+    const boundedRow: DatabaseData["rows"][number] = { ...root, values: { score: 1 } };
+    enrichRows(app.db, [...chain, ...limits], [boundedRow], () => true);
+    expect(boundedRow.values["chain-0"]).toMatchObject({ kind: "error" });
+    expect(boundedRow.values["chain-1"]).toEqual({ kind: "number", value: 1 });
+    expect(boundedRow.values.within).toEqual({ kind: "number", value: 10_000 });
+    expect(boundedRow.values.over).toMatchObject({ kind: "error" });
   });
 
   it("views: create, duplicate, configure, delete", async () => {
