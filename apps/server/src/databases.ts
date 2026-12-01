@@ -365,6 +365,13 @@ export function loadDatabase(db: Db, page: PageMeta, role: PageRole, canRead: Ca
 /** Formulas that read the clock give another result as time passes. */
 const READS_CLOCK = /\b(now|today)\s*\(/i;
 
+// Bound the new multi-hop calculation work independently of the expression language.
+// These limits apply to one computed cell, not to the number of rows in a database.
+const MAX_RELATION_HOPS = 8;
+const MAX_CALC_DEPTH = 32;
+const MAX_CALC_WORK = 100_000;
+const MAX_VERSION_DATABASES = 128;
+
 /**
  * A short tag that changes whenever what loadDatabase answers may change: the database, its columns, views, rows and
  * row templates, the databases its relations read, the names of people, the reader's access and language. Computed
@@ -373,11 +380,13 @@ const READS_CLOCK = /\b(now|today)\s*\(/i;
  */
 export function databaseVersion(db: DbLike, page: Pick<PageMeta, "id">, role: PageRole, canRead: CanRead): string {
   const parts: unknown[] = [role, currentLocale()];
-  const seen = new Set<string>();
+  const seen = new Set<string>([page.id]);
+  const pending = [{ id: page.id, depth: 0 }];
   let clock = false;
-  const visit = (databaseId: string, depth: number) => {
-    if (seen.has(databaseId)) return;
-    seen.add(databaseId);
+  let nested = false;
+  let overflow = false;
+  // Breadth first, so a database reached through a shorter path is not hidden by a longer one.
+  for (const { id: databaseId, depth } of pending) {
     parts.push(
       databaseId,
       db.get(sql`select sync_clock, updated_at, default_template_id, deleted_at, locked from pages where id = ${databaseId}`),
@@ -387,17 +396,24 @@ export function databaseVersion(db: DbLike, page: Pick<PageMeta, "id">, role: Pa
     );
     const props = listProperties(db, databaseId);
     parts.push(props);
+    if (depth === 0) nested = props.some(p => p.type === "formula" || p.type === "rollup");
     for (const p of props) {
       if (p.type === "formula" && READS_CLOCK.test(p.config.expression ?? "")) clock = true;
-      // Relations read the rows (and formulas) of another database, one level deep.
-      if (p.type === "relation" && p.config.databaseId && depth === 0) {
-        const readable = canRead(p.config.databaseId);
-        parts.push(p.config.databaseId, readable);
-        if (readable) visit(p.config.databaseId, depth + 1);
+      if (p.type !== "relation" || !p.config.databaseId || depth >= (nested ? MAX_RELATION_HOPS : 1)) continue;
+      const id = p.config.databaseId;
+      if (seen.has(id)) continue;
+      if (seen.size >= MAX_VERSION_DATABASES) {
+        overflow = true;
+        continue;
       }
+      seen.add(id);
+      const readable = canRead(id);
+      parts.push(id, readable);
+      if (readable) pending.push({ id, depth: depth + 1 });
     }
-  };
-  visit(page.id, 0);
+  }
+  // An incomplete dependency fingerprint must never authorize a stale 304.
+  if (overflow) parts.push(randomUUID());
   parts.push(db.get(sql`select count(*), group_concat(id || ':' || name) from users`));
   // Formulas reading now() or today(): a new answer every minute.
   if (clock) parts.push(Math.floor(Date.now() / 60_000));
@@ -430,14 +446,32 @@ function addImagePreviews(db: DbLike, rows: DatabaseRow[]) {
   for (const r of missing) r.cover = byId.get(r.id) ?? null;
 }
 
+interface RelatedRowData {
+  row: DatabaseRow;
+  properties: DatabaseProperty[];
+}
+
+interface FormulaContext {
+  relatedPage: (property: DatabaseProperty, id: string) => FPage;
+  rollupTarget: (property: DatabaseProperty) => DatabaseProperty | null;
+  userName: (id: string) => string;
+}
+
+interface CalculationState {
+  remaining: number;
+  visiting: Set<string>;
+  done: Map<string, CellValue>;
+}
+
+const numericRollups = new Set<CalcFunction>(["sum", "average", "median", "min", "max", "range"]);
+const calculationLimit = () => new FormulaError(t("formula.error.tooLong", { fn: "calculation" }));
+
 /**
- * Fills relation and rollup cells. Relations keep only live rows of databases the reader can see;
- * rollups follow a relation and compute a property of the related rows.
+ * Fill native computed cells on demand. Only the direct relation projection is returned; deeper
+ * rows stay in this request-local resolver and are reached through the same native read predicate.
  */
 export function enrichRows(db: DbLike, properties: DatabaseProperty[], rows: DatabaseRow[], canRead: CanRead, strictRead = false) {
   const related: Record<string, RelatedRow> = {};
-  // Related rows with their columns, so that formulas can read them: current.prop("Price").
-  const relatedRows = new Map<string, RelatedRowData>();
   const rollupTargets: Record<string, DatabaseProperty | null> = {};
   const targetCache = new Map<string, { properties: DatabaseProperty[]; rows: Map<string, DatabaseRow> } | null>();
   const target = (databaseId: string) => {
@@ -446,88 +480,152 @@ export function enrichRows(db: DbLike, properties: DatabaseProperty[], rows: Dat
       if (!isDatabase || !canRead(databaseId)) targetCache.set(databaseId, null);
       else {
         const props = listProperties(db, databaseId);
-        const targetRows = listRowPages(db, databaseId).filter(r => !strictRead || canRead(r.id)).map((r) => toRow(r, props));
-        // Formulas of the related rows, so rollups can use them (without their own relations).
-        computeFormulas(db, props, targetRows, {}, {});
-        targetCache.set(databaseId, { properties: props, rows: new Map(targetRows.map((r) => [r.id, r])) });
+        const targetRows = listRowPages(db, databaseId).filter(r => !strictRead || canRead(r.id)).map(r => toRow(r, props));
+        targetCache.set(databaseId, { properties: props, rows: new Map(targetRows.map(r => [r.id, r])) });
       }
     }
     return targetCache.get(databaseId)!;
   };
-
-  for (const prop of properties) {
-    if (prop.type !== "relation") continue;
-    const t = prop.config.databaseId ? target(prop.config.databaseId) : null;
-    for (const row of rows) {
-      const value = row.values[prop.id];
-      const ids = strictRead && !Array.isArray(value) ? [] : (value as string[] | null) ?? [];
-      const live = t ? ids.filter((id) => t.rows.has(id)) : [];
-      row.values[prop.id] = live.length ? live : null;
-      for (const id of live) {
-        const r = t!.rows.get(id)!;
-        related[id] = { title: r.title, icon: r.icon, databaseId: prop.config.databaseId! };
-        relatedRows.set(id, { row: r, properties: t!.properties });
-      }
-    }
-  }
-
-  for (const prop of properties) {
-    if (prop.type !== "rollup") continue;
-    const relation = properties.find((p) => p.id === prop.config.relationPropertyId && p.type === "relation");
-    const t = relation?.config.databaseId ? target(relation.config.databaseId) : null;
-    const targetProp = t?.properties.find((p) => p.id === prop.config.targetPropertyId && p.type !== "rollup" && p.type !== "relation") ?? null;
-    const fn = prop.config.rollupFunction as CalcFunction | "show_original" | undefined;
-    rollupTargets[prop.id] = targetProp;
-    for (const row of rows) {
-      if (!relation || !t || !targetProp || !fn) {
-        row.values[prop.id] = null;
-        continue;
-      }
-      const values = ((row.values[relation.id] as string[] | null) ?? []).map((id) => t.rows.get(id)!.values[targetProp.id] ?? null);
-      let value: RollupValue | null;
-      if (fn === "show_original") {
-        const shown = values.filter((v) => v !== null && !(Array.isArray(v) && v.length === 0));
-        value = shown.length ? { kind: "list", values: shown } : null;
-      } else if (targetProp.type === "formula") {
-        const input = formulaCalcInput(values);
-        value = computeCalc(fn, input.values, input.type);
-      } else value = computeCalc(fn, values, targetProp.type);
-      row.values[prop.id] = value;
-    }
-  }
-  computeFormulas(db, properties, rows, related, rollupTargets, relatedRows);
-  return { related, rollupTargets };
-}
-
-interface RelatedRowData {
-  row: DatabaseRow;
-  properties: DatabaseProperty[];
-}
-
-interface FormulaContext {
-  related: Record<string, RelatedRow>;
-  rollupTargets: Record<string, DatabaseProperty | null>;
-  relatedRows: Map<string, RelatedRowData>;
-  userName: (id: string) => string;
-}
-
-/** A related row as formulas see it: its title, and its columns through prop(). */
-function relatedPage(id: string, ctx: FormulaContext): FPage {
-  const data = ctx.relatedRows.get(id);
-  const title = data?.row.title ?? ctx.related[id]?.title ?? "";
-  // The related row's own relations and rollups are not followed (one level only).
-  const inner: FormulaContext = { ...ctx, rollupTargets: {}, relatedRows: new Map() };
-  return {
-    page: id,
-    title,
-    prop: (name) => {
-      if (!data) return null;
-      const p = data.properties.find((x) => x.name === name);
-      if (!p) throw new FormulaError(t("formula.error.unknownColumn", { name }));
-      if (p.type === "title") return data.row.title || null;
-      return toFormulaValue(p, data.row.values[p.id] ?? null, inner);
-    },
+  const relationTarget = (p: DatabaseProperty) => p.config.databaseId ? target(p.config.databaseId) : null;
+  const liveIds = (data: RelatedRowData, p: DatabaseProperty, state?: CalculationState) => {
+    const value = data.row.values[p.id];
+    const ids = Array.isArray(value) ? value as string[] : [];
+    if (state) spend(state, ids.length);
+    const t = relationTarget(p);
+    return t ? ids.filter(id => t.rows.has(id)) : [];
   };
+  const rollupRelation = (data: RelatedRowData, p: DatabaseProperty) =>
+    data.properties.find(x => x.id === p.config.relationPropertyId && x.type === "relation");
+  const rollupTarget = (data: RelatedRowData, p: DatabaseProperty) => {
+    const relation = rollupRelation(data, p);
+    const t = relation ? relationTarget(relation) : null;
+    return t?.properties.find(x => x.id === p.config.targetPropertyId && x.type !== "rollup" && x.type !== "relation") ?? null;
+  };
+  let names: Map<string, string> | null = null;
+  const userName = (id: string) => {
+    names ??= new Map(db.select({ id: users.id, name: users.name }).from(users).all().map(u => [u.id, u.name]));
+    return names.get(id) ?? "";
+  };
+  const spend = (state: CalculationState, amount = 1) => {
+    state.remaining -= amount;
+    if (state.remaining < 0) throw calculationLimit();
+  };
+  const columnError = (p: DatabaseProperty) => new FormulaError(t("formula.error.columnInError", { name: p.name }));
+  const follow = (hops: number) => {
+    if (hops >= MAX_RELATION_HOPS) throw calculationLimit();
+    return hops + 1;
+  };
+
+  const context = (data: RelatedRowData, hops: number, state: CalculationState): FormulaContext => ({
+    userName,
+    rollupTarget: p => rollupTarget(data, p),
+    relatedPage: (p, id) => {
+      const next = follow(hops);
+      spend(state);
+      const t = relationTarget(p);
+      const row = t?.rows.get(id);
+      if (!t || !row) throw columnError(p);
+      const child: RelatedRowData = { row, properties: t.properties };
+      return {
+        page: id,
+        title: row.title,
+        prop: (name) => readProperty(child, name, next, state),
+      };
+    },
+  });
+  const readProperty = (data: RelatedRowData, name: string, hops: number, state: CalculationState): FValue => {
+    const p = data.properties.find(x => x.name === name);
+    if (!p) throw new FormulaError(t("formula.error.unknownColumn", { name }));
+    return toFormulaValue(p, readCell(data, p, hops, state), context(data, hops, state));
+  };
+  const readCell = (data: RelatedRowData, p: DatabaseProperty, hops: number, state: CalculationState): CellValue => {
+    spend(state);
+    if (p.type === "title") return data.row.title || null;
+    if (p.type === "relation") {
+      const ids = liveIds(data, p, state);
+      return ids.length ? ids : null;
+    }
+    if (p.type !== "formula" && p.type !== "rollup") return data.row.values[p.id] ?? null;
+
+    // Identity is independent of the path used to reach a cell. Memoization is local to
+    // this evaluation and includes the hop count, so a cached value cannot evade the bound.
+    const key = `${data.row.id}:${p.id}`;
+    const cacheKey = `${key}:${hops}`;
+    if (state.visiting.has(key)) throw new FormulaError(t("formula.error.circular"));
+    if (state.done.has(cacheKey)) return state.done.get(cacheKey)!;
+    if (state.visiting.size >= MAX_CALC_DEPTH) throw calculationLimit();
+    state.visiting.add(key);
+    try {
+      let result: CellValue = null;
+      if (p.type === "formula") {
+        if (p.config.expression?.trim()) {
+          const formula = toFormulaResult(evaluateFormula(parseCached(p.config.expression), name => readProperty(data, name, hops, state), { rowId: data.row.id }));
+          if (formula?.kind === "error") throw new FormulaError(formula.value);
+          result = formula;
+        }
+      } else {
+        const fn = p.config.rollupFunction as CalcFunction | "show_original" | undefined;
+        // An unconfigured rollup remains empty; an unavailable configured dependency is a failure.
+        if (p.config.relationPropertyId && p.config.targetPropertyId && fn) {
+          const relation = rollupRelation(data, p);
+          const t = relation ? relationTarget(relation) : null;
+          const targetProp = rollupTarget(data, p);
+          if (!relation || !t || !targetProp) throw columnError(p);
+          const ids = liveIds(data, relation, state);
+          const values = ids.map(id => readCell({ row: t.rows.get(id)!, properties: t.properties }, targetProp, follow(hops), state));
+          if (fn === "show_original") {
+            const shown = values.filter(v => v !== null && !(Array.isArray(v) && v.length === 0));
+            result = shown.length ? { kind: "list", values: shown } : null;
+          } else if (targetProp.type === "formula") {
+            const input = formulaCalcInput(values);
+            if (numericRollups.has(fn) && input.values.some(v => v !== null && (typeof v !== "number" || !Number.isFinite(v)))) throw columnError(p);
+            result = computeCalc(fn, input.values, input.type);
+          } else result = computeCalc(fn, values, targetProp.type);
+          const rollup = result as RollupValue | null;
+          if (rollup && rollup.kind !== "list" && rollup.kind !== "date" && !Number.isFinite(rollup.value)) throw columnError(p);
+        }
+      }
+      state.done.set(cacheKey, result);
+      return result;
+    } finally {
+      state.visiting.delete(key);
+    }
+  };
+
+  // Keep the public relation and rollup-target projections exactly one level deep.
+  for (const prop of properties) {
+    if (prop.type === "relation") {
+      const t = relationTarget(prop);
+      for (const row of rows) {
+        const ids = liveIds({ row, properties }, prop);
+        row.values[prop.id] = ids.length ? ids : null;
+        for (const id of ids) {
+          const r = t!.rows.get(id)!;
+          related[id] = { title: r.title, icon: r.icon, databaseId: prop.config.databaseId! };
+        }
+      }
+    } else if (prop.type === "rollup") {
+      // Only properties and configuration are needed for the target metadata.
+      const relation = properties.find(p => p.id === prop.config.relationPropertyId && p.type === "relation");
+      const t = relation ? relationTarget(relation) : null;
+      rollupTargets[prop.id] = t?.properties.find(p => p.id === prop.config.targetPropertyId && p.type !== "rollup" && p.type !== "relation") ?? null;
+    }
+  }
+  for (const row of rows) {
+    const data = { row, properties };
+    for (const p of properties) {
+      if (p.type !== "rollup" && p.type !== "formula") continue;
+      try {
+        row.values[p.id] = readCell(data, p, 0, { remaining: MAX_CALC_WORK, visiting: new Set(), done: new Map() });
+      } catch (e) {
+        if (!(e instanceof FormulaError)) throw e;
+        // The native rollup shape is nullable, not an error union. Dependent formulas
+        // still see the failure (readCell throws) rather than interpreting null as zero.
+        row.values[p.id] = p.type === "formula" ? { kind: "error", value: e.message } : null;
+      }
+    }
+  }
+  return { related, rollupTargets };
 }
 
 /** Value of a cell as formulas see it: numbers, texts, booleans, dates, lists. */
@@ -561,11 +659,11 @@ function toFormulaValue(prop: DatabaseProperty, value: CellValue, ctx: FormulaCo
     case "file":
       return (value as { name: string }[]).map((f) => f.name);
     case "relation":
-      return (value as string[]).map((id) => relatedPage(id, ctx));
+      return (value as string[]).map((id) => ctx.relatedPage(prop, id));
     case "rollup": {
       const r = value as RollupValue;
       if (r.kind === "list") {
-        const target = ctx.rollupTargets[prop.id];
+        const target = ctx.rollupTarget(prop);
         return target ? r.values.map((v) => toFormulaValue(target, v, ctx)) : [];
       }
       return r.kind === "date" ? makeDate(r.value) : r.value;
@@ -581,9 +679,6 @@ function toFormulaValue(prop: DatabaseProperty, value: CellValue, ctx: FormulaCo
   }
 }
 
-/** A formula column that has no expression yet: its cells stay empty. */
-class EmptyFormula extends Error {}
-
 const parsedFormulas = new Map<string, FormulaNode | FormulaError>();
 function parseCached(expression: string): FormulaNode {
   let parsed = parsedFormulas.get(expression);
@@ -598,60 +693,6 @@ function parseCached(expression: string): FormulaNode {
   }
   if (parsed instanceof FormulaError) throw parsed;
   return parsed;
-}
-
-/** Fills formula cells. Formulas may read other formulas; loops are reported as errors. */
-export function computeFormulas(
-  db: DbLike,
-  properties: DatabaseProperty[],
-  rows: DatabaseRow[],
-  related: Record<string, RelatedRow>,
-  rollupTargets: Record<string, DatabaseProperty | null>,
-  relatedRows: Map<string, RelatedRowData> = new Map(),
-) {
-  const formulas = properties.filter((p) => p.type === "formula");
-  if (!formulas.length) return;
-  const byName = new Map(properties.map((p) => [p.name, p]));
-  let names: Map<string, string> | null = null;
-  const userName = (id: string) => {
-    names ??= new Map(db.select({ id: users.id, name: users.name }).from(users).all().map((u) => [u.id, u.name]));
-    return names.get(id) ?? "";
-  };
-  const ctx: FormulaContext = { related, rollupTargets, relatedRows, userName };
-
-  for (const row of rows) {
-    const done = new Map<string, FormulaResult | null>();
-    const visiting = new Set<string>();
-    const compute = (prop: DatabaseProperty): FormulaResult | null => {
-      if (done.has(prop.id)) return done.get(prop.id)!;
-      if (visiting.has(prop.id)) throw new FormulaError(t("formula.error.circular"));
-      visiting.add(prop.id);
-      let result: FormulaResult | null = null;
-      try {
-        if (!prop.config.expression?.trim()) throw new EmptyFormula();
-        const node = parseCached(prop.config.expression ?? "");
-        result = toFormulaResult(
-          evaluateFormula(node, (name) => {
-            const p = byName.get(name);
-            if (!p) throw new FormulaError(t("formula.error.unknownColumn", { name }));
-            if (p.type === "title") return row.title || null;
-            if (p.type === "formula") {
-              const r = compute(p);
-              return r ? toFormulaValue(p, r, ctx) : null;
-            }
-            return toFormulaValue(p, row.values[p.id] ?? null, ctx);
-          }, { rowId: row.id }),
-        );
-      } catch (e) {
-        if (e instanceof FormulaError) result = { kind: "error", value: e.message };
-        else if (!(e instanceof EmptyFormula)) throw e;
-      }
-      visiting.delete(prop.id);
-      done.set(prop.id, result);
-      return result;
-    };
-    for (const f of formulas) row.values[f.id] = compute(f);
-  }
 }
 
 /** Checks a formula when it is saved: syntax, known columns, no loop through other formulas. */
