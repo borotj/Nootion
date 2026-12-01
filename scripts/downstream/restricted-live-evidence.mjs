@@ -98,6 +98,7 @@ export function githubEvidenceAdapter(token) {
     issueComments: number => pages(root + '/issues/' + number + '/comments'),
     mergedPrs: commit => pages(root + '/commits/' + commit + '/pulls'),
     pr: number => api(root + '/pulls/' + number),
+    commit: revision => { need(sha(revision), 'Invalid Git revision'); return api(root + '/git/commits/' + revision); },
     run: number => api(root + '/actions/runs/' + number),
     jobs: (number, attempt) => {
       const response = api(root + '/actions/runs/' + number + '/attempts/' + attempt + '/jobs?per_page=100');

@@ -72,21 +72,33 @@ export function checkRun({run,jobs,source,owner,runId,attempt,workflow,event,req
   need(Array.isArray(jobs)&&required.every(n=>jobs.filter(j=>j.name===n&&j.conclusion==='success').length===1&&jobs.filter(j=>j.name===n).length===1),'Missing successful run job');
   need(skipped.every(n=>jobs.filter(j=>j.name===n&&j.conclusion==='skipped').length===1&&jobs.filter(j=>j.name===n).length===1),'Unexpected publication or validation path');
 }
+export function mergePayload({pr,base,head,tree,evidence_run,evidence_attempt}){
+  need(id(pr)&&[base,head,tree].every(sha)&&id(evidence_run)&&id(evidence_attempt),'Invalid exact merge identity');
+  return {action:'merge-direct',pr,base,head,tree,evidence_run,evidence_attempt};
+}
+export function checkMergeEvidence({payload:v,run,jobs,deadline}){
+  need(run?.id===v.evidence_run&&run.run_attempt===v.evidence_attempt&&run.head_sha===v.head&&run.event==='pull_request'&&
+    run.path===ciWorkflow&&run.repository?.full_name===repository&&run.status==='completed'&&run.conclusion==='success'&&time(run.updated_at)&&
+    time(deadline)&&Date.parse(run.updated_at)<=Date.parse(deadline),'Merge CI or decision chronology mismatch');
+  for(const name of ['test','container','pr-classify','pr-fast-shadow','pr-gate']){
+    need(jobs.filter(j=>j.name===name).length===1&&jobs.some(j=>j.name===name&&j.conclusion==='success'),'Missing full elevated PR check: '+name);
+  }
+}
+export function checkMergeDecision({payload,comments,owner,run,jobs,deadline,decisionId}){
+  const matches=records(comments,owner,mergeMarker).filter(r=>r.data.pr===payload.pr&&r.data.head===payload.head);
+  need(matches.length===1,'Missing or ambiguous exact merge decision');
+  const d=matches[0];
+  need(d.immutable&&same(d.data,payload)&&(decisionId===undefined||d.id===decisionId),'Invalid exact merge decision');
+  need(time(deadline)&&Date.parse(d.created_at)<=Date.parse(deadline),'Merge CI or decision chronology mismatch');
+  checkMergeEvidence({payload,run,jobs,deadline:d.created_at});
+  return {pr:payload.pr,decision_id:d.id,evidence_run:payload.evidence_run,evidence_attempt:payload.evidence_attempt};
+}
 export function checkMerge({source,tree,parents,pr,comments,owner,run,jobs}){
   need(sha(source)&&sha(tree)&&Array.isArray(parents)&&parents.length===2&&parents.every(sha)&&
     id(pr?.number)&&pr.merged===true&&pr.merge_commit_sha===source&&pr.base?.ref==='develop'&&pr.base.sha===parents[0]&&
     pr.base.repo?.full_name===repository&&pr.head?.sha===parents[1]&&sameOwner(pr.merged_by,owner)&&time(pr.merged_at),'Unreviewed source integration');
-  const matches=records(comments,owner,mergeMarker).filter(r=>r.data.pr===pr.number&&r.data.head===parents[1]);
-  need(matches.length===1,'Missing or ambiguous exact merge decision');
-  const d=matches[0],v=d.data;
-  need(d.immutable&&exactKeys(v,['action','pr','base','head','tree','evidence_run','evidence_attempt'])&&v.action==='merge-direct'&&v.base===parents[0]&&v.tree===tree&&id(v.evidence_run)&&id(v.evidence_attempt),'Invalid exact merge decision');
-  need(run?.id===v.evidence_run&&run.run_attempt===v.evidence_attempt&&run.head_sha===v.head&&run.event==='pull_request'&&
-    run.path===ciWorkflow&&run.repository?.full_name===repository&&run.status==='completed'&&run.conclusion==='success'&&time(run.updated_at)&&
-    Date.parse(run.updated_at)<=Date.parse(d.created_at)&&Date.parse(d.created_at)<=Date.parse(pr.merged_at),'Merge CI or decision chronology mismatch');
-  for(const name of ['test','container','pr-classify','pr-fast-shadow','pr-gate']){
-    need(jobs.filter(j=>j.name===name).length===1&&jobs.some(j=>j.name===name&&j.conclusion==='success'),'Missing full elevated PR check: '+name);
-  }
-  return {pr:pr.number,decision_id:d.id,evidence_run:v.evidence_run,evidence_attempt:v.evidence_attempt};
+  const payload=mergePayload({pr:pr.number,base:parents[0],head:parents[1],tree,evidence_run:run?.id,evidence_attempt:run?.run_attempt});
+  return checkMergeDecision({payload,comments,owner,run,jobs,deadline:pr.merged_at});
 }
 export function artifactIdentity(a){return {id:a.id,digest:a.digest,size:a.size_in_bytes};}
 export function checkArtifactRef(a,max){
