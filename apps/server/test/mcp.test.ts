@@ -378,6 +378,103 @@ describe("MCP server", () => {
     expect((await schema(projects.id)).properties.find((p: { id: string }) => p.id === rollup.id).config).toMatchObject({ relationPropertyId: link.id, targetPropertyId: taskScore.id, rollupFunction: "sum" });
   });
 
+  it("reads nested calculations through MCP without crossing token space boundaries", async () => {
+    const post = async (url: string, payload: Record<string, unknown>) => {
+      const res = await boris.post(url, payload);
+      expect(res.statusCode, res.body).toBe(200);
+      return res.json();
+    };
+    const db = async (title: string, workspaceId: string) => (await post("/api/databases", { workspaceId, title })).database;
+    const prop = async (databaseId: string, name: string, type: string, config: object = {}) =>
+      (await post(`/api/databases/${databaseId}/properties`, { name, type, config })).property;
+    const row = async (databaseId: string, values: object) => (await post(`/api/databases/${databaseId}/rows`, { values })).row;
+    const source = await db("Synthetic source", team);
+    const middle = await db("Synthetic middle", personal);
+    const root = await db("Synthetic root", personal);
+    const score = await prop(source.id, "Score", "number");
+    const items = await prop(middle.id, "Items", "relation", { databaseId: source.id });
+    const subtotal = await prop(middle.id, "Subtotal", "rollup", { relationPropertyId: items.id, targetPropertyId: score.id, rollupFunction: "sum" });
+    const weighted = await prop(middle.id, "Weighted", "formula", { expression: 'prop("Subtotal") * 2' });
+    const direct = await prop(middle.id, "Direct total", "formula", { expression: 'sum(prop("Items").map(current.prop("Score")))' });
+    const groups = await prop(root.id, "Groups", "relation", { databaseId: middle.id });
+    const total = await prop(root.id, "Total", "rollup", { relationPropertyId: groups.id, targetPropertyId: weighted.id, rollupFunction: "sum" });
+    await prop(root.id, "Direct aggregate", "rollup", { relationPropertyId: groups.id, targetPropertyId: direct.id, rollupFunction: "sum" });
+    await prop(root.id, "References", "formula", { expression: 'prop("Groups").map(current.prop("Items")).flat().unique().map(id(current))' });
+    await prop(root.id, "Derived", "formula", { expression: 'prop("Total") + 1' });
+    const leaf = await row(source.id, { [source.properties[0].id]: "Synthetic private leaf", [score.id]: 7 });
+    const group = await row(middle.id, { [items.id]: [leaf.id] });
+    const parent = await row(root.id, { [groups.id]: [group.id] });
+    const full = await connect(await token([personal, team], true));
+    const scoped = await connect(await token([personal], true));
+    try {
+      const query = async (client: McpClient) => {
+        const res = await call(client, "query_database", { databaseId: root.id });
+        expect(res.error, res.text).toBe(false);
+        return res.json().rows.find((r: { id: string }) => r.id === parent.id).values;
+      };
+      const read = async (client: McpClient) => {
+        const res = await call(client, "read_page", { pageId: parent.id });
+        expect(res.error, res.text).toBe(false);
+        return JSON.parse(res.text.split("\n\n")[0]!).values;
+      };
+      const schema = await call(full, "get_database_schema", { databaseId: root.id });
+      expect(schema.error, schema.text).toBe(false);
+      expect(schema.json().properties.find((p: { id: string }) => p.id === total.id).config).toMatchObject({
+        relationPropertyId: groups.id, targetPropertyId: weighted.id, rollupFunction: "sum",
+      });
+      const intermediate = await call(full, "query_database", { databaseId: middle.id });
+      expect(intermediate.error, intermediate.text).toBe(false);
+      expect(intermediate.json().rows[0].values).toMatchObject({ Subtotal: { kind: "number", value: 7 }, Weighted: { kind: "number", value: 14 } });
+      const values = await query(full);
+      expect(values.Total).toEqual({ kind: "number", value: 14 });
+      expect(values["Direct aggregate"]).toEqual({ kind: "number", value: 7 });
+      expect(values.References).toEqual({ kind: "list", value: [leaf.id] });
+      expect(await read(full)).toEqual(values);
+      const hidden = await query(scoped);
+      expect(hidden.Total).toBeUndefined();
+      expect(hidden["Direct aggregate"]).toBeUndefined();
+      expect(hidden.References).toMatchObject({ kind: "error" });
+      expect(hidden.Groups).toEqual([expect.objectContaining({ id: group.id })]);
+      const hiddenMiddle = await call(scoped, "query_database", { databaseId: middle.id });
+      expect(hiddenMiddle.error, hiddenMiddle.text).toBe(false);
+      const hiddenGroup = hiddenMiddle.json().rows[0].values;
+      expect(hiddenGroup.Items).toBeUndefined();
+      expect(hiddenGroup["Direct total"]).toMatchObject({ kind: "error" });
+      expect(JSON.stringify(hiddenGroup)).not.toContain(leaf.id);
+      expect(JSON.stringify(hiddenGroup)).not.toContain("Synthetic private leaf");
+      expect(hidden.Derived).toMatchObject({ kind: "error" });
+      expect(JSON.stringify(hidden)).not.toContain(leaf.id);
+      expect(JSON.stringify(hidden)).not.toContain("Synthetic private leaf");
+      expect(await read(scoped)).toEqual(hidden);
+
+      const update = await boris.patch(`/api/databases/${source.id}/rows/${leaf.id}`, { values: { [score.id]: 0 } });
+      expect(update.statusCode, update.body).toBe(200);
+      const zero = await query(full);
+      expect(zero.Total).toEqual({ kind: "number", value: 0 });
+      expect(zero["Direct aggregate"]).toEqual({ kind: "number", value: 0 });
+      expect(await read(full)).toEqual(zero);
+      expect(zero.Derived).toEqual({ kind: "number", value: 1 });
+      expect(await query(scoped)).toEqual(hidden);
+
+      const clear = await boris.patch(`/api/databases/${middle.id}/rows/${group.id}`, { values: { [items.id]: [] } });
+      expect(clear.statusCode, clear.body).toBe(200);
+      const empty = await query(full);
+      expect(empty.Total).toEqual({ kind: "number", value: 0 });
+      expect(empty["Direct aggregate"]).toEqual({ kind: "number", value: 0 });
+      expect(empty.References).toBeUndefined();
+      expect(await read(full)).toEqual(empty);
+      expect(await query(scoped)).toEqual(hidden);
+      expect(await read(scoped)).toEqual(hidden);
+      const rejected = await call(full, "get_database_schema", { databaseId: source.id });
+      expect(rejected.error).toBe(false);
+      expect((await call(scoped, "get_database_schema", { databaseId: source.id })).error).toBe(true);
+      expect(subtotal.id).toBeTruthy();
+    } finally {
+      await scoped.close();
+      await full.close();
+    }
+  });
+
   it("keeps schema mutations within the token scope and rejects destructive configuration changes", async () => {
     const local = (await boris.post("/api/databases", { workspaceId: personal, title: "Local" })).json().database;
     const remote = (await boris.post("/api/databases", { workspaceId: team, title: "Remote" })).json().database;

@@ -143,6 +143,35 @@ try {
   await call("create_dashboard_column_group", { pageId: minimalPage.id, blockId: randomUUID(), columnIds: minimalIds, widths: [0.6, 0.4], expectedRevision: minimalRevision });
   const expectedMinimal = await minimalList();
   const nativeControl = await call("create_page", { spaceId: workspaceId, title: "Synthetic native editor control", markdown: "Native editorial control." });
+  // Reuse the already-created numeric source and the existing server/browser
+  // lifecycle. Only two databases and one row per level are needed.
+  const nativePost = async (url: string, payload: Record<string, unknown>) => {
+    const res = await admin.post(url, payload);
+    assert.equal(res.statusCode, 200, res.body);
+    return res.json();
+  };
+  const calcDb = async (title: string) => (await nativePost("/api/databases", { workspaceId, title })).database;
+  const calcProp = async (databaseId: string, name: string, type: string, config: object) =>
+    (await nativePost(`/api/databases/${databaseId}/properties`, { name, type, config })).property;
+  const calcRow = async (databaseId: string, values: object) =>
+    (await nativePost(`/api/databases/${databaseId}/rows`, { values })).row;
+  const calcMiddle = await calcDb("Synthetic calculation group");
+  const calcRoot = await calcDb("Synthetic calculation summary");
+  const calcItems = await calcProp(calcMiddle.id, "Items", "relation", { databaseId: database.id });
+  const calcSubtotal = await calcProp(calcMiddle.id, "Subtotal", "rollup", { relationPropertyId: calcItems.id, targetPropertyId: score, rollupFunction: "sum" });
+  const calcWeighted = await calcProp(calcMiddle.id, "Weighted", "formula", { expression: 'prop("Subtotal") * 3' });
+  const calcGroups = await calcProp(calcRoot.id, "Groups", "relation", { databaseId: calcMiddle.id });
+  await calcProp(calcRoot.id, "Total", "rollup", { relationPropertyId: calcGroups.id, targetPropertyId: calcWeighted.id, rollupFunction: "sum" });
+  await calcProp(calcRoot.id, "Derived", "formula", { expression: 'prop("Total") + 1' });
+  const calcGroup = await calcRow(calcMiddle.id, { [calcItems.id]: [row.id] });
+  const calcParent = await calcRow(calcRoot.id, { [calcRoot.properties[0].id]: "Calculation row", [calcGroups.id]: [calcGroup.id] });
+  const assertCalculation = async (expected: number) => {
+    const values = (await call("query_database", { databaseId: calcRoot.id })).rows.find((r: { id: string }) => r.id === calcParent.id).values;
+    assert.deepEqual(values.Total, { kind: "number", value: expected });
+    assert.deepEqual(values.Derived, { kind: "number", value: expected + 1 });
+  };
+  assert.ok(calcSubtotal.id);
+  await assertCalculation(30);
   const cookie = admin.cookie;
   await client.close();
   client = undefined;
@@ -165,6 +194,8 @@ try {
   const rows = await call("query_database", { databaseId: database.id });
   assert.deepEqual(rows.rows.find((r: { id: string }) => r.id === row.id).values.Image, ["invoice.png"]);
   console.log("MCP attachment and row association survived database/server restart.");
+  await assertCalculation(30);
+  console.log("Nested native rollup and formula recomputed after database/server restart.");
   assert.deepEqual((await call("list_linked_database_views", { pageId: pubDashboard.id })).blocks, expectedLinked);
   assert.deepEqual(await call("list_database_views", { databaseId: publications.id }), expectedPubViews);
   assert.deepEqual(expectedPubViews.filter((v: { id: string }) => v.id !== widgetView.id), pubOriginal);
@@ -340,8 +371,20 @@ try {
   await linkedTab("Publication timeline");
   await linkedHas('[data-timeline] [data-row="' + recent.id + '"]');
   console.log("Chromium verified all six native linked view types, source sharing, local filters, date configuration and editorial preservation.");
+  // Separate source/view correctness from browser transport or mounting failures.
+  const widgetSource = await call("query_database", { databaseId: publications.id, viewId: widgetView.id });
+  assert.deepEqual(widgetSource.rows.map((r: { id: string }) => r.id), [recent.id]);
   await navigate(base + "/page/" + widgetsPage.id);
-  await visible("(() => { const w = document.querySelector('[data-widget=rows]'); return !!w && w.textContent.includes('Recent article') && !w.textContent.includes('Omitted article') && !w.textContent.includes('Earlier article'); })()");
+  try {
+    await visible("(() => { const w = document.querySelector('[data-widget=rows]'); return !!w && w.textContent.includes('Recent article') && !w.textContent.includes('Omitted article') && !w.textContent.includes('Earlier article'); })()");
+  } catch (error) {
+    const state = await cdp("Runtime.evaluate", { expression: "({path:location.pathname, ready:document.readyState, editorCount:document.querySelectorAll('.nootion-content').length, widget:document.querySelector('[data-widget=rows]')?.textContent, body:document.body?.innerText.slice(0,500)})", returnByValue: true });
+    console.log("Synthetic rows widget state:", JSON.stringify(state.result.value));
+    console.log("Synthetic rows widget errors:", JSON.stringify(layoutExceptions.slice(-10)));
+    console.log("Synthetic rows widget network:", JSON.stringify(browserNetwork.slice(-40)));
+    console.log("Synthetic rows widget pending:", JSON.stringify([...pendingRequests.values()].slice(-30)), "active event streams:", activeEventStreams.size);
+    throw error;
+  }
   await visible("!!document.querySelector('[data-widget=progress] [data-progress=\"0\"]')");
   await visible("(() => { const c = document.querySelector('[data-chart=bar]'); return !!c && /A/.test(c.textContent) && /9/.test(c.textContent); })()");
   const recentSelector = "[data-row=\"" + recent.id + "\"]";
@@ -426,6 +469,18 @@ try {
   await visible("document.querySelectorAll('[data-widget-invalid-view]').length === 4 && !document.querySelector('[data-widget=rows] [data-row]') && !document.querySelector('[data-chart=bar]') && !document.querySelector('[data-progress]') && !document.querySelector('[data-quote]')");
   assert.equal((await widgetList()).blocks.filter((b: { valid: boolean }) => !b.valid).length, 4);
   console.log("Deleted explicit ordinary view fails closed in all four widgets and MCP discovery.");
+
+  // Reuse the final, isolated browser pool for the independent calculation scenario.
+  await navigate(base + "/page/" + calcRoot.id);
+  const calculationSelector = JSON.stringify('[data-row-id="' + calcParent.id + '"]');
+  const calculationVisible = (value: number) => visible("(() => { const r = document.querySelector(" + calculationSelector + "); return !!r && ["
+    + value + "," + (value + 1) + "].every(v => [...r.querySelectorAll('div,span')].some(e => e.textContent.trim() === String(v) && e.getBoundingClientRect().width > 0)); })()");
+  await calculationVisible(39);
+  await call("update_database_row", { databaseId: database.id, rowId: row.id, values: { Score: 14 } });
+  // The open database's existing conditional polling observes the second-hop update.
+  await calculationVisible(42);
+  await assertCalculation(42);
+  console.log("Chromium and MCP verified the same nested calculations after a second-hop source edit.");
 
 } finally {
   socket?.close();
