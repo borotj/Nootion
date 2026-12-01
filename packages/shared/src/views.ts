@@ -552,6 +552,15 @@ function sortKey(prop: DatabaseProperty, kind: FilterKind, row: DatabaseRow, ctx
   }
 }
 
+/** UI consumers must distinguish unavailable evaluation from a successful empty result. */
+export function applyViewOrUnavailable(ctx: ViewContext, config: Parameters<typeof applyView>[1]): DatabaseRow[] | null {
+  try { return applyView(ctx, config); }
+  catch (error) {
+    if (error instanceof RelationIdentityFilterError) return null;
+    throw error;
+  }
+}
+
 /** Rows of a view: filtered (simple filters, all of them, then the advanced filter), then sorted (empty values last). */
 export function applyView(
   ctx: ViewContext,
