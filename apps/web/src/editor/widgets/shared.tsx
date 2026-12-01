@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Settings2 } from "lucide-react";
-import { applyView, t, type ViewContext } from "@nootion/shared";
+import { applyViewOrUnavailable, hasRelationIdentityFilters, t, type ViewContext } from "@nootion/shared";
+import { useOnline } from "../../lib/api";
 import { useSession } from "../../lib/session";
 import { pageTitle } from "../../lib/tree";
 import { pageIcon } from "../../lib/icons";
@@ -87,10 +88,15 @@ export function useViewRows(databaseId: string | null, viewId: string | null) {
   const me = useSession().user?.id ?? null;
   const data = databaseId ? db.data : undefined;
   const view = viewId == null ? data?.views[0] : data?.views.find(v => v.id === viewId);
-  const invalidView = !!data && viewId != null && !view;
+  const missingView = !!data && viewId != null && !view;
+  const online = useOnline();
   const ctx: ViewContext | null = useMemo(() => (data ? { ...data, me } : null), [data, me]);
-  const rows = useMemo(() => (ctx && !invalidView ? applyView(ctx, view?.config ?? {}) : []), [ctx, invalidView, view?.config]);
-  return { db, data, view, rows, invalidView };
+  const evaluated = useMemo(() => {
+    if (hasRelationIdentityFilters(view?.config) && (!online || db.isError)) return null;
+    return ctx && !missingView ? applyViewOrUnavailable(ctx, view?.config ?? {}) : [];
+  }, [ctx, missingView, view?.config, online, db.isError]);
+  const identityUnavailable = evaluated === null;
+  return { db, data, view, rows: evaluated ?? [], invalidView: missingView || identityUnavailable, identityUnavailable };
 }
 
 /** Re-renders every `ms` milliseconds; returns the current time. */

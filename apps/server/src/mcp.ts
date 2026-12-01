@@ -4,7 +4,7 @@ import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
-import { OPTION_COLORS, SEARCH_KINDS, VIEW_TYPES, propertyConfigSchema, type DatabaseRow, type DatabaseViewInfo, uniqueIdText, type PropertyConfig, type PropertyType, type CellValue, type DatabaseProperty, type RelatedRow, type WorkspaceSummary } from "@nootion/shared";
+import { OPTION_COLORS, SEARCH_KINDS, VIEW_TYPES, isRelationIdentityOperator, isRelationIdentityValue, propertyConfigSchema, type DatabaseRow, type DatabaseViewInfo, uniqueIdText, type PropertyConfig, type PropertyType, type CellValue, type DatabaseProperty, type RelatedRow, type WorkspaceSummary } from "@nootion/shared";
 import { findTokenUser, type TokenScope } from "./api-tokens.js";
 import type { FilePropertyReadback } from "./databases.js";
 import { viewSettings, viewSettingsError } from "./view-settings.js";
@@ -130,13 +130,13 @@ const filterSchema = z.object({
   operator: z
     .string()
     .describe(
-      "text: contains, not_contains, is, is_not, starts_with, ends_with; number: eq, neq, gt, lt, gte, lte; date: is, before, after, on_or_before, on_or_after, between, within; checkbox: checked, unchecked; select: is, is_not; multi-select, person, relation: contains, not_contains; any: is_empty, is_not_empty.",
+      "text: contains, not_contains, is, is_not, starts_with, ends_with; number: eq, neq, gt, lt, gte, lte; date: is, before, after, on_or_before, on_or_after, between, within; checkbox: checked, unchecked; select: is, is_not; multi-select, person: contains, not_contains; relation: contains, not_contains (title text), contains_id, not_contains_id (exact native row ID); any: is_empty, is_not_empty.",
     ),
   value: z
     .unknown()
     .optional()
     .describe(
-      "Text, number, option name, a date (2026-11-15, today, tomorrow, one_week_ago…), between: 2026-11-01/2026-11-30; within (relative to today): this:week, this:month, past:7:day, next:2:week…; person: a user id or me.",
+      "Text, number, option name, a date (2026-11-15, today, tomorrow, one_week_ago…), between: 2026-11-01/2026-11-30; within (relative to today): this:week, this:month, past:7:day, next:2:week…; person: a user id or me; relation contains_id / not_contains_id: one authorized live target row UUID, never a title or display ID.",
     ),
 });
 
@@ -650,6 +650,10 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     async ({ pageId, ...attrs }) => {
       const database = await readSchema(call, attrs.databaseId);
       if (attrs.viewId && !database.views.some(v => v.id === attrs.viewId)) throw new ApiError("Chart view not found.");
+      const selected = attrs.viewId ? database.views.find(v => v.id === attrs.viewId) : database.views[0];
+      if ([...(selected?.config.filters ?? []), ...(selected?.config.simpleFilters ?? [])].some(f => isRelationIdentityOperator(f.operator) && !isRelationIdentityValue(f.value))) {
+        throw new ApiError("Relation filter reference unavailable.");
+      }
       if (attrs.groupBy && !database.properties.some(p => p.id === attrs.groupBy && chartGroupTypes.includes(p.type))) throw new ApiError("Unsupported chart grouping property.");
       if (attrs.measure !== "count" && !database.properties.some(p => p.id === attrs.measure && ["number", "currency", "percent"].includes(p.type))) throw new ApiError("Chart measure must be count or a numeric property.");
       await call("POST", "/pages/" + encodeURIComponent(pageId) + "/content", { content: { type: "doc", content: [{ type: "chart", attrs: { ...attrs, blockId: randomUUID() } }] } });

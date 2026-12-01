@@ -38,6 +38,14 @@ import {
   type PropertyType,
   type SelectOption,
   type ViewOwner,
+  type ViewFilter,
+  type ViewContext,
+  type ViewConfig,
+  assertRelationIdentityFilters,
+  RelationIdentityFilterError,
+  hasRelationIdentityFilters,
+  isRelationIdentityOperator,
+  isActiveFilter,
 } from "@nootion/shared";
 import type { Db, DbLike } from "./db/index.js";
 import { attachments, databaseProperties, databaseViews, pages, users } from "./db/schema.js";
@@ -102,10 +110,14 @@ export function findView(db: DbLike, databaseId: string, viewId: string): Databa
  * The views of a linked view, made on first sight from the database's first view (its filters and sorts included):
  * a linked view starts out showing what the database shows.
  */
-export function ensureLinkedViews(db: Db, databaseId: string, owner: ViewOwner): DatabaseViewInfo[] {
+export function ensureLinkedViews(db: Db, databaseId: string, owner: ViewOwner, canRead?: CanRead): DatabaseViewInfo[] {
   const own = listViews(db, databaseId, owner);
   if (own.length) return own;
   const first = listViews(db, databaseId)[0];
+  if (first && hasRelationIdentityFilters(first.config)) {
+    if (!canRead) throw new HttpError(400, "unavailable_relation_reference", "Relation filter reference unavailable.");
+    validateIdentityConfig(db, listProperties(db, databaseId), first.config, canRead);
+  }
   db.insert(databaseViews)
     .values({
       id: randomUUID(),
@@ -246,16 +258,108 @@ export function collectPeople(
 /** Whether the reader may see the rows of a database (used for relations and rollups). */
 export type CanRead = (databaseId: string) => boolean;
 
-export function loadDatabase(db: Db, page: PageMeta, role: PageRole, canRead: CanRead, linked?: DatabaseData["linked"]): DatabaseData {
+/** Bounded, request-scoped validation, independent of observed memberships.
+ * No global target catalogue is constructed or returned to the caller.
+ */
+export function requireRelationIdentityTargets(
+  db: DbLike,
+  properties: DatabaseProperty[],
+  filters: readonly ViewFilter[],
+  canRead: CanRead,
+): ViewContext["relationIdentityTargets"] {
+  const identity = filters.filter(f => isRelationIdentityOperator(f.operator));
+  if (!identity.length) return undefined;
+  const targets: Record<string, string[]> = Object.create(null);
+  for (const f of identity) {
+    if (!isActiveFilter(f, { properties, rows: [] })) {
+      throw new HttpError(400, "invalid_relation_filter", "Invalid relation identity filter.");
+    }
+  }
+  for (const f of identity) {
+    const property = properties.find(p => p.id === f.propertyId)!;
+    const targetId = property.config.databaseId!;
+    const rowId = f.value as string;
+    if (targets[property.id]?.includes(rowId)) continue;
+    const database = db.select({ id: pages.id }).from(pages)
+      .where(and(eq(pages.id, targetId), eq(pages.kind, "database"), isNull(pages.deletedAt))).get();
+    if (!database || !canRead(targetId) || !canRead(rowId) || !getRowPage(db, targetId, rowId)) {
+      throw new HttpError(400, "unavailable_relation_reference", "Relation filter reference unavailable.");
+    }
+    (targets[property.id] ??= []).push(rowId);
+  }
+  return targets;
+}
+
+export const identityFilters = (config: ViewConfig) => [...(config.filters ?? []), ...(config.simpleFilters ?? [])].filter(f => isRelationIdentityOperator(f.operator));
+
+/** Validate the identity part of a view write without changing legacy draft semantics. */
+export function validateIdentityConfig(db: DbLike, properties: DatabaseProperty[], config: ViewConfig, canRead: CanRead) {
+  if (hasRelationIdentityFilters(config)) requireRelationIdentityTargets(db, properties, identityFilters(config), canRead);
+}
+
+/** A read projection only: unavailable IDs are replaced with null, never removed from the filter.
+ * A null identity rule is deliberately not evaluable or writable. Callers must explicitly replace/remove it.
+ */
+export function projectIdentityViews(db: DbLike, properties: DatabaseProperty[], views: DatabaseViewInfo[], canRead: CanRead,
+  evaluation?: { rows: DatabaseRow[]; related: Record<string, RelatedRow> }) {
+  const targets: Record<string, string[]> = Object.create(null);
+  const related: Record<string, RelatedRow> = Object.create(null);
+  const projected = views.map(view => {
+    if (!hasRelationIdentityFilters(view.config)) return view;
+    const project = (filters?: ViewFilter[]) => filters?.map(f => {
+      if (!isRelationIdentityOperator(f.operator)) return f;
+      try {
+        const evidence = requireRelationIdentityTargets(db, properties, [f], canRead)!;
+        if (evaluation) {
+          if (evaluation.rows.some(row => !canRead(row.id)) || Object.keys(evaluation.related).some(id => !canRead(id))) {
+            throw new HttpError(400, "unavailable_relation_reference", "Relation filter reference unavailable.");
+          }
+          assertRelationIdentityFilters({ properties, rows: evaluation.rows, people: {}, related: evaluation.related, rollupTargets: {}, relationIdentityTargets: evidence }, [f]);
+          const databaseId = properties.find(p => p.id === f.propertyId)!.config.databaseId!;
+          const members = new Set(evaluation.rows.flatMap(row => (row.values[f.propertyId] as string[] | null) ?? []));
+          for (const member of members) {
+            if (getRowPage(db, databaseId, member) && !canRead(member)) {
+              throw new HttpError(400, "unavailable_relation_reference", "Relation filter reference unavailable.");
+            }
+          }
+        }
+        const id = f.value as string;
+        const databaseId = properties.find(p => p.id === f.propertyId)!.config.databaseId!;
+        const row = getRowPage(db, databaseId, id)!;
+        related[id] = { title: row.title, icon: row.icon, databaseId };
+        const ids = targets[f.propertyId] ??= [];
+        if (!ids.includes(id)) ids.push(id);
+        return f;
+      } catch (error) {
+        if (!(error instanceof HttpError) && !(error instanceof RelationIdentityFilterError)) throw error;
+        return { propertyId: f.propertyId, operator: f.operator, value: null };
+      }
+    });
+    return { ...view, config: { ...view.config,
+      ...(view.config.filters ? { filters: project(view.config.filters) } : {}),
+      ...(view.config.simpleFilters ? { simpleFilters: project(view.config.simpleFilters) } : {}),
+    } };
+  });
+  return { views: projected, relationIdentityTargets: targets, identityRelated: related };
+}
+
+export function loadDatabase(db: Db, page: PageMeta, role: PageRole, canRead: CanRead, linked?: DatabaseData["linked"], readOnlyViews?: DatabaseViewInfo[]): DatabaseData {
   const properties = listProperties(db, page.id);
-  const rows = listRowPages(db, page.id).map((r) => toRow(r, properties));
-  const views = linked ? ensureLinkedViews(db, page.id, linked) : listViews(db, page.id);
+  const rawRows = listRowPages(db, page.id).map((r) => toRow(r, properties));
+  const views = readOnlyViews ?? (linked ? ensureLinkedViews(db, page.id, linked, canRead) : listViews(db, page.id));
+  const protectedViews = views.some(v => hasRelationIdentityFilters(v.config));
+  const identity = protectedViews
+    ? projectIdentityViews(db, properties, views, canRead, { rows: rawRows, related: {} }) : undefined;
+  const rows = protectedViews ? rawRows.filter(row => canRead(row.id)) : rawRows;
   if (views.some((v) => v.type === "gallery")) addImagePreviews(db, rows);
-  const { related, rollupTargets } = enrichRows(db, properties, rows, canRead);
+  const { related, rollupTargets } = enrichRows(db, properties, rows, canRead, protectedViews);
   const people = collectPeople(db, properties, rows, rollupTargets);
   const templates = listRowTemplates(db, page.id);
   const defaultTemplateId = templates.some((t) => t.id === page.defaultTemplateId) ? page.defaultTemplateId : null;
-  return { id: page.id, title: page.title, icon: page.icon, role, locked: page.locked, properties, views, rows, people, related, rollupTargets, templates, defaultTemplateId, ...(linked ? { linked } : {}) };
+  return { id: page.id, title: page.title, icon: page.icon, role, locked: page.locked, properties,
+    views: identity?.views ?? views, rows, people, related: identity ? { ...related, ...identity.identityRelated } : related,
+    ...(identity ? { relationIdentityTargets: identity.relationIdentityTargets } : {}),
+    rollupTargets, templates, defaultTemplateId, ...(linked ? { linked } : {}) };
 }
 
 /** Formulas that read the clock give another result as time passes. */
@@ -330,7 +434,7 @@ function addImagePreviews(db: DbLike, rows: DatabaseRow[]) {
  * Fills relation and rollup cells. Relations keep only live rows of databases the reader can see;
  * rollups follow a relation and compute a property of the related rows.
  */
-export function enrichRows(db: DbLike, properties: DatabaseProperty[], rows: DatabaseRow[], canRead: CanRead) {
+export function enrichRows(db: DbLike, properties: DatabaseProperty[], rows: DatabaseRow[], canRead: CanRead, strictRead = false) {
   const related: Record<string, RelatedRow> = {};
   // Related rows with their columns, so that formulas can read them: current.prop("Price").
   const relatedRows = new Map<string, RelatedRowData>();
@@ -342,7 +446,7 @@ export function enrichRows(db: DbLike, properties: DatabaseProperty[], rows: Dat
       if (!isDatabase || !canRead(databaseId)) targetCache.set(databaseId, null);
       else {
         const props = listProperties(db, databaseId);
-        const targetRows = listRowPages(db, databaseId).map((r) => toRow(r, props));
+        const targetRows = listRowPages(db, databaseId).filter(r => !strictRead || canRead(r.id)).map((r) => toRow(r, props));
         // Formulas of the related rows, so rollups can use them (without their own relations).
         computeFormulas(db, props, targetRows, {}, {});
         targetCache.set(databaseId, { properties: props, rows: new Map(targetRows.map((r) => [r.id, r])) });
@@ -355,7 +459,8 @@ export function enrichRows(db: DbLike, properties: DatabaseProperty[], rows: Dat
     if (prop.type !== "relation") continue;
     const t = prop.config.databaseId ? target(prop.config.databaseId) : null;
     for (const row of rows) {
-      const ids = (row.values[prop.id] as string[] | null) ?? [];
+      const value = row.values[prop.id];
+      const ids = strictRead && !Array.isArray(value) ? [] : (value as string[] | null) ?? [];
       const live = t ? ids.filter((id) => t.rows.has(id)) : [];
       row.values[prop.id] = live.length ? live : null;
       for (const id of live) {

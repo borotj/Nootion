@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { viewConfigSchema, isActiveFilter, type DatabaseProperty, type DatabaseRow } from "@nootion/shared";
+import { viewConfigSchema, isActiveFilter, isRelationIdentityOperator, type DatabaseProperty, type DatabaseRow } from "@nootion/shared";
 
 export const viewSettings = viewConfigSchema.pick({
   columns: true, calculations: true, filters: true, filterMode: true, simpleFilters: true, sorts: true,
@@ -21,7 +21,7 @@ export function viewSettingsError(database: { properties: DatabaseProperty[]; ro
   for (const filter of [...(settings.filters ?? []), ...(settings.simpleFilters ?? [])]) {
     const prop = database.properties.find(p => p.id === filter.propertyId)!;
     // A computed column without a value has no inferred filter kind yet.
-    if ((prop.type === "formula" || prop.type === "rollup") && !database.rows.length) continue;
+    if (!isRelationIdentityOperator(filter.operator) && (prop.type === "formula" || prop.type === "rollup") && !database.rows.length) continue;
     if (!isActiveFilter(filter, database)) return "Invalid or incomplete view filter.";
   }
   if (settings.dateProperty && !database.properties.some(p => p.id === settings.dateProperty && ["date", "created_time", "last_edited_time"].includes(p.type))) {

@@ -32,6 +32,8 @@ export type ViewType = (typeof VIEW_TYPES)[number];
 export const FILTER_OPERATORS = [
   "contains",
   "not_contains",
+  "contains_id",
+  "not_contains_id",
   "is",
   "is_not",
   "starts_with",
@@ -106,7 +108,7 @@ export function formatDateRange(start: string, end: string): string {
 export interface ViewFilter {
   propertyId: string;
   operator: FilterOperator;
-  /** Text, number, option id, user id ("me" for the reader), date or period. */
+  /** Text, number, option id, user id ("me" for the reader), exact relation row id, date or period. */
   value?: string | number | null;
 }
 
@@ -149,6 +151,8 @@ export interface ViewContext {
   people: Record<string, string>;
   related: Record<string, RelatedRow>;
   rollupTargets: Record<string, DatabaseProperty | null>;
+  /** Authorized, live target IDs validated for the specific relation property and evaluation snapshot. */
+  relationIdentityTargets?: Record<string, readonly string[]>;
   /** The reader, for "me" in person filters. */
   me?: string | null;
 }
@@ -346,9 +350,68 @@ function comparable(prop: DatabaseProperty, kind: FilterKind, row: DatabaseRow, 
   }
 }
 
-/** Whether a filter can be applied (the column exists, the operator fits it, a value is set when needed). */
+export function isRelationIdentityOperator(operator: unknown): operator is "contains_id" | "not_contains_id" {
+  return operator === "contains_id" || operator === "not_contains_id";
+}
+
+/** Recognizes identity predicates even at raw synchronization boundaries. */
+export function hasRelationIdentityFilters(config: unknown): boolean {
+  if (!config || typeof config !== "object") return false;
+  const c = config as { filters?: unknown; simpleFilters?: unknown };
+  return [c.filters, c.simpleFilters].some(list => Array.isArray(list) && list.some(f =>
+    f && typeof f === "object" && isRelationIdentityOperator(f.operator)));
+}
+
+const nativeRowIdentity = z.string().uuid().refine(id => id === id.toLowerCase());
+
+export function isRelationIdentityValue(value: unknown): value is string {
+  return nativeRowIdentity.safeParse(value).success;
+}
+
+export type RelationIdentityFilterErrorCode = "invalid_relation_filter" | "unavailable_relation_reference";
+
+export class RelationIdentityFilterError extends Error {
+  constructor(public readonly code: RelationIdentityFilterErrorCode) {
+    super(code === "invalid_relation_filter" ? "Invalid relation identity filter." : "Relation filter reference unavailable.");
+    this.name = "RelationIdentityFilterError";
+  }
+}
+
+function assertRelationIdentityTarget(ctx: ViewContext, f: ViewFilter): void {
+  if (!isActiveFilter(f, ctx)) throw new RelationIdentityFilterError("invalid_relation_filter");
+  if (!ctx.relationIdentityTargets?.[f.propertyId]?.includes(f.value as string)) {
+    throw new RelationIdentityFilterError("unavailable_relation_reference");
+  }
+}
+
+function relationMembers(row: DatabaseRow, propertyId: string): string[] {
+  const value = row.values[propertyId];
+  if (value == null) return [];
+  if (!Array.isArray(value) || !value.every(id => typeof id === "string")) {
+    throw new RelationIdentityFilterError("unavailable_relation_reference");
+  }
+  return value as string[];
+}
+
+/** Validate all identity predicates and their cell shapes before any Boolean branch, row count or aggregation. */
+export function assertRelationIdentityFilters(ctx: ViewContext, filters: readonly ViewFilter[]): void {
+  const properties = new Set<string>();
+  for (const f of filters) {
+    if (!isRelationIdentityOperator(f.operator)) continue;
+    assertRelationIdentityTarget(ctx, f);
+    properties.add(f.propertyId);
+  }
+  for (const propertyId of properties) for (const row of ctx.rows) relationMembers(row, propertyId);
+}
+
+/** Whether a filter can be applied (the column exists, the operator fits it, a value is set when needed).
+ * Identity predicates are syntactically active only; authorization must be validated separately.
+ */
 export function isActiveFilter(f: ViewFilter, ctx: Pick<ViewContext, "properties" | "rows">): boolean {
   const prop = ctx.properties.find((p) => p.id === f.propertyId);
+  if (isRelationIdentityOperator(f.operator)) {
+    return prop?.type === "relation" && !!prop.config.databaseId && isRelationIdentityValue(f.value);
+  }
   if (!prop || !FILTER_OPERATORS_BY_KIND[filterKind(prop, ctx)].includes(f.operator)) return false;
   if (f.operator === "between") return !!parseDateRange(f.value);
   if (f.operator === "within") return !!parseRelativePeriod(f.value);
@@ -356,6 +419,11 @@ export function isActiveFilter(f: ViewFilter, ctx: Pick<ViewContext, "properties
 }
 
 export function matchesFilter(row: DatabaseRow, f: ViewFilter, ctx: ViewContext, now = new Date()): boolean {
+  if (isRelationIdentityOperator(f.operator)) {
+    assertRelationIdentityTarget(ctx, f);
+    const has = relationMembers(row, f.propertyId).includes(f.value as string);
+    return f.operator === "contains_id" ? has : !has;
+  }
   const prop = ctx.properties.find((p) => p.id === f.propertyId)!;
   const kind = filterKind(prop, ctx);
   const v = comparable(prop, kind, row, ctx);
@@ -484,12 +552,22 @@ function sortKey(prop: DatabaseProperty, kind: FilterKind, row: DatabaseRow, ctx
   }
 }
 
+/** UI consumers must distinguish unavailable evaluation from a successful empty result. */
+export function applyViewOrUnavailable(ctx: ViewContext, config: Parameters<typeof applyView>[1]): DatabaseRow[] | null {
+  try { return applyView(ctx, config); }
+  catch (error) {
+    if (error instanceof RelationIdentityFilterError) return null;
+    throw error;
+  }
+}
+
 /** Rows of a view: filtered (simple filters, all of them, then the advanced filter), then sorted (empty values last). */
 export function applyView(
   ctx: ViewContext,
   config: { filters?: ViewFilter[]; filterMode?: "and" | "or"; simpleFilters?: ViewFilter[]; sorts?: ViewSort[] },
   now = new Date(),
 ): DatabaseRow[] {
+  assertRelationIdentityFilters(ctx, [...(config.simpleFilters ?? []), ...(config.filters ?? [])]);
   const simple = (config.simpleFilters ?? []).filter((f) => isActiveFilter(f, ctx));
   const filters = (config.filters ?? []).filter((f) => isActiveFilter(f, ctx));
   let rows = ctx.rows;

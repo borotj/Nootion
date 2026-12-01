@@ -181,6 +181,7 @@ Operators, by column type:
 | multi_select | `contains`, `not_contains` | option name or id |
 | person, created_by, last_edited_by | `contains`, `not_contains` | user id, or `me` for you |
 | relation, file | `contains`, `not_contains` | text found in a linked row's title or a file's name |
+| relation only | `contains_id`, `not_contains_id` | exact native target row UUID |
 | all | `is_empty`, `is_not_empty` | none |
 
 ### Downstream file property readback
@@ -376,3 +377,9 @@ See the [MCP reference](MCP.md#downstream-database-backed-dashboard-widgets) for
 | `POST /api/pages/:id/dashboard-layout` | Create a native column group: blockId, columnIds (2–3 UUIDs), expectedRevision, optional widths and root placement. |
 
 Existing linked-view and dashboard-widget POST routes accept optional placement.parentColumnId with a fresh revision and one direct-child index or authorized anchor. See [MCP layout contract](MCP.md#downstream-native-dashboard-layout). Host editor role and unlocked host required for insertion, source viewer permission for database-backed components. Read-only token writes are refused. Invalid input is 400, inaccessible resources 404, stale or ambiguous placement 409, locked host 423. No generic block write, relocation or source mutation.
+
+### Exact relation membership
+
+Use `contains_id` and `not_contains_id` only on a relation property, with one live target row UUID from its configured database. The target need not already occur in the relation. Negative membership includes empty relations. The legacy title/filename operators remain unchanged. A missing, malformed, deleted, wrong-database or inaccessible reference fails the entire query, including OR branches and pagination, rather than becoming an empty or unrestricted result. Saved view writes use property IDs; an inaccessible saved identity is projected as `value: null`, not silently removed. Repair or remove the rule explicitly; do not write back a redacted configuration.
+
+Native single-space sync requires explicit peer support (`relationIdentityFilters=1` on pull, echoed as `true`, and `relationIdentityFilters: true` on push). The source, linked host (when applicable) and target must be authorized within the replicated space. An incompatible or unavailable identity view rejects its affected batch without advancing the cursor or transmitting a redacted canonical view. Legacy-only batches keep their existing contract. This can block a replica until the reference is repaired or the peer upgraded; it does not retroactively revoke previously downloaded offline data.
