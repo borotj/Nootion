@@ -280,6 +280,59 @@ describe("bounded bulk row safety", () => {
     expect(rest.statusCode).toBe(403);
   });
 
+  it("preserves derived values and reciprocal relations across bounded batches and both update policies", async () => {
+    const f = await fixture();
+    const client = await connect(f.base, f.bearer);
+    const reference = await invoke(client, "create_database", { spaceId: f.space, title: "Synthetic reference", columns: [{ name: "Weight", type: "number" }] });
+    const schema = await invoke(client, "get_database_schema", { databaseId: reference.id });
+    const weight = schema.properties.find((p: { name: string }) => p.name === "Weight");
+    const target = await invoke(client, "add_database_row", { databaseId: reference.id, values: { Weight: 7 } });
+    const createProperty = (name: string, type: string, config: object, twoWay?: boolean) =>
+      invoke(client, "create_database_property", { databaseId: f.databaseId, name, type, config, ...(twoWay ? { twoWay } : {}) });
+    const relation = await createProperty("Reference", "relation", { databaseId: reference.id }, true);
+    const twin = (await invoke(client, "get_database_schema", { databaseId: reference.id })).properties.find((p: { id: string }) => p.id === relation.config.twinPropertyId);
+    await createProperty("Weight total", "rollup", { relationPropertyId: relation.id, targetPropertyId: weight.id, rollupFunction: "sum" });
+    await createProperty("Double", "formula", { expression: 'prop("Score") * 2' });
+
+    const items = Array.from({ length: 31 }, (_, i) => item({ [f.title]: "Synthetic " + i, [f.score]: i + 1, [relation.id]: [target.id] }));
+    const ids: string[] = [];
+    for (const batch of [items.slice(0, 30), items.slice(30)]) {
+      const result = await invoke(client, "add_database_rows", { databaseId: f.databaseId, items: batch });
+      expect(result.results.map((r: { status: string }) => r.status)).toEqual(batch.map(() => "committed"));
+      ids.push(...result.results.map((r: { rowId: string }) => r.rowId));
+    }
+    expect(new Set(ids).size).toBe(31);
+    const query = (args: object = {}) => invoke(client, "query_database", { databaseId: f.databaseId, ...args });
+    const first = await query({ limit: 30, includeRowRevision: true });
+    expect(first.total).toBe(31);
+    expect(first.rows).toHaveLength(30);
+    expect(typeof first.nextCursor).toBe("string");
+    const tail = await query({ limit: 30, cursor: first.nextCursor, includeRowRevision: true });
+    expect(tail.rows).toHaveLength(1);
+    const initial = [...first.rows, ...tail.rows];
+    expect(new Set(initial.map(r => r.id))).toEqual(new Set(ids));
+    for (let i = 0; i < ids.length; i++) {
+      const row = initial.find(r => r.id === ids[i])!;
+      expect(row.values.Score).toBe(i + 1);
+      expect(row.values.Double).toEqual({ kind: "number", value: (i + 1) * 2 });
+      expect(row.values["Weight total"]).toEqual({ kind: "number", value: 7 });
+      expect(typeof row.revision).toBe("string");
+    }
+    const guarded = { operationId: randomUUID(), rowId: ids[0]!, expectedRevision: initial.find(r => r.id === ids[0])!.revision, values: { Score: 101, [relation.id]: null } };
+    const unconditional = { operationId: randomUUID(), rowId: ids[30]!, values: { Score: 102, [relation.id]: null } };
+    expect((await invoke(client, "update_database_rows", { databaseId: f.databaseId, items: [guarded] })).results[0].status).toBe("committed");
+    expect((await invoke(client, "update_database_rows", { databaseId: f.databaseId, conflictPolicy: "unconditional_patch", items: [unconditional] })).results[0].status).toBe("committed");
+    const current = await query({ limit: 200 });
+    for (const [id, score] of [[ids[0], 101], [ids[30], 102]] as const) {
+      const row = current.rows.find((r: { id: string }) => r.id === id);
+      expect(row.values.Score).toBe(score);
+      expect(row.values.Double).toEqual({ kind: "number", value: score * 2 });
+      expect(row.values).not.toHaveProperty("Reference");
+    }
+    const ref = await invoke(client, "query_database", { databaseId: reference.id });
+    expect(new Set(ref.rows[0].values[twin.name].map((r: { id: string }) => r.id))).toEqual(new Set(ids.slice(1, 30)));
+  });
+
   it("charges every attempted item and replay to the existing native limiter", async () => {
     const f = await fixture();
     const client = await connect(f.base, f.bearer);
