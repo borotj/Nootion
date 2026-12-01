@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { announceById } from './release-recovery.mjs';
 import { releaseApi } from './candidate-announcement.mjs';
 import { inspectManifest } from './registry-manifest.mjs';
-import { authorized, checkPromotionRun, verifyPromotionProof, acquire } from './direct-evidence.mjs';
+import { authorized, checkPromotionRun, verifyPromotionProof, acquire, verifyFreshScanArtifact } from './direct-evidence.mjs';
 import { repository, promotionWorkflow, ciWorkflow, smallLimit, need, id, sha, same, makeManifest } from './direct-gate.mjs';
 const env=process.env,token=env.GH_TOKEN;
 const n=v=>{need(typeof v==='string'&&/^[1-9][0-9]*$/.test(v)&&id(Number(v)),'Invalid ID');return Number(v);};
@@ -43,7 +43,8 @@ async function main(){
     const guard=async()=>{
       const ctx=await authorized({source,token,decisionId});
       checkPromotionRun(ctx,runId,attempt,'announce');
-      const expected=makeManifest({payload:ctx.payload,decisionId,registryDigest:manifest.digest,publicationRun:runId,publicationAttempt:attempt});
+      const freshScan=await verifyFreshScanArtifact(ctx,runId,token,manifest.fresh_scan);
+      const expected=makeManifest({payload:ctx.payload,decisionId,registryDigest:manifest.digest,publicationRun:runId,publicationAttempt:attempt,freshScan});
       need(same(expected,manifest),'Promotion manifest differs from exact approval');
       need(await inspectManifest({revision:source,imageId:ctx.descriptor.image_id,actor:env.GITHUB_ACTOR,token})===manifest.digest,'Registry identity changed');
       verifyPromotionProof(manifest,token);

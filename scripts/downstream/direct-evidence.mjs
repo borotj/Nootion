@@ -1,7 +1,7 @@
 // Trusted read-only evidence adapter. Never execute the candidate or use its code as a verifier.
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { createWriteStream, mkdtempSync, readFileSync, rmSync, writeFileSync, statSync } from 'node:fs';
+import { createWriteStream, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { tmpdir } from 'node:os';
@@ -12,9 +12,9 @@ import { collectVendorEvidence, policyFingerprint, riskFingerprint, readRuntime 
 import { githubEvidenceAdapter, readGitTree, protectedTreeFingerprint } from './restricted-live-evidence.mjs';
 import { downloadSecurityArtifact } from './candidate-artifact-evidence.mjs';
 import { repository, image, ledgerStart, migrationBase, riskHash, expiry, scope, ciWorkflow, reviewWorkflow, promotionWorkflow,
-  predicateType, mergeMarker, approvalMarker, need, sha, hex, digest, id, same, sameOwner, exactKeys, unexpired, checkDirectControl,
+  predicateType, mergeMarker, approvalMarker, need, sha, hex, id, same, sameOwner, unexpired, checkDirectControl,
   checkHistory, records, checkRun, checkMerge, artifactIdentity, selectArtifact, smallLimit, imageLimit, checkDescriptor, approvalPayload,
-  checkApproval, checkLoadedImage, checkFreshScan, makeManifest } from './direct-gate.mjs';
+  checkApproval, checkLoadedImage, checkFreshScan } from './direct-gate.mjs';
 const prefix='docs/downstream/', controlPath=prefix+'candidate-delivery.json', ledgerPath=prefix+'direct-revocations.json', envelopePath=prefix+'restricted-envelope.json';
 const archiveHelper=fileURLToPath(new URL('./direct-archive.py',import.meta.url));
 const root='repos/'+repository;
@@ -55,7 +55,7 @@ export function liveSource(source,token,decisionId){
   return {api,owner,controls,source,tree:treeAt(source),upstream:baseline.stable_revision,protected_hash:protectedTreeFingerprint(entries),
     policy_hash:policyFingerprint(entries),risk_hash:riskFingerprint(review),vendor};
 }
-export function verifyMerge(source,token,state){
+export function verifyMerge(source,_token,state){
   const {api,owner}=state, parents=git('show','-s','--format=%P',source).trim().split(' ');
   need(parents.length===2&&parents.every(sha)&&treeAt(parents[1])===state.tree,'Merged tree differs from reviewed head');
   const matches=api.mergedPrs(source).filter(p=>p.merge_commit_sha===source);
@@ -231,7 +231,7 @@ export function checkPromotionRun(context,runId,attempt,phase){
   return run;
 }
 export function checkScanFile(path,context){checkFreshScan(read(path),context.descriptor,context.original);}
-export function readPublicCandidate(token,source){
-  // gh's authenticated API is not the public discovery proof; verify with anonymous requests in consumer CLI.
-  return apiCall(token,root+'/releases/tags/candidate-'+source);
+export async function verifyFreshScanArtifact(context,runId,token,expected){
+  const fresh=await acquire({token,run:runId,source:context.descriptor.source,name:'direct-fresh-scan',member:'direct-fresh-scan.json',max:smallLimit,expected});
+  try{checkScanFile(fresh.path,context);return fresh.artifact;}finally{fresh.cleanup();}
 }

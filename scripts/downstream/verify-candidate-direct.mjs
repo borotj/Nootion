@@ -2,7 +2,7 @@
 // candidate checkout is Git data only. Never run the candidate or use manifest-supplied code.
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
-import { authorized, checkPromotionRun, verifyPromotionProof, verifyConsumerImage } from './direct-evidence.mjs';
+import { authorized, checkPromotionRun, verifyPromotionProof, verifyConsumerImage, verifyFreshScanArtifact } from './direct-evidence.mjs';
 import { repository, image, need, sha, id, digest, same, makeManifest } from './direct-gate.mjs';
 const root='https://api.github.com/repos/'+repository;
 const hash=bytes=>'sha256:'+createHash('sha256').update(bytes).digest('hex');
@@ -30,16 +30,22 @@ export function checkPublicDirect({release,tagRef,assetBytes,manifest}){
   need(id(a.id)&&a.name==='candidate.json'&&a.state==='uploaded'&&a.browser_download_url==='https://github.com/'+repository+'/releases/download/'+tag+'/candidate.json'&&
     Buffer.isBuffer(assetBytes)&&a.size===assetBytes.length&&a.digest===hash(assetBytes)&&same(JSON.parse(assetBytes.toString('utf8')),manifest),'Manifest asset bytes or identity mismatch');
 }
-export async function verifyFromTrustedCheckout({tag,token}){
-  need(typeof tag==='string'&&/^candidate-[0-9a-f]{40}$/.test(tag)&&typeof token==='string'&&token.length>0,'Exact tag and read-only credential required');
+export async function discoverPublicDirect(tag){
+  need(typeof tag==='string'&&/^candidate-[0-9a-f]{40}$/.test(tag),'Exact candidate tag required');
   const source=tag.slice('candidate-'.length),release=await publicRequest(root+'/releases/tags/'+tag);
   need(release?.tag_name===tag&&release.draft===false&&release.prerelease===true&&release.assets?.length===1&&release.assets[0].name==='candidate.json','No complete public candidate');
   const bytes=await publicRequest('https://github.com/'+repository+'/releases/download/'+tag+'/candidate.json',true);
   const manifest=JSON.parse(bytes.toString('utf8')),tagRef=await publicRequest(root+'/git/ref/tags/'+tag);
   checkPublicDirect({release,tagRef,assetBytes:bytes,manifest});
   need(manifest.source_sha===source,'Tag/source mismatch');
+  return {manifest,bytes};
+}
+export async function verifyFromTrustedCheckout({tag,token}){
+  need(typeof token==='string'&&token.length>0,'Read-only credential required');
+  const {manifest,bytes}=await discoverPublicDirect(tag),source=manifest.source_sha;
   const ctx=await authorized({source,token,decisionId:manifest.decision_id});
-  const expected=makeManifest({payload:ctx.payload,decisionId:manifest.decision_id,registryDigest:manifest.digest,publicationRun:manifest.publication_run,publicationAttempt:manifest.publication_attempt});
+  const freshScan=await verifyFreshScanArtifact(ctx,manifest.publication_run,token,manifest.fresh_scan);
+  const expected=makeManifest({payload:ctx.payload,decisionId:manifest.decision_id,registryDigest:manifest.digest,publicationRun:manifest.publication_run,publicationAttempt:manifest.publication_attempt,freshScan});
   need(same(expected,manifest),'Manifest differs from exact approval');
   checkPromotionRun(ctx,manifest.publication_run,manifest.publication_attempt,'consumer');
   verifyPromotionProof(manifest,token);

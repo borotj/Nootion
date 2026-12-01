@@ -1,7 +1,6 @@
 """Bounded ZIP extraction for immutable direct-candidate artifacts, never extract tar layers."""
-import hashlib
+import json
 import pathlib
-import shutil
 import stat
 import sys
 import tarfile
@@ -14,7 +13,7 @@ def require(ok, message):
 
 
 def extract(archive, target, name, maximum):
-    require(name in ("candidate.tar", "direct-descriptor.json", "direct-review.json", "direct-consumer.json", "candidate.json"), "unknown member")
+    require(name in ("candidate.tar", "direct-descriptor.json", "direct-review.json", "direct-consumer.json", "candidate.json", "direct-fresh-scan.json"), "unknown member")
     with zipfile.ZipFile(archive) as z:
         members = z.infolist()
         require(len(members) == 1, "unexpected ZIP members")
@@ -48,7 +47,17 @@ def validate_tar(path, maximum):
             seen.add(name)
             total += member.size
             require(total <= maximum, "expanded image tar exceeds bound")
-        require("manifest.json" in seen or "index.json" in seen, "missing image manifest")
+        require("manifest.json" in seen, "missing Docker save manifest")
+        m = tar.getmember("manifest.json")
+        require(m.isfile() and 0 < m.size <= 1024 * 1024, "invalid Docker save manifest")
+        with tar.extractfile(m) as f:
+            manifest = json.load(f)
+        require(isinstance(manifest, list) and len(manifest) == 1, "unexpected image count")
+        record = manifest[0]
+        require(record.get("RepoTags") == ["nootion-candidate:tested"] and
+                isinstance(record.get("Config"), str) and record["Config"] in seen and
+                isinstance(record.get("Layers"), list) and bool(record["Layers"]) and
+                all(isinstance(p, str) and p in seen for p in record["Layers"]), "unexpected saved image identity")
 
 
 if __name__ == "__main__":

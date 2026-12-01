@@ -1,18 +1,13 @@
 // Entrypoints run from a trusted checkout. All values from event payloads are data.
 import { readFileSync, appendFileSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { canonicalHash } from './candidate-v2-gate.mjs';
 import { githubEvidenceAdapter } from './restricted-live-evidence.mjs';
-import { repository, ciWorkflow, reviewWorkflow, promotionWorkflow, approvalMarker, checkEvent, sameOwner, need, id, sha, digest, same,
-  makeManifest, checkDescriptor } from './direct-gate.mjs';
-import { prepareDescriptor, reviewBuild, authorized, checkPromotionRun, inspectLocal, checkScanFile, verifyPromotionProof,
-  writeJson, acquire, liveSource, verifyConsumerImage } from './direct-evidence.mjs';
+import { repository, ciWorkflow, reviewWorkflow, promotionWorkflow, checkEvent, sameOwner, need, id, makeManifest } from './direct-gate.mjs';
+import { prepareDescriptor, reviewBuild, authorized, checkPromotionRun, inspectLocal, checkScanFile, verifyFreshScanArtifact, writeJson } from './direct-evidence.mjs';
 const env=process.env, token=env.GH_TOKEN;
 const n=v=>{need(typeof v==='string'&&/^[1-9][0-9]*$/.test(v)&&id(Number(v)),'Invalid numeric identifier');return Number(v);};
 const out=(k,v)=>{need(typeof v==='string'||typeof v==='number','Invalid output');need(!/[\r\n]/.test(String(v)),'Multiline output');appendFileSync(env.GITHUB_OUTPUT,k+'='+v+'\n');};
 const read=p=>JSON.parse(readFileSync(p,'utf8'));
-const exec=(cmd,args)=>execFileSync(cmd,args,{encoding:'utf8',timeout:30000,maxBuffer:16*1024*1024});
 function trustedContext(source,workflow,events){
   need(token&&env.GITHUB_REPOSITORY===repository&&env.GITHUB_REF==='refs/heads/develop'&&env.GITHUB_SHA===source&&
     env.GITHUB_WORKFLOW_REF===repository+'/'+workflow+'@refs/heads/develop'&&events.includes(env.GITHUB_EVENT_NAME)&&
@@ -58,7 +53,8 @@ async function main(){
       inspectLocal(ctx.descriptor);
     }else{
       inspectLocal(ctx.descriptor);
-      const manifest=makeManifest({payload:ctx.payload,decisionId,registryDigest:env.IMAGE_DIGEST,publicationRun:runId,publicationAttempt:attempt});
+      const freshScan=await verifyFreshScanArtifact(ctx,runId,token);
+      const manifest=makeManifest({payload:ctx.payload,decisionId,registryDigest:env.IMAGE_DIGEST,publicationRun:runId,publicationAttempt:attempt,freshScan});
       writeJson('candidate.json',manifest);
     }
     return;

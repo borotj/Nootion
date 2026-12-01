@@ -150,10 +150,11 @@ export function checkFreshScan(scan,d,original){
   };
   need(scan.Results?.length===2&&['alpine','node-pkg'].every(t=>same(identities(scan,t),identities(original,t))),'Fresh scan inventory differs');
 }
-export function makeManifest({payload,decisionId,registryDigest,publicationRun,publicationAttempt},now=Date.now()){
+export function makeManifest({payload,decisionId,registryDigest,publicationRun,publicationAttempt,freshScan},now=Date.now()){
   const d=payload.descriptor;
   checkDescriptor(d,now);
+  checkArtifactRef(freshScan,smallLimit);
   need(id(decisionId)&&digest(registryDigest)&&id(publicationRun)&&id(publicationAttempt)&&publicationRun!==d.build_run&&publicationRun!==payload.review_run,'Invalid promotion identity');
   return {schema_version:3,channel:'candidate',source_sha:d.source,upstream_sha:d.upstream,image,digest:registryDigest,platform:'linux/amd64',
-    security:{scope,expires_at:expiry,risk_hash:d.risk_hash},decision_id:decisionId,approval:payload,publication_run:publicationRun,publication_attempt:publicationAttempt};
+    security:{scope,expires_at:expiry,risk_hash:d.risk_hash},decision_id:decisionId,approval:payload,fresh_scan:freshScan,publication_run:publicationRun,publication_attempt:publicationAttempt};
 }
