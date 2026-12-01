@@ -369,15 +369,31 @@ export class RelationIdentityFilterError extends Error {
   }
 }
 
-/** Validate all identity predicates before any Boolean branch, row count or aggregation. */
+function assertRelationIdentityTarget(ctx: ViewContext, f: ViewFilter): void {
+  if (!isActiveFilter(f, ctx)) throw new RelationIdentityFilterError("invalid_relation_filter");
+  if (!ctx.relationIdentityTargets?.[f.propertyId]?.includes(f.value as string)) {
+    throw new RelationIdentityFilterError("unavailable_relation_reference");
+  }
+}
+
+function relationMembers(row: DatabaseRow, propertyId: string): string[] {
+  const value = row.values[propertyId];
+  if (value == null) return [];
+  if (!Array.isArray(value) || !value.every(id => typeof id === "string")) {
+    throw new RelationIdentityFilterError("unavailable_relation_reference");
+  }
+  return value as string[];
+}
+
+/** Validate all identity predicates and their cell shapes before any Boolean branch, row count or aggregation. */
 export function assertRelationIdentityFilters(ctx: ViewContext, filters: readonly ViewFilter[]): void {
+  const properties = new Set<string>();
   for (const f of filters) {
     if (!isRelationIdentityOperator(f.operator)) continue;
-    if (!isActiveFilter(f, ctx)) throw new RelationIdentityFilterError("invalid_relation_filter");
-    if (!ctx.relationIdentityTargets?.[f.propertyId]?.includes(f.value as string)) {
-      throw new RelationIdentityFilterError("unavailable_relation_reference");
-    }
+    assertRelationIdentityTarget(ctx, f);
+    properties.add(f.propertyId);
   }
+  for (const propertyId of properties) for (const row of ctx.rows) relationMembers(row, propertyId);
 }
 
 /** Whether a filter can be applied (the column exists, the operator fits it, a value is set when needed).
@@ -396,9 +412,8 @@ export function isActiveFilter(f: ViewFilter, ctx: Pick<ViewContext, "properties
 
 export function matchesFilter(row: DatabaseRow, f: ViewFilter, ctx: ViewContext, now = new Date()): boolean {
   if (isRelationIdentityOperator(f.operator)) {
-    assertRelationIdentityFilters(ctx, [f]);
-    const v = row.values[f.propertyId];
-    const has = Array.isArray(v) && v.includes(f.value as string);
+    assertRelationIdentityTarget(ctx, f);
+    const has = relationMembers(row, f.propertyId).includes(f.value as string);
     return f.operator === "contains_id" ? has : !has;
   }
   const prop = ctx.properties.find((p) => p.id === f.propertyId)!;
