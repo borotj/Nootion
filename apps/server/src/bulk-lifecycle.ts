@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import type { Db, DbLike } from "./db/index.js";
 import { auditEvents, bulkReceiptState, bulkRowReceipts } from "./db/schema.js";
@@ -37,6 +37,7 @@ export class BulkLifecycle {
   private readonly policyVersion: number;
   private readonly duration: number;
   private faulted = false;
+  private draining = false;
 
   constructor(private readonly db: Db, readonly retentionDays = 90, readonly maintenanceEnabled = false,
     private readonly monotonic: () => number = () => performance.now()) {
@@ -128,12 +129,13 @@ export class BulkLifecycle {
     }
   }
 
-  checkpoint() { this.rotateIfDue(); }
+  checkpoint() { if (!this.draining) this.rotateIfDue(); }
+  stopAdmission() { this.draining = true; }
   close() { this.faulted = true; this.secret.fill(0); }
 
   contract() {
     let admissionMode: "v2_only" | "closed" = "v2_only";
-    try { this.clock(this.db, false); } catch { admissionMode = "closed"; }
+    try { this.clock(this.db, false); if (this.draining) admissionMode = "closed"; } catch { admissionMode = "closed"; }
     return { contractVersion: 2, admissionMode, legacyReplay: "retained_only", identityFormat: "server_issued_v2", maxItems: 30 } as const;
   }
 
@@ -143,6 +145,7 @@ export class BulkLifecycle {
   }
 
   issue(scope: Scope, targets: Target[]) {
+    if (this.draining) throw closed();
     if (!targets.length || targets.length > 30) throw new HttpError(400, "invalid_input", "Issue 1–30 operation identities.");
     this.rotateIfDue();
     const { sample } = this.clock(this.db, false);
@@ -156,6 +159,7 @@ export class BulkLifecycle {
 
   /** Called inside the same immediate transaction as absence check, capacity check and reservation. */
   admit(tx: DbLike, key: Key, target: Target) {
+    if (this.draining) throw closed();
     if (!V2_ID.test(key.operationId)) throw new HttpError(409, "legacy_admission_closed", "New legacy operation identities are refused; reconcile any earlier attempt.");
     const [, generation, nonce, mac] = key.operationId.split(".") as [string, string, string, string];
     const { sample } = this.clock(tx, true);
@@ -200,6 +204,7 @@ export class BulkLifecycle {
   }
 
   compact(actorId: string) {
+    if (this.draining) throw closed();
     if (!this.maintenanceEnabled) throw new HttpError(409, "receipt_maintenance_disabled", "Receipt maintenance is disabled.");
     this.rotateIfDue();
     return this.db.transaction(tx => {
@@ -217,13 +222,14 @@ export class BulkLifecycle {
   }
 
   closeUnknown(actorId: string, key: Key, evidenceRef: string, reason: string) {
+    if (this.draining) throw closed();
     return this.db.transaction(tx => {
       const receipt = tx.select().from(bulkRowReceipts).where(keyWhere(key)).get();
       if (!receipt || !["reserved", "core"].includes(receipt.phase) || receipt.bootId === this.bootId) {
         throw new HttpError(409, "receipt_closure_refused", "Receipt is not pending from a prior stopped boot.");
       }
       this.resolve(tx, key, "closed_unknown");
-      this.audit(tx, actorId, { operation: "receipt_closed_unknown", reason, evidenceRef, phase: receipt.phase });
+      this.audit(tx, actorId, { operation: "receipt_closed_unknown", reason, evidenceRef, receiptRef: createHash("sha256").update(JSON.stringify([key.userId, key.databaseId, key.operationId])).digest("hex"), phase: receipt.phase });
       return { status: "indeterminate", code: "operation_reconciled_unknown", retryable: false } as const;
     }, { behavior: "immediate" });
   }

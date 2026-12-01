@@ -1,3 +1,5 @@
+import { BulkLifecycle } from "./bulk-lifecycle.js";
+import { bulkReceiptAdminRoutes } from "./routes/bulk-receipts.js";
 import { createSearchIndexer } from "./search-index.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -88,6 +90,7 @@ import { agentAction, findTokenUser, recordActivity, tokenRefusal, withTokenScop
 declare module "fastify" {
   interface FastifyInstance {
     db: Db;
+    bulkLifecycle: BulkLifecycle | null;
     config: Config;
     collab: Collab;
     plugins: PluginManager;
@@ -150,13 +153,22 @@ function rateLimiter(perMinute: number) {
   };
 }
 
-export async function buildApp(opts: { db: Db; config: Config; logger?: boolean; pushSender?: PushSender; mailSender?: MailSender }): Promise<FastifyInstance> {
+export async function buildApp(opts: { db: Db; config: Config; logger?: boolean; pushSender?: PushSender; mailSender?: MailSender; bulkLifecycle?: BulkLifecycle | null }): Promise<FastifyInstance> {
   const app = Fastify({
     logger: opts.logger ?? false,
     trustProxy: opts.config.trustProxy ?? DEFAULT_TRUST_PROXY,
     bodyLimit: 5 * 1024 * 1024,
   });
   app.decorate("db", opts.db);
+  const lifecycle = opts.bulkLifecycle === undefined ? new BulkLifecycle(opts.db, opts.config.bulkRetentionDays, opts.config.bulkMaintenance) : opts.bulkLifecycle;
+  app.decorate("bulkLifecycle", lifecycle);
+  // Production initializes authority before buildApp. In-process synthetic apps own their isolated authority.
+  if (lifecycle) {
+    const timer = setInterval(() => {
+      try { lifecycle.checkpoint(); } catch { app.log.error("Receipt lifecycle checkpoint failed; admission closed"); }
+    }, 60_000).unref();
+    app.addHook("onClose", async () => { clearInterval(timer); });
+  }
   // Texts say the name administrators gave the app ("Administration › Branding").
   loadAppName(opts.db);
   app.decorate("config", opts.config);
@@ -422,6 +434,7 @@ export async function buildApp(opts: { db: Db; config: Config; logger?: boolean;
   await app.register(publicRoutes, { prefix: "/api/public" });
   await app.register(attachmentRoutes, { prefix: "/api" });
   await app.register(databaseRoutes, { prefix: "/api/databases" });
+  await app.register(bulkReceiptAdminRoutes, { prefix: "/api/admin/bulk-receipts" });
   await app.register(exportRoutes, { prefix: "/api" });
   await app.register(searchRoutes, { prefix: "/api/search" });
   await app.register(notionRoutes, { prefix: "/api/import/notion" });

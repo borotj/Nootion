@@ -74,7 +74,7 @@ import { fromAutomation, rowSnapshot } from "../automations.js";
 import { assertUnlocked } from "../locks.js";
 import { checkRoleLinks, keepOneParent, roleTwin, setStructure, shiftDependents } from "../subitems.js";
 import { recordActivity } from "../api-tokens.js";
-import { bulkOperation, bulkValues, itemLimitError, type BulkOperation, type BulkResult } from "../bulk-row-contract.js";
+import { bulkOperation, bulkValues, itemLimitError, issuanceRequest, operationId as operationIdentity, normalizeOperationId, type BulkOperation, type BulkResult } from "../bulk-row-contract.js";
 import { completeReceipt, digest, findReceipt, markConflict, markCore, priorResult, reserveReceipt, rowRevision, type ReceiptKey } from "../bulk-row-receipts.js";
 
 /** Content-Disposition header of a download, with a non-ASCII-safe file name. */
@@ -169,6 +169,10 @@ function afterRoleLinks(tx: DbLike, properties: DatabaseProperty[], rowId: strin
 
 export const databaseRoutes: FastifyPluginAsync = async (app) => {
   const db = app.db;
+  const lifecycle = () => {
+    if (!app.bulkLifecycle) throw new HttpError(409, "bulk_admission_closed", "Bulk admission is closed.");
+    return app.bulkLifecycle;
+  };
 
   /** Relation cells being written need access to the related database (edit access when it is two-way). */
   const checkRelationAccess = (userId: string, properties: DatabaseProperty[], values: Record<string, unknown>) => {
@@ -195,6 +199,10 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
     if (!req.tokenScope) throw new HttpError(403, "bulk_token_required", "Bulk operations require a write token.");
     const allowed = kind === "create" ? ["values", "markdown", "bulkOperation"] : ["values", "bulkOperation"];
     if (Object.keys(body).some(k => !allowed.includes(k))) throw new HttpError(400, "invalid_bulk_input", "Unexpected bulk item field.");
+    if (typeof body.bulkOperation === "object" && body.bulkOperation !== null && "operationId" in body.bulkOperation
+        && !operationIdentity.safeParse(body.bulkOperation.operationId).success) {
+      throw new HttpError(400, "invalid_operation_identity", "Invalid operation identity encoding.");
+    }
     const operation = parseBody(bulkOperation, body.bulkOperation);
     const values = parseBody(bulkValues, body.values);
     if (kind === "create" && (operation.expectedRevision !== undefined || operation.conflictPolicy !== undefined)) {
@@ -207,7 +215,7 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
     const bounded = { values, ...operation, ...(typeof body.markdown === "string" ? { markdown: body.markdown } : {}) };
     const err = itemLimitError(bounded);
     if (err) throw new HttpError(400, err, "Bulk item limit exceeded.");
-    return { ...operation, operationId: operation.operationId.toLowerCase() };
+    return { ...operation, operationId: normalizeOperationId(operation.operationId) };
   }
 
   function assertUnambiguousValues(properties: DatabaseProperty[], values: Record<string, unknown>) {
@@ -234,7 +242,7 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
   const bulkResponse = (result: BulkResult) => ({ ...(result.rowId ? { row: { id: result.rowId } } : {}), bulkReceipt: result });
 
   // Databases the user can link to from a relation.
-  app.get("/", async (req) => {
+  app.get<{ Querystring: { includeBulkContract?: string } }>("/", async (req, reply) => {
     const user = requireUser(req);
     const canRead = canReadAs(db, user.id);
     const list: DatabaseSummary[] = db
@@ -248,7 +256,32 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
       .where(and(eq(pages.kind, "database"), isNull(pages.deletedAt)))
       .all()
       .filter((d) => canRead(d.id));
+    if (req.query.includeBulkContract === "true") {
+      reply.header("Cache-Control", "no-store");
+      return { databases: list, bulkContract: lifecycle().contract() };
+    }
     return { databases: list };
+  });
+
+  app.post<{ Params: { id: string } }>("/:id/bulk-operation-ids", async (req) => {
+    const user = requireUser(req);
+    if (!req.tokenScope || req.tokenScope.readOnly) throw new HttpError(403, "bulk_token_required", "Issuance requires a scoped write token.");
+    const { targets } = parseBody(issuanceRequest, req.body);
+    for (const target of targets) {
+      if (target.kind === "create") requireDatabase(db, user.id, req.params.id, "editor");
+      else {
+        const { page } = requireRow(db, user.id, req.params.id, target.rowId, "editor");
+        if (page.template) throw notFound();
+      }
+    }
+    return lifecycle().issue({ userId: user.id, databaseId: req.params.id }, targets);
+  });
+
+  app.get<{ Params: { id: string } }>("/:id/bulk-receipt-capacity", async (req, reply) => {
+    const user = requireUser(req);
+    requireDatabase(db, user.id, req.params.id, "viewer");
+    reply.header("Cache-Control", "no-store");
+    return lifecycle().preview({ userId: user.id, databaseId: req.params.id });
   });
 
   app.post("/", async (req) => {
@@ -623,7 +656,7 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
     if (input.templateId && !template) throw notFound();
     let id: string = randomUUID();
     if (key) {
-      const reservation = reserveReceipt(db, { ...key, kind: "create", rowId: id, digest: fingerprint! });
+      const reservation = reserveReceipt(db, { ...key, kind: "create", rowId: id, digest: fingerprint! }, lifecycle());
       if (!reservation.fresh) return bulkResponse(priorResult(reservation.receipt, fingerprint!, receiptVisibility(user.id, database.id, reservation.receipt.rowId)));
     }
     try {
@@ -680,7 +713,7 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
         const historicalRevision = rowRevision(db, database.id, id, listProperties(db, database.id));
         db.transaction(tx => {
           recordActivity(tx, { userId: user.id, agent: req.tokenScope!.name, action: "row.create", pageId: id });
-          completeReceipt(tx, key, historicalRevision);
+          completeReceipt(tx, key, historicalRevision, lifecycle());
         });
         return bulkResponse({ status: "committed", rowId: id, historicalRevision });
       }
@@ -758,13 +791,13 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
     checkRoleLinks(db, req.params.id, properties, req.params.rowId, values);
     const snapshot = rowSnapshot(db, req.params.id, req.params.rowId);
     if (key) {
-      const reservation = reserveReceipt(db, { ...key, kind: "update", rowId: req.params.rowId, digest: fingerprint! });
+      const reservation = reserveReceipt(db, { ...key, kind: "update", rowId: req.params.rowId, digest: fingerprint! }, lifecycle());
       if (!reservation.fresh) return bulkResponse(priorResult(reservation.receipt, fingerprint!, receiptVisibility(user.id, req.params.id, reservation.receipt.rowId)));
     }
     try {
       const applied = db.transaction((tx) => {
         if (key && bulk?.expectedRevision && rowRevision(tx, req.params.id, req.params.rowId, listProperties(tx, req.params.id)) !== bulk.expectedRevision) {
-          markConflict(tx, key);
+          markConflict(tx, key, lifecycle());
           return false;
         }
         const current = tx.select({ props: pages.props }).from(pages).where(eq(pages.id, req.params.rowId)).get()!;
@@ -802,7 +835,7 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
         const historicalRevision = rowRevision(db, req.params.id, req.params.rowId, listProperties(db, req.params.id));
         db.transaction(tx => {
           recordActivity(tx, { userId: user.id, agent: req.tokenScope!.name, action: "row.update", pageId: req.params.rowId });
-          completeReceipt(tx, key, historicalRevision);
+          completeReceipt(tx, key, historicalRevision, lifecycle());
         });
         return bulkResponse({ status: "committed", rowId: req.params.rowId, historicalRevision });
       }
