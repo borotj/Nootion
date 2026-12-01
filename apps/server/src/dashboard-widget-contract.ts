@@ -12,6 +12,7 @@ const chartType = z.enum(["bar", "column", "line", "donut"]);
 const mode = z.enum(["month", "week"]);
 const label = z.string().max(200);
 const measure = z.string().min(1).max(64);
+const calculation = z.object({ propertyId: key, unit: z.enum(["ratio", "percent"]) }).strict().nullable().optional();
 const calendarSource = z.object({
   databaseId: key,
   propertyId: nullableKey,
@@ -26,7 +27,7 @@ export type WidgetKind = (typeof widgetKinds)[number];
 // Defaults are native editor defaults, never used for a supplied invalid value.
 export const widgetConfig = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("databaseRows"), ...database, viewId: nullableKey.default(null), limit: limit.default(5) }).strict(),
-  z.object({ kind: z.literal("progressBar"), ...database, viewId: nullableKey.default(null), checkbox: nullableKey.default(null), label: label.default("") }).strict(),
+  z.object({ kind: z.literal("progressBar"), ...database, viewId: nullableKey.default(null), checkbox: nullableKey.default(null), calculation, label: label.default("") }).strict(),
   z.object({ kind: z.literal("chart"), ...database, viewId: nullableKey.default(null), chartType: chartType.default("bar"), groupBy: nullableKey.default(null), measure: measure.default("count") }).strict(),
   z.object({ kind: z.literal("calendarBlock"), sources, mode: mode.default("month") }).strict(),
   z.object({ kind: z.literal("upcomingEvents"), sources, days: days.default(14) }).strict(),
@@ -38,7 +39,7 @@ export type WidgetConfig = z.infer<typeof widgetConfig>;
 const dbPatch = { databaseId: key.optional(), viewId: nullableKey.optional() };
 const widgetPatch = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("databaseRows"), ...dbPatch, limit: limit.optional() }).strict(),
-  z.object({ kind: z.literal("progressBar"), ...dbPatch, checkbox: nullableKey.optional(), label: label.optional() }).strict(),
+  z.object({ kind: z.literal("progressBar"), ...dbPatch, checkbox: nullableKey.optional(), calculation, label: label.optional() }).strict(),
   z.object({ kind: z.literal("chart"), ...dbPatch, chartType: chartType.optional(), groupBy: nullableKey.optional(), measure: measure.optional() }).strict(),
   z.object({ kind: z.literal("calendarBlock"), sources: sources.optional(), mode: mode.optional() }).strict(),
   z.object({ kind: z.literal("upcomingEvents"), sources: sources.optional(), days: days.optional() }).strict(),

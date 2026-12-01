@@ -3,11 +3,11 @@ import { Link } from "react-router-dom";
 import type { NodeViewProps } from "@tiptap/react";
 import { NodeViewWrapper } from "@tiptap/react";
 import { BarChart3 } from "lucide-react";
-import { intlLocale, orderedOptions, t, type DatabaseProperty, type DatabaseRow, type DateValue } from "@nootion/shared";
+import { aggregateVisualGroups, intlLocale, isComputedVisualProperty, nativeChartGroupTypes, orderedOptions, t, visualGroupProperty, visualGroupValue, visualNumericProperty, visualRollupKind, type DatabaseProperty, type DatabaseRow, type DateValue, type VisualGroupKey } from "@nootion/shared";
 import { useUserDirectory } from "../../lib/queries";
 import { pageTitle } from "../../lib/tree";
 import { pageIcon } from "../../lib/icons";
-import { formatNumber, formatValue } from "../../database/format";
+import { formatCalc, formatNumber, formatValue, numberFormatOf } from "../../database/format";
 import { Widget, empty, isPublic } from "../HomeWidgets";
 import { DatabaseFields, Field, OPTION_HEX, PALETTE, field, useSettings, useViewRows } from "./shared";
 
@@ -19,8 +19,12 @@ interface Group {
   color: string;
 }
 
-const GROUPABLE = ["status", "select", "multi_select", "checkbox", "person", "created_by", "last_edited_by", "date", "created_time", "last_edited_time", "text", "url", "email", "number"];
-const MAX_GROUPS = 12;
+const GROUPABLE = (nativeChartGroupTypes as readonly string[]).filter(type => type !== "title");
+type RollupTargets = Record<string, DatabaseProperty | null>;
+function visualFormat(n: number, prop: DatabaseProperty, targets: RollupTargets) {
+  const kind = visualRollupKind(prop);
+  return kind ? formatCalc({ kind, value: n }, targets[prop.id]) : formatNumber(n, numberFormatOf(prop));
+}
 
 const monthLabel = (key: string) => new Date(`${key}-01T00:00:00`).toLocaleDateString(intlLocale(), { month: "short", year: "numeric" });
 
@@ -29,10 +33,20 @@ function keysOf(
   row: DatabaseRow,
   prop: DatabaseProperty | undefined,
   people: Record<string, string>,
-): { key: string; label: string; color?: string; order?: number }[] {
+  targets: RollupTargets,
+): VisualGroupKey[] | null {
   if (!prop) return [{ key: "all", label: t("widget.chartAll") }];
   const v = prop.type === "title" ? row.title : row.values[prop.id];
   const none = { key: "", label: t("widget.chartNone"), order: 1e9 };
+  if (isComputedVisualProperty(prop) || (prop.type === "number" && v != null)) {
+    const scalar = visualGroupValue(prop, v);
+    if (!scalar) return null;
+    if (scalar.kind === "text" && scalar.value === "") return [none];
+    const label = scalar.kind === "number" ? visualFormat(scalar.value, prop, targets) : scalar.kind === "boolean" ? t(scalar.value ? "common.yes" : "common.no") : scalar.value;
+    // A numeric zero, text "0" and boolean false are distinct even when displayed alike.
+    const typedLabel = prop.type === "formula" && scalar.kind !== "boolean" ? label + " · " + t(scalar.kind === "number" ? "type.number" : "type.text") : label;
+    return [{ key: JSON.stringify([scalar.kind, scalar.value]), label: typedLabel, ...(scalar.kind === "boolean" ? { order: scalar.value ? 0 : 1 } : {}) }];
+  }
   if (v === null || v === undefined || v === "" || (Array.isArray(v) && !v.length))
     return prop.type === "checkbox" ? [{ key: "no", label: t("common.no"), order: 1 }] : [none];
   switch (prop.type) {
@@ -67,48 +81,31 @@ function keysOf(
   }
 }
 
-function groups(rows: DatabaseRow[], props: DatabaseProperty[], groupBy: string | null, measure: string, people: Record<string, string>): Group[] {
-  const prop = props.find((p) => p.id === groupBy);
-  const num = props.find((p) => p.id === measure);
-  const map = new Map<string, { label: string; value: number; color?: string; order?: number }>();
-  for (const row of rows) {
-    const n = num ? Number(row.values[num.id]) : 1;
-    if (num && !Number.isFinite(n)) continue;
-    for (const k of keysOf(row, prop, people)) {
-      const g = map.get(k.key) ?? { label: k.label, value: 0, color: k.color, order: k.order };
-      g.value += n;
-      map.set(k.key, g);
-    }
-  }
-  let list = [...map].map(([key, g]) => ({ key, ...g }));
-  // Options and dates keep their order; anything else goes from the biggest.
-  const ordered = list.some((g) => g.order !== undefined && g.order < 1e9);
-  list.sort((a, b) => (ordered ? (a.order ?? 1e8) - (b.order ?? 1e8) : b.value - a.value));
-  if (list.length > MAX_GROUPS) {
-    const rest = list.slice(MAX_GROUPS - 1);
-    list = [
-      ...list.slice(0, MAX_GROUPS - 1),
-      { key: "_other", label: t("widget.chartOther"), value: rest.reduce((s, g) => s + g.value, 0), color: undefined, order: undefined },
-    ];
-  }
-  return list.map((g, i) => ({ key: g.key, label: g.label, value: g.value, color: g.color ?? PALETTE[i % PALETTE.length]! }));
+function groups(rows: DatabaseRow[], group: DatabaseProperty | undefined, measure: DatabaseProperty | undefined, people: Record<string, string>, targets: RollupTargets, kind: Kind): Group[] | null {
+  const list = aggregateVisualGroups(rows, measure, row => keysOf(row, group, people, targets), kind === "donut", t("widget.chartOther"));
+  return list?.map((g, i) => ({ ...g, color: g.color ?? PALETTE[i % PALETTE.length]! })) ?? null;
 }
 
 export function ChartView({ node, updateAttributes, editor, extension }: NodeViewProps) {
   const attrs = node.attrs as { databaseId: string | null; viewId: string | null; kind: Kind; groupBy: string | null; measure: string };
   const editable = editor.isEditable && !isPublic(extension);
   const settings = useSettings();
-  const { db, data, rows, invalidView, identityUnavailable } = useViewRows(isPublic(extension) ? null : attrs.databaseId, attrs.viewId);
+  const { db, data, rows, invalidView, identityUnavailable, calculationReady, hasComputedFilters, computedFilterUnavailable } = useViewRows(isPublic(extension) ? null : attrs.databaseId, attrs.viewId);
   const directory = useUserDirectory();
   const people = useMemo(() => Object.fromEntries((directory.data ?? []).map((u) => [u.id, u.name])), [directory.data]);
   const props = useMemo(() => data?.properties ?? [], [data?.properties]);
-  const groupProp = props.find((p) => p.id === attrs.groupBy) ?? props.find((p) => p.type === "status" || p.type === "select") ?? props.find((p) => GROUPABLE.includes(p.type));
-  const numberProp = props.find((p) => p.id === attrs.measure);
+  const groupProp = attrs.groupBy == null
+    ? props.find(p => p.type === "status" || p.type === "select") ?? props.find(p => GROUPABLE.includes(p.type))
+    : props.find(p => p.id === attrs.groupBy && visualGroupProperty(p));
+  const numberProp = attrs.measure === "count" ? undefined : props.find(p => p.id === attrs.measure && visualNumericProperty(p));
+  const invalidConfig = (attrs.groupBy != null && !groupProp) || (attrs.measure !== "count" && !numberProp);
+  const computed = hasComputedFilters || !!(groupProp && isComputedVisualProperty(groupProp)) || !!(numberProp && isComputedVisualProperty(numberProp));
   const list = useMemo(
-    () => (data ? groups(rows, props, groupProp?.id ?? null, attrs.measure, people) : []),
-    [data, rows, props, groupProp?.id, attrs.measure, people],
+    () => data && !invalidConfig && !computedFilterUnavailable && (!computed || calculationReady)
+      ? groups(rows, groupProp, numberProp, people, data.rollupTargets, attrs.kind) : null,
+    [data, rows, groupProp, numberProp, people, attrs.kind, invalidConfig, computedFilterUnavailable, computed, calculationReady],
   );
-  const fmt = (n: number) => (numberProp ? formatNumber(n, numberProp) : n.toLocaleString(intlLocale()));
+  const fmt = (n: number) => numberProp && data ? visualFormat(n, numberProp, data.rollupTargets) : n.toLocaleString(intlLocale());
   if (isPublic(extension)) return <NodeViewWrapper />;
 
   const title = data ? (
@@ -135,10 +132,14 @@ export function ChartView({ node, updateAttributes, editor, extension }: NodeVie
         <p className={empty}>🔒 {t("database.private")}</p>
       ) : invalidView ? (
         <p role="alert" data-widget-invalid-view className={empty}>{identityUnavailable ? t("filter.identityUnavailable") : `${t("widget.view")}: ${t("error.notFound")}`}</p>
-      ) : data && !list.length ? (
+      ) : !data || (computed && !calculationReady && db.isFetching) ? (
+        <p className={empty}>{t("common.loading")}</p>
+      ) : list === null ? (
+        <p role="alert" data-widget-value-unavailable className={empty}>{t("widget.valueUnavailable")}</p>
+      ) : !list.length ? (
         <p className={empty}>{t("widget.rowsEmpty")}</p>
       ) : (
-        data && <ChartBody kind={attrs.kind} list={list} fmt={fmt} />
+        <ChartBody kind={attrs.kind} list={list} fmt={fmt} />
       )}
       {settings.panel(
         <>
@@ -163,9 +164,10 @@ export function ChartView({ node, updateAttributes, editor, extension }: NodeVie
                 </div>
               </Field>
               <Field label={t("widget.chartGroupBy")}>
-                <select className={field} value={groupProp?.id ?? ""} onChange={(e) => updateAttributes({ groupBy: e.target.value })}>
+                <select className={field} value={attrs.groupBy ?? groupProp?.id ?? ""} onChange={(e) => updateAttributes({ groupBy: e.target.value })}>
+                  {attrs.groupBy != null && !groupProp && <option value={attrs.groupBy} disabled>{t("widget.valueUnavailable")}</option>}
                   {props
-                    .filter((p) => GROUPABLE.includes(p.type) || p.type === "title")
+                    .filter(visualGroupProperty)
                     .map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.name}
@@ -174,10 +176,11 @@ export function ChartView({ node, updateAttributes, editor, extension }: NodeVie
                 </select>
               </Field>
               <Field label={t("widget.chartMeasure")}>
-                <select className={field} value={numberProp?.id ?? "count"} onChange={(e) => updateAttributes({ measure: e.target.value })}>
+                <select className={field} value={attrs.measure} onChange={(e) => updateAttributes({ measure: e.target.value })}>
+                  {attrs.measure !== "count" && !numberProp && <option value={attrs.measure} disabled>{t("widget.valueUnavailable")}</option>}
                   <option value="count">{t("widget.chartCount")}</option>
                   {props
-                    .filter((p) => p.type === "number" || p.type === "currency" || p.type === "percent")
+                    .filter(visualNumericProperty)
                     .map((p) => (
                       <option key={p.id} value={p.id}>
                         {t("widget.chartSum", { name: p.name })}
@@ -196,7 +199,12 @@ export function ChartView({ node, updateAttributes, editor, extension }: NodeVie
 
 function ChartBody({ kind, list, fmt }: { kind: Kind; list: Group[]; fmt: (n: number) => string }) {
   const [hover, setHover] = useState<string | null>(null);
-  const max = Math.max(...list.map((g) => g.value), 0) || 1;
+  const scale = Math.max(...list.map(g => Math.abs(g.value))) || 1;
+  const max = Math.max(...list.map(g => g.value / scale), 0);
+  const min = Math.min(...list.map(g => g.value / scale), 0);
+  const span = max - min || 1;
+  const position = (v: number) => (v / scale - min) / span;
+  const zero = position(0) * 100;
   const box = "rounded-xl border border-neutral-200 p-3 dark:border-neutral-800";
   const dim = (g: Group) => (hover && hover !== g.key ? 0.35 : 1);
 
@@ -208,10 +216,12 @@ function ChartBody({ kind, list, fmt }: { kind: Kind; list: Group[]; fmt: (n: nu
             <span className="w-28 shrink-0 truncate text-right text-neutral-500" title={g.label}>
               {g.label}
             </span>
-            <span className="h-5 min-w-0 flex-1">
+            <span className="relative h-5 min-w-0 flex-1">
+              <span className="absolute inset-y-0 border-l border-neutral-300 dark:border-neutral-700" style={{ left: `${zero}%` }} />
               <span
-                className="block h-full rounded-sm transition-[width,opacity] duration-500 ease-out"
-                style={{ width: `${Math.max((g.value / max) * 100, 0.5)}%`, background: g.color, opacity: dim(g) }}
+                data-chart-value={g.value}
+                className="absolute h-full rounded-sm transition-[width,opacity] duration-500 ease-out"
+                style={{ left: `${Math.min(zero, position(g.value) * 100)}%`, width: `${Math.abs(position(g.value) * 100 - zero)}%`, background: g.color, opacity: dim(g) }}
               />
             </span>
             <span className="w-16 shrink-0 tabular-nums text-neutral-600 dark:text-neutral-300">{fmt(g.value)}</span>
@@ -221,7 +231,7 @@ function ChartBody({ kind, list, fmt }: { kind: Kind; list: Group[]; fmt: (n: nu
     );
 
   if (kind === "donut") {
-    const total = list.reduce((s, g) => s + Math.max(g.value, 0), 0) || 1;
+    const total = list.reduce((s, g) => s + g.value, 0);
     let angle = -Math.PI / 2;
     const R = 60;
     const r = 38;
@@ -231,7 +241,7 @@ function ChartBody({ kind, list, fmt }: { kind: Kind; list: Group[]; fmt: (n: nu
         <div className={`${box} flex flex-col items-center gap-4 @sm:flex-row @sm:gap-6`}>
           <svg viewBox="-70 -70 140 140" className="h-40 w-40 shrink-0">
             {list.map((g) => {
-              const share = Math.max(g.value, 0) / total;
+              const share = g.value / total;
               const a0 = angle;
               const a1 = (angle += share * Math.PI * 2);
               if (share >= 0.9999) return <circle key={g.key} r={(R + r) / 2} fill="none" stroke={g.color} strokeWidth={R - r} />;
@@ -265,7 +275,7 @@ function ChartBody({ kind, list, fmt }: { kind: Kind; list: Group[]; fmt: (n: nu
                 <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: g.color }} />
                 <span className="min-w-0 truncate">{g.label}</span>
                 <span className="ml-auto tabular-nums text-neutral-500">
-                  {fmt(g.value)} · {Math.round((Math.max(g.value, 0) / total) * 100)}%
+                  {fmt(g.value)} · {Math.round((g.value / total) * 100)}%
                 </span>
               </li>
             ))}
@@ -280,7 +290,7 @@ function ChartBody({ kind, list, fmt }: { kind: Kind; list: Group[]; fmt: (n: nu
   const H = 200;
   const pad = { l: 8, r: 8, t: 14, b: 34 };
   const step = (W - pad.l - pad.r) / list.length;
-  const y = (v: number) => pad.t + (H - pad.t - pad.b) * (1 - Math.max(v, 0) / max);
+  const y = (v: number) => pad.t + (H - pad.t - pad.b) * (1 - position(v));
   const x = (i: number) => pad.l + step * (i + 0.5);
   const label = (s: string) => (s.length > 12 ? `${s.slice(0, 11)}…` : s);
   return (
@@ -291,8 +301,8 @@ function ChartBody({ kind, list, fmt }: { kind: Kind; list: Group[]; fmt: (n: nu
             key={f}
             x1={pad.l}
             x2={W - pad.r}
-            y1={y(max * f)}
-            y2={y(max * f)}
+            y1={pad.t + (H - pad.t - pad.b) * (1 - f)}
+            y2={pad.t + (H - pad.t - pad.b) * (1 - f)}
             className="stroke-neutral-200 dark:stroke-neutral-800"
             strokeDasharray="2 3"
           />
@@ -314,9 +324,10 @@ function ChartBody({ kind, list, fmt }: { kind: Kind; list: Group[]; fmt: (n: nu
             {kind === "column" ? (
               <rect
                 x={x(i) - Math.min(step * 0.35, 28)}
-                y={y(g.value)}
+                y={Math.min(y(g.value), y(0))}
                 width={Math.min(step * 0.7, 56)}
-                height={Math.max(y(0) - y(g.value), 1)}
+                height={Math.abs(y(0) - y(g.value))}
+                data-chart-value={g.value}
                 rx={3}
                 fill={g.color}
                 opacity={dim(g)}

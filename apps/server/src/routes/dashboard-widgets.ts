@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { FastifyPluginAsync } from "fastify";
 import { eq } from "drizzle-orm";
-import { atLeast, calendarDateProp } from "@nootion/shared";
+import { atLeast, calendarDateProp, visualNumericProperty, visualGroupProperty } from "@nootion/shared";
 import { pages } from "../db/schema.js";
 import { canReadAs, listProperties, listViews, validateIdentityConfig } from "../databases.js";
 import { readContent, insertPageBlock, updatePageBlockAttributes, type ProseMirrorNode } from "../collab.js";
@@ -16,12 +16,10 @@ import { pageBlocks, placementTarget, checkNestedRetry, contentRevision, conflic
 import { multi, sourceRecords, widgetKind, sourceIds, checkIdentity, nativeId } from "../dashboard-widget-address.js";
 import { visibleLayoutBlock } from "../dashboard-layout-access.js";
 
-const groupTypes = ["title", "status", "select", "multi_select", "checkbox", "person", "created_by", "last_edited_by", "date", "created_time", "last_edited_time", "text", "url", "email", "number"];
-const numberTypes = ["number", "currency", "percent"];
 const authorTypes = ["text", "select", "status"];
 const fields: Record<WidgetKind, string[]> = {
   databaseRows: ["databaseId", "viewId", "limit"],
-  progressBar: ["databaseId", "viewId", "checkbox", "label"],
+  progressBar: ["databaseId", "viewId", "checkbox", "calculation", "label"],
   chart: ["databaseId", "viewId", "chartType", "groupBy", "measure"],
   calendarBlock: ["sources", "mode"],
   upcomingEvents: ["sources", "days"],
@@ -37,6 +35,7 @@ function storedConfig(node: ProseMirrorNode): WidgetConfig {
   if (multi(kind)) {
     data.sources = sourceRecords(node).map(s => ({ databaseId: s.databaseId, propertyId: s.propertyId === undefined ? null : s.propertyId, color: s.color === undefined ? "blue" : s.color }));
   }
+  if (kind === "progressBar" && data.calculation == null) delete data.calculation;
   return parseBody(widgetConfig, { kind, ...data });
 }
 
@@ -83,10 +82,12 @@ export const dashboardWidgetRoutes: FastifyPluginAsync = async (app) => {
     if (view) validateIdentityConfig(db, props, view.config, canReadAs(db, userId));
     const matches = (id: string, types: string[]) => props.some(p => p.id === id && types.includes(p.type));
     if (config.kind === "progressBar") {
-      if (config.checkbox !== null ? !matches(config.checkbox, ["checkbox"]) : !props.some(p => p.type === "checkbox")) throw invalid("A checkbox property is required.");
+      if (config.calculation) {
+        if (config.checkbox !== null || !props.some(p => p.id === config.calculation!.propertyId && visualNumericProperty(p))) throw invalid("A calculated progress property and explicit unit are required, without a checkbox.");
+      } else if (config.checkbox !== null ? !matches(config.checkbox, ["checkbox"]) : !props.some(p => p.type === "checkbox")) throw invalid("A checkbox property is required.");
     } else if (config.kind === "chart") {
-      if (config.groupBy !== null && !matches(config.groupBy, groupTypes)) throw invalid("Unsupported chart grouping property.");
-      if (config.measure !== "count" && !matches(config.measure, numberTypes)) throw invalid("Chart measure must be count or a numeric property.");
+      if (config.groupBy !== null && !props.some(p => p.id === config.groupBy && visualGroupProperty(p))) throw invalid("Unsupported chart grouping property.");
+      if (config.measure !== "count" && !props.some(p => p.id === config.measure && visualNumericProperty(p))) throw invalid("Chart measure must be count or a numeric property.");
     } else if (config.kind === "quoteOfDay") {
       if (config.authorProp !== null && !matches(config.authorProp, authorTypes)) throw invalid("Unsupported quote author property.");
     }
@@ -151,6 +152,8 @@ export const dashboardWidgetRoutes: FastifyPluginAsync = async (app) => {
     const pageId = req.params.id;
     const input = parseBody(widgetCreate, req.body);
     host(user.id, pageId, true);
+    // Null is an explicit reset on patch, but legacy/create readback omits the optional mode.
+    if (input.config.kind === "progressBar" && input.config.calculation === null) delete input.config.calculation;
     validate(user.id, input.config);
     const node: ProseMirrorNode = {
       type: input.config.kind,
@@ -212,6 +215,7 @@ export const dashboardWidgetRoutes: FastifyPluginAsync = async (app) => {
       if (current.kind !== input.config.kind) throw invalid("Widget kind cannot change.");
       const next = parseBody(widgetConfig, { ...current, ...input.config });
       validate(user.id, next);
+      if (next.kind === "progressBar" && next.calculation === null) delete next.calculation;
       const previousFields: Record<string, unknown> = { ...current };
       const nextFields: Record<string, unknown> = { ...next };
       const attrs: Record<string, unknown> = {};

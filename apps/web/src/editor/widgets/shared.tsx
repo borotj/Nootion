@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Settings2 } from "lucide-react";
-import { applyViewOrUnavailable, hasRelationIdentityFilters, t, type ViewContext } from "@nootion/shared";
+import { applyViewOrUnavailable, hasRelationIdentityFilters, isComputedVisualProperty, t, type ViewContext } from "@nootion/shared";
 import { useOnline } from "../../lib/api";
+import { useOfflineQueue } from "../../lib/offline";
+import { useIsMutating } from "@tanstack/react-query";
 import { useSession } from "../../lib/session";
 import { pageTitle } from "../../lib/tree";
 import { pageIcon } from "../../lib/icons";
@@ -90,13 +92,26 @@ export function useViewRows(databaseId: string | null, viewId: string | null) {
   const view = viewId == null ? data?.views[0] : data?.views.find(v => v.id === viewId);
   const missingView = !!data && viewId != null && !view;
   const online = useOnline();
+  const { pending } = useOfflineQueue();
+  const mutating = useIsMutating();
   const ctx: ViewContext | null = useMemo(() => (data ? { ...data, me } : null), [data, me]);
   const evaluated = useMemo(() => {
     if (hasRelationIdentityFilters(view?.config) && (!online || db.isError)) return null;
     return ctx && !missingView ? applyViewOrUnavailable(ctx, view?.config ?? {}) : [];
   }, [ctx, missingView, view?.config, online, db.isError]);
   const identityUnavailable = evaluated === null;
-  return { db, data, view, rows: evaluated ?? [], invalidView: missingView || identityUnavailable, identityUnavailable };
+  // Computed widgets must not present cached/offline or optimistic values as newly resolved data.
+  const calculationReady = online && db.isSuccess && db.isFetchedAfterMount && !db.isFetching && pending === 0 && mutating === 0;
+  const computedFilters = [...(view?.config.simpleFilters ?? []), ...(view?.config.filters ?? [])]
+    .map(f => data?.properties.find(p => p.id === f.propertyId))
+    .filter(p => p !== undefined && isComputedVisualProperty(p));
+  // An unavailable dependency can otherwise silently exclude a row from a computed filter.
+  const computedFilterUnavailable = computedFilters.some(p => data?.rows.some(row => {
+    const v = row.values[p!.id];
+    return v == null || (typeof v === "object" && "kind" in v && v.kind === "error");
+  }));
+  return { db, data, view, rows: evaluated ?? [], invalidView: missingView || identityUnavailable, identityUnavailable,
+    calculationReady, hasComputedFilters: computedFilters.length > 0, computedFilterUnavailable };
 }
 
 /** Re-renders every `ms` milliseconds; returns the current time. */
