@@ -502,17 +502,18 @@ try {
   console.log("Chromium and MCP verified the same nested calculations after a second-hop source edit.");
 
   await navigate(base + "/page/" + calcDashboard.id);
+  const has = (selector: string) => "!!document.querySelector(" + JSON.stringify(selector) + ")";
   const visual = (total: number, progress: number) => visible(
-    "!!document.querySelector('[data-chart=bar] [data-chart-value=\\"" + total + "\\"]') && !!document.querySelector('[data-widget=progress] [data-progress=\\"" + progress + "\\"]')"
+    has(`[data-chart=bar] [data-chart-value="${total}"]`) + " && " + has(`[data-widget=progress] [data-progress="${progress}"]`)
   );
   await visual(42, 70);
-  await visible("(() => { const c = document.querySelector('[data-chart=column]'); const n = c?.querySelector('[data-chart-value=\\"-3\\"]'); const p = c?.querySelector('[data-chart-value=\\"9\\"]'); const zero = c?.querySelector('[data-chart-zero]'); return !!n && !!p && !!zero && Number(n.getAttribute('height')) > 0 && Number(p.getAttribute('height')) > 0 && Math.abs(Number(n.getAttribute('y')) - Number(zero.getAttribute('y1'))) < 0.1 && Number(p.getAttribute('y')) < Number(zero.getAttribute('y1')); })()");
-  await visible("(() => { const c = document.querySelector('[data-chart=line]'); const n = c?.querySelector('[data-chart-value=\\"-3\\"]'); const p = c?.querySelector('[data-chart-value=\\"9\\"]'); const z = c?.querySelector('[data-chart-zero]'); return !!n && !!p && !!z && Number(n.getAttribute('cy')) > Number(z.getAttribute('y1')) && Number(p.getAttribute('cy')) < Number(z.getAttribute('y1')); })()");
+  await visible(`(() => { const c = document.querySelector("[data-chart=column]"); const n = c?.querySelector('[data-chart-value="-3"]'); const p = c?.querySelector('[data-chart-value="9"]'); const zero = c?.querySelector("[data-chart-zero]"); return !!n && !!p && !!zero && Number(n.getAttribute("height")) > 0 && Number(p.getAttribute("height")) > 0 && Math.abs(Number(n.getAttribute("y")) - Number(zero.getAttribute("y1"))) < 0.1 && Number(p.getAttribute("y")) < Number(zero.getAttribute("y1")); })()`);
+  await visible(`(() => { const c = document.querySelector("[data-chart=line]"); const n = c?.querySelector('[data-chart-value="-3"]'); const p = c?.querySelector('[data-chart-value="9"]'); const z = c?.querySelector("[data-chart-zero]"); return !!n && !!p && !!z && Number(n.getAttribute("cy")) > Number(z.getAttribute("y1")) && Number(p.getAttribute("cy")) < Number(z.getAttribute("y1")); })()`);
   await visible("document.querySelectorAll('[data-widget=chart] [data-widget-value-unavailable]').length === 1 && !document.querySelector('[data-chart=donut]')");
   await call("update_database_row", { databaseId: database.id, rowId: row.id, values: { Score: 16 } });
   // Existing dependency-aware polling, without a reload or a second computation engine.
   await visual(48, 80);
-  await visible("!!document.querySelector('[data-chart=column] [data-chart-value=\\"11\\"]')");
+  await visible(has('[data-chart=column] [data-chart-value="11"]'));
   await call("update_database_row", { databaseId: calcRoot.id, rowId: calcParent.id, values: { Goal: 0 } });
   await visible("!!document.querySelector('[data-widget=progress] [data-widget-value-unavailable]') && !document.querySelector('[data-widget=progress] [data-progress]')");
   await call("update_database_row", { databaseId: calcRoot.id, rowId: calcParent.id, values: { Goal: 60 } });

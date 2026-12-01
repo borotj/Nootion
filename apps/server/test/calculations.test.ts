@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { aggregateVisualGroups, calcFunctionsFor, computeCalc, rollupCalcInput, visualGroupValue, visualNumber, visualNumericProperty, visualProgress, type DatabaseProperty, type DatabaseRow, type CellValue } from "@nootion/shared";
+import { aggregateVisualGroups, calcFunctionsFor, computeCalc, rollupCalcInput, visualGroupIdentity, visualGroupValue, visualNumber, visualNumericProperty, visualProgress, type DatabaseProperty, type DatabaseRow, type CellValue } from "@nootion/shared";
 
 describe("column calculations", () => {
   it("numbers", () => {
@@ -61,6 +61,8 @@ describe("native calculated visualization inputs", () => {
     expect(visualGroupValue(formula, { kind: "number", value: 0 })).toEqual({ kind: "number", value: 0 });
     expect(visualGroupValue(formula, { kind: "text", value: "0" })).toEqual({ kind: "text", value: "0" });
     expect(visualGroupValue(formula, { kind: "boolean", value: false })).toEqual({ kind: "boolean", value: false });
+    const mixed = [{ kind: "number", value: 0 }, { kind: "text", value: "0" }, { kind: "boolean", value: false }] as const;
+    expect(new Set(mixed.map(v => visualGroupIdentity(visualGroupValue(formula, v)!))).size).toBe(3);
   });
 
   it("counts repeated rows, excludes only empty stored numbers, and fails closed before group folding", () => {

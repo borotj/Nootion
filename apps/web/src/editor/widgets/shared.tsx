@@ -102,16 +102,19 @@ export function useViewRows(databaseId: string | null, viewId: string | null) {
   const identityUnavailable = evaluated === null;
   // Computed widgets must not present cached/offline or optimistic values as newly resolved data.
   const calculationReady = online && db.isSuccess && db.isFetchedAfterMount && !db.isFetching && pending === 0 && mutating === 0;
-  const computedFilters = [...(view?.config.simpleFilters ?? []), ...(view?.config.filters ?? [])]
-    .map(f => data?.properties.find(p => p.id === f.propertyId))
-    .filter(p => p !== undefined && isComputedVisualProperty(p));
-  // An unavailable dependency can otherwise silently exclude a row from a computed filter.
-  const computedFilterUnavailable = computedFilters.some(p => data?.rows.some(row => {
-    const v = row.values[p!.id];
-    return v == null || (typeof v === "object" && "kind" in v && v.kind === "error");
-  }));
+  const { hasComputedFilters, computedFilterUnavailable } = useMemo(() => {
+    const computedFilters = [...(view?.config.simpleFilters ?? []), ...(view?.config.filters ?? [])]
+      .map(f => data?.properties.find(p => p.id === f.propertyId))
+      .filter(p => p !== undefined && isComputedVisualProperty(p));
+    // An unavailable dependency can otherwise silently exclude a row from a computed filter.
+    const unavailable = computedFilters.some(p => data?.rows.some(row => {
+      const v = row.values[p!.id];
+      return v == null || (typeof v === "object" && "kind" in v && v.kind === "error");
+    }));
+    return { hasComputedFilters: computedFilters.length > 0, computedFilterUnavailable: unavailable };
+  }, [data, view?.config]);
   return { db, data, view, rows: evaluated ?? [], invalidView: missingView || identityUnavailable, identityUnavailable,
-    calculationReady, hasComputedFilters: computedFilters.length > 0, computedFilterUnavailable };
+    calculationReady, hasComputedFilters, computedFilterUnavailable };
 }
 
 /** Re-renders every `ms` milliseconds; returns the current time. */

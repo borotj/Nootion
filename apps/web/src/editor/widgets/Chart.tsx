@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import type { NodeViewProps } from "@tiptap/react";
 import { NodeViewWrapper } from "@tiptap/react";
 import { BarChart3 } from "lucide-react";
-import { aggregateVisualGroups, intlLocale, isComputedVisualProperty, nativeChartGroupTypes, orderedOptions, t, visualGroupProperty, visualGroupValue, visualNumericProperty, visualRollupKind, type DatabaseProperty, type DatabaseRow, type DateValue, type VisualGroupKey } from "@nootion/shared";
+import { aggregateVisualGroups, intlLocale, isComputedVisualProperty, nativeChartGroupTypes, orderedOptions, t, visualGroupProperty, visualGroupIdentity, visualGroupValue, visualNumericProperty, visualRollupKind, type DatabaseProperty, type DatabaseRow, type DateValue, type VisualGroupKey } from "@nootion/shared";
 import { useUserDirectory } from "../../lib/queries";
 import { pageTitle } from "../../lib/tree";
 import { pageIcon } from "../../lib/icons";
@@ -45,7 +45,7 @@ function keysOf(
     const label = scalar.kind === "number" ? visualFormat(scalar.value, prop, targets) : scalar.kind === "boolean" ? t(scalar.value ? "common.yes" : "common.no") : scalar.value;
     // A numeric zero, text "0" and boolean false are distinct even when displayed alike.
     const typedLabel = prop.type === "formula" && scalar.kind !== "boolean" ? label + " · " + t(scalar.kind === "number" ? "type.number" : "type.text") : label;
-    return [{ key: JSON.stringify([scalar.kind, scalar.value]), label: typedLabel, ...(scalar.kind === "boolean" ? { order: scalar.value ? 0 : 1 } : {}) }];
+    return [{ key: visualGroupIdentity(scalar), label: typedLabel, ...(scalar.kind === "boolean" ? { order: scalar.value ? 0 : 1 } : {}) }];
   }
   if (v === null || v === undefined || v === "" || (Array.isArray(v) && !v.length))
     return prop.type === "checkbox" ? [{ key: "no", label: t("common.no"), order: 1 }] : [none];

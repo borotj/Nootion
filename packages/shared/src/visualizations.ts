@@ -48,6 +48,8 @@ export function visualGroupValue(prop: VisualProperty, cell: CellValue | undefin
   return null;
 }
 
+export const visualGroupIdentity = (scalar: VisualGroupValue) => JSON.stringify([scalar.kind, scalar.value]);
+
 export type ProgressCalculation = { propertyId: string; unit: "ratio" | "percent" };
 export function isProgressCalculation(value: unknown): value is ProgressCalculation {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
