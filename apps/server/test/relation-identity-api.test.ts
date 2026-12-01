@@ -93,6 +93,47 @@ describe("relation identity filters through native REST and MCP", () => {
     } finally { await client.close(); }
   });
 
+  it("keeps unavailable identity filters out of native sync and refuses legacy or incomplete view pushes", async () => {
+    const source = await database(), target = await database(remote);
+    const p = await relation(source, target);
+    const a = await row(target, "Unreferenced remote target");
+    const viewId = source.views[0]!.id;
+    const saved = filter(p.id, a.id, "not_contains_id");
+    expect((await admin.patch(`/api/databases/${source.id}/views/${viewId}`, { config: { filters: [saved] } })).statusCode).toBe(200);
+    // Even a session with both spaces cannot export this cross-space identity through a single-space sync.
+    const unavailable = await admin.get(`/api/sync/${local}/changes?since=0&relationIdentityFilters=1`);
+    expect(unavailable.statusCode, unavailable.body).toBe(400);
+    expect(unavailable.body).not.toContain(a.id);
+    expect(unavailable.json()).not.toHaveProperty("seq");
+
+    const sameSpace = await database();
+    const q = await relation(sameSpace, source);
+    const b = await row(source, "Synthetic same-space target");
+    const sameView = sameSpace.views[0]!.id;
+    const valid = filter(q.id, b.id);
+    expect((await admin.patch(`/api/databases/${sameSpace.id}/views/${sameView}`, { config: { filters: [valid] } })).statusCode).toBe(200);
+    // Remove the cross-space reference explicitly before testing compatible synchronization.
+    expect((await admin.patch(`/api/databases/${source.id}/views/${viewId}`, { config: { filters: [] } })).statusCode).toBe(200);
+    expect((await admin.get(`/api/sync/${local}/changes?since=0`)).statusCode).toBe(400);
+    const pull = await admin.get(`/api/sync/${local}/changes?since=0&relationIdentityFilters=1`);
+    expect(pull.statusCode, pull.body).toBe(200);
+    expect(pull.json().relationIdentityFilters).toBe(true);
+    const change = pull.json().changes.find((c: { entity: string; id: string }) => c.entity === "view" && c.id === sameView);
+    expect(change.data.config.filters).toEqual([valid]);
+    const push = (config: object, supports = true) => admin.post(`/api/sync/${local}/push`, {
+      peer: "synthetic-peer", ...(supports ? { relationIdentityFilters: true } : {}),
+      changes: [{ ...change, data: { ...change.data, syncClock: Date.now() + 10000, config } }],
+    });
+    expect((await push({ filters: [] }, false)).statusCode).toBe(400);
+    expect((await push({ filters: [filter(q.id, null)] })).statusCode).toBe(400);
+    expect((await push({ filters: [filter(q.id, a.id)] })).statusCode).toBe(400);
+    expect((await admin.get(`/api/databases/${sameSpace.id}`)).json().database.views[0].config.filters).toEqual([valid]);
+    const changed = filter(q.id, b.id, "not_contains_id");
+    const accepted = await push({ filters: [changed] });
+    expect(accepted.statusCode, accepted.body).toBe(200);
+    expect((await admin.get(`/api/databases/${sameSpace.id}`)).json().database.views[0].config.filters).toEqual([changed]);
+  });
+
   it("rejects malformed, wrong-database, template, trashed and out-of-scope targets without a negative or OR result", async () => {
     const source = await database(), target = await database(remote);
     const p = await relation(source, target);
