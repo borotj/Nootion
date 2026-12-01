@@ -2,6 +2,11 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import type { DatabaseData, DatabaseProperty } from "@nootion/shared";
 import { eq } from "drizzle-orm";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { buildApp } from "../src/app.js";
+import { openDb } from "../src/db/index.js";
 import { pages } from "../src/db/schema.js";
 import { Client, inviteUser, makeApp, setupAdmin } from "./helpers.js";
 
@@ -616,6 +621,45 @@ describe("formula columns", () => {
       config: { expression: 'prop("Subtotal") * 2' },
     })).statusCode).toBe(200);
     expect((await rowValues())[aggregate.id]).toEqual({ kind: "number", value: 24 });
+
+    // Repeated visits to live relations are allowed, but the ninth hop is bounded.
+    const hop = 'prop("Groups")' + '.map(current.prop("Summary")).flat().map(current.prop("Groups")).flat()'.repeat(3)
+      + '.map(current.prop("Summary")).flat()';
+    const bounded = await addProp(boris, summary.id, "Bounded", "formula", { expression: hop + '.unique().map(id(current))' });
+    expect((await rowValues())[bounded.id]).toEqual({ kind: "list", value: [root.id] });
+    expect((await boris.patch(`/api/databases/${summary.id}/properties/${bounded.id}`, {
+      config: { expression: hop + '.map(current.prop("Groups")).flat()' },
+    })).statusCode).toBe(200);
+    expect((await rowValues())[bounded.id]).toMatchObject({ kind: "error" });
+
+    // Computed values are projections, not persisted cells. Reopen a SQLite snapshot
+    // in a fresh server and verify the same calculation with the original session.
+    const raw = app.db.select({ props: pages.props }).from(pages).where(eq(pages.id, root.id)).get()!;
+    expect(raw.props).not.toHaveProperty(aggregate.id);
+    expect(raw.props).not.toHaveProperty(identities.id);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nootion-calculations-"));
+    const filename = path.join(dir, "snapshot.sqlite");
+    try {
+      await app.db.$client.backup(filename);
+      const db = openDb(filename);
+      try {
+        const restarted = await buildApp({ db, config: app.config });
+        try {
+          const client = new Client(restarted);
+          client.cookie = boris.cookie;
+          const after = await rowValues(client);
+          expect(after[aggregate.id]).toEqual({ kind: "number", value: 24 });
+          expect(after[identities.id]).toEqual({ kind: "list", value: [a.id, b.id] });
+          expect(after[bounded.id]).toMatchObject({ kind: "error" });
+        } finally {
+          await restarted.close();
+        }
+      } finally {
+        db.$client.close();
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("views: create, duplicate, configure, delete", async () => {
