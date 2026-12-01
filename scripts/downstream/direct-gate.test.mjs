@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { repository, image, scope, expiry, riskHash, legacyRevocations, ciWorkflow, reviewWorkflow, promotionWorkflow,
   mergeMarker, approvalMarker, revokeMarker, checkDirectControl, checkHistory, checkMerge, checkRun, checkDescriptor, selectArtifact,
-  approvalPayload, checkApproval, checkEvent, checkLoadedImage, checkFreshScan, makeManifest, smallLimit } from './direct-gate.mjs';
+  approvalPayload, checkApproval, checkEvent, checkLoadedImage, checkFreshScan, makeManifest, smallLimit, predicateType, checkBuildStatements, checkPromotionStatements } from './direct-gate.mjs';
 import { directPrepareRequest, candidateRequest } from './candidate-policy.mjs';
 import { checkControl } from './candidate-v2-gate.mjs';
 import { checkPublicDirect } from './verify-candidate-direct.mjs';
@@ -173,4 +173,22 @@ test('only installed Alpine origins bind the vendor security snapshot; new relev
   assert.notDeepEqual(alpineSecuritySnapshot(scan,[different,community]),first);
   assert.throws(()=>alpineSecuritySnapshot(scan,[main]));
   assert.throws(()=>alpineSecuritySnapshot(scan,[{...main,distroversion:'v3.23'},community]));
+});
+
+test('provenance must bind the exact build attempt and approved promotion predicate',()=>{
+  const statement={predicateType:'https://slsa.dev/provenance/v1',predicate:{runDetails:{metadata:{invocationId:'https://github.com/'+repository+'/actions/runs/101/attempts/1'}}}};
+  assert.doesNotThrow(()=>checkBuildStatements([statement],descriptor));
+  assert.throws(()=>checkBuildStatements([],descriptor));
+  assert.throws(()=>checkBuildStatements([statement],{...descriptor,build_attempt:2}));
+  const manifest=makeManifest({payload,decisionId:900,registryDigest:dg('5'),publicationRun:103,publicationAttempt:1,freshScan:ref(5,'5')},now);
+  assert.doesNotThrow(()=>checkPromotionStatements([{predicateType,predicate:manifest}],manifest));
+  assert.throws(()=>checkPromotionStatements([{predicateType,predicate:{...manifest,digest:dg('8')}}],manifest));
+  assert.throws(()=>checkPromotionStatements([{predicateType:'https://slsa.dev/provenance/v1',predicate:manifest}],manifest));
+});
+test('only independent read-only workflow_run may use authenticated GitHub Actions bot identity',()=>{
+  const bot={id:12345,login:'github-actions[bot]',type:'Bot'};
+  const args={run:run(102,reviewWorkflow,'workflow_run',{actor:bot,triggering_actor:bot}),jobs:jobs(['review'],['consumer']),source,owner,runId:102,attempt:1,workflow:reviewWorkflow,event:['workflow_run'],required:['review'],skipped:['consumer']};
+  assert.doesNotThrow(()=>checkRun(args));
+  assert.throws(()=>checkRun({...args,run:{...args.run,actor:{...bot,type:'User'}}}));
+  assert.throws(()=>checkRun({...args,workflow:promotionWorkflow,run:{...args.run,path:promotionWorkflow}}));
 });

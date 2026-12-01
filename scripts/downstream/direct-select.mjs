@@ -7,7 +7,7 @@ const output=(key,value)=>appendFileSync(env.GITHUB_OUTPUT,key+'='+value+'\n');
 function main(){
   need(token&&sha(source)&&env.GITHUB_REPOSITORY===repository&&env.GITHUB_REF==='refs/heads/develop'&&
     env.GITHUB_WORKFLOW_REF===repository+'/'+reviewWorkflow+'@refs/heads/develop'&&
-    ['workflow_run','workflow_dispatch'].includes(env.GITHUB_EVENT_NAME)&&env.GITHUB_ACTOR===env.GITHUB_REPOSITORY_OWNER&&env.TRIGGERING_ACTOR===env.GITHUB_REPOSITORY_OWNER,'Unauthorized review selection');
+    ['workflow_run','workflow_dispatch'].includes(env.GITHUB_EVENT_NAME)&&[env.GITHUB_ACTOR,env.TRIGGERING_ACTOR].every(a=>a===env.GITHUB_REPOSITORY_OWNER||(env.GITHUB_EVENT_NAME==='workflow_run'&&a==='github-actions[bot]')),'Unauthorized review selection');
   const manual=env.GITHUB_EVENT_NAME==='workflow_dispatch',api=githubEvidenceAdapter(token),owner=api.owner();
   const e=manual?null:JSON.parse(readFileSync(env.GITHUB_EVENT_PATH,'utf8')).workflow_run;
   const mode=manual?env.INPUT_PURPOSE:e?.path===ciWorkflow?'review':e?.path===promotionWorkflow?'consumer':'none';

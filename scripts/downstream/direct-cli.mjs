@@ -11,7 +11,7 @@ const read=p=>JSON.parse(readFileSync(p,'utf8'));
 function trustedContext(source,workflow,events){
   need(token&&env.GITHUB_REPOSITORY===repository&&env.GITHUB_REF==='refs/heads/develop'&&env.GITHUB_SHA===source&&
     env.GITHUB_WORKFLOW_REF===repository+'/'+workflow+'@refs/heads/develop'&&events.includes(env.GITHUB_EVENT_NAME)&&
-    env.GITHUB_ACTOR===env.GITHUB_REPOSITORY_OWNER&&env.TRIGGERING_ACTOR===env.GITHUB_REPOSITORY_OWNER,'Unauthorized workflow context');
+    [env.GITHUB_ACTOR,env.TRIGGERING_ACTOR].every(a=>a===env.GITHUB_REPOSITORY_OWNER||(workflow===reviewWorkflow&&env.GITHUB_EVENT_NAME==='workflow_run'&&a==='github-actions[bot]')),'Unauthorized workflow context');
 }
 async function main(){
   const [cmd,arg]=process.argv.slice(2),source=env.GITHUB_SHA;

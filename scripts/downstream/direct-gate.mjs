@@ -61,10 +61,13 @@ export function findRevoked(comments,owner,decisionId){
   need(rs.every(r=>exactKeys(r.data,['action','decision_id'])&&r.data.action==='revoke-direct'&&id(r.data.decision_id)),'Malformed direct revocation');
   return rs.some(r=>r.data.decision_id===decisionId);
 }
+export function reviewActor(user,owner,workflow,event){
+  return sameOwner(user,owner)||(workflow===reviewWorkflow&&event==='workflow_run'&&user?.login==='github-actions[bot]'&&user.type==='Bot'&&id(user.id));
+}
 export function checkRun({run,jobs,source,owner,runId,attempt,workflow,event,required,complete=true,skipped=[]}){
   need(id(runId)&&id(attempt)&&sha(source)&&run?.id===runId&&run.run_attempt===attempt&&run.head_sha===source&&
     run.head_branch==='develop'&&run.path===workflow&&run.repository?.full_name===repository&&
-    event.includes(run.event)&&sameOwner(run.actor,owner)&&sameOwner(run.triggering_actor,owner),'Untrusted exact run');
+    event.includes(run.event)&&reviewActor(run.actor,owner,workflow,run.event)&&reviewActor(run.triggering_actor,owner,workflow,run.event),'Untrusted exact run');
   need(complete?run.status==='completed'&&run.conclusion==='success':run.status==='in_progress'&&run.conclusion===null,'Unexpected run state');
   need(Array.isArray(jobs)&&required.every(n=>jobs.filter(j=>j.name===n&&j.conclusion==='success').length===1&&jobs.filter(j=>j.name===n).length===1),'Missing successful run job');
   need(skipped.every(n=>jobs.filter(j=>j.name===n&&j.conclusion==='skipped').length===1&&jobs.filter(j=>j.name===n).length===1),'Unexpected publication or validation path');
@@ -157,4 +160,12 @@ export function makeManifest({payload,decisionId,registryDigest,publicationRun,p
   need(id(decisionId)&&digest(registryDigest)&&id(publicationRun)&&id(publicationAttempt)&&publicationRun!==d.build_run&&publicationRun!==payload.review_run,'Invalid promotion identity');
   return {schema_version:3,channel:'candidate',source_sha:d.source,upstream_sha:d.upstream,image,digest:registryDigest,platform:'linux/amd64',
     security:{scope,expires_at:expiry,risk_hash:d.risk_hash},decision_id:decisionId,approval:payload,fresh_scan:freshScan,publication_run:publicationRun,publication_attempt:publicationAttempt};
+}
+
+export function checkBuildStatements(statements,d){
+  const runUrl='https://github.com/'+repository+'/actions/runs/'+d.build_run+'/attempts/'+d.build_attempt;
+  need(Array.isArray(statements)&&statements.some(s=>s.predicateType==='https://slsa.dev/provenance/v1'&&s.predicate?.runDetails?.metadata?.invocationId===runUrl),'Descriptor provenance does not bind exact build attempt');
+}
+export function checkPromotionStatements(statements,manifest){
+  need(Array.isArray(statements)&&statements.some(s=>s.predicateType===predicateType&&same(s.predicate,manifest)),'Promotion attestation does not bind exact approved artifact');
 }

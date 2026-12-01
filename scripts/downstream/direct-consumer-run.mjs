@@ -10,7 +10,7 @@ async function main(){
   const source=env.GITHUB_SHA,runId=n(env.GITHUB_RUN_ID),attempt=n(env.GITHUB_RUN_ATTEMPT),promotion=n(env.PROMOTION_RUN);
   need(token&&sha(source)&&env.GITHUB_REPOSITORY===repository&&env.GITHUB_REF==='refs/heads/develop'&&
     env.GITHUB_WORKFLOW_REF===repository+'/'+reviewWorkflow+'@refs/heads/develop'&&
-    ['workflow_run','workflow_dispatch'].includes(env.GITHUB_EVENT_NAME)&&env.GITHUB_ACTOR===env.GITHUB_REPOSITORY_OWNER&&env.TRIGGERING_ACTOR===env.GITHUB_REPOSITORY_OWNER,'Unauthorized consumer workflow');
+    ['workflow_run','workflow_dispatch'].includes(env.GITHUB_EVENT_NAME)&&[env.GITHUB_ACTOR,env.TRIGGERING_ACTOR].every(a=>a===env.GITHUB_REPOSITORY_OWNER||(env.GITHUB_EVENT_NAME==='workflow_run'&&a==='github-actions[bot]')),'Unauthorized consumer workflow');
   if(env.GITHUB_EVENT_NAME==='workflow_run'){
     const e=JSON.parse(readFileSync(env.GITHUB_EVENT_PATH,'utf8')).workflow_run;
     need(e.id===promotion&&e.head_sha===source&&e.path===promotionWorkflow&&e.conclusion==='success','Unexpected consumer trigger');

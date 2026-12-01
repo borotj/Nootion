@@ -15,7 +15,7 @@ import { collectAlpineSecurity } from './direct-vendor.mjs';
 import { repository, image, ledgerStart, migrationBase, riskHash, expiry, scope, ciWorkflow, reviewWorkflow, promotionWorkflow,
   predicateType, mergeMarker, approvalMarker, need, sha, hex, id, same, sameOwner, unexpired, checkDirectControl,
   checkHistory, records, checkRun, checkMerge, artifactIdentity, selectArtifact, smallLimit, imageLimit, checkDescriptor, approvalPayload,
-  checkApproval, checkLoadedImage, checkFreshScan } from './direct-gate.mjs';
+  checkApproval, checkLoadedImage, checkFreshScan, checkBuildStatements, checkPromotionStatements } from './direct-gate.mjs';
 const prefix='docs/downstream/', controlPath=prefix+'candidate-delivery.json', ledgerPath=prefix+'direct-revocations.json', envelopePath=prefix+'restricted-envelope.json';
 const archiveHelper=fileURLToPath(new URL('./direct-archive.py',import.meta.url));
 const root='repos/'+repository;
@@ -112,12 +112,11 @@ function attestedStatements(subject,token,source,workflow,type){
 }
 export function verifyBuildProof(path,d,token){
   const statements=attestedStatements(path,token,d.source,ciWorkflow);
-  const runUrl='https://github.com/'+repository+'/actions/runs/'+d.build_run+'/attempts/'+d.build_attempt;
-  need(statements.some(s=>s.predicateType==='https://slsa.dev/provenance/v1'&&s.predicate?.runDetails?.metadata?.invocationId===runUrl),'Descriptor provenance does not bind exact build attempt');
+  checkBuildStatements(statements,d);
 }
 export function verifyPromotionProof(manifest,token){
   const statements=attestedStatements('oci://'+image+'@'+manifest.digest,token,manifest.source_sha,promotionWorkflow,predicateType);
-  need(statements.some(s=>s.predicateType===predicateType&&same(s.predicate,manifest)),'Promotion attestation does not bind exact approved artifact');
+  checkPromotionStatements(statements,manifest);
 }
 export function buildRun(state,runId,attempt,{complete=true}={}){
   const run=state.api.run(runId);
