@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { apiIfChanged } from "../src/lib/api";
+import { apiIfChanged, getConnectivityGeneration } from "../src/lib/api";
 import type { PageSummary } from "@nootion/shared";
 import { parseNumberInput } from "../src/database/format";
 import { buildTree, pageTitle } from "../src/lib/tree";
@@ -46,9 +46,87 @@ describe("native conditional response provenance", () => {
       .mockResolvedValueOnce(new Response(null, { status: 304 }));
     vi.stubGlobal("fetch", fetch);
     try {
-      expect(await apiIfChanged("/databases/example", null)).toEqual({ data: { value: 7 }, etag: "cached", fromOffline: true });
-      expect(await apiIfChanged("/databases/example", null)).toEqual({ data: { value: 8 }, etag: "live", fromOffline: false });
-      expect(await apiIfChanged("/databases/example", "live")).toEqual({ data: null, etag: "live", fromOffline: false });
+      expect(await apiIfChanged("/databases/example", null)).toEqual({ data: { value: 7 }, etag: "cached", fromOffline: true, nativeGeneration: null });
+      expect(await apiIfChanged("/databases/example", null)).toEqual({ data: { value: 8 }, etag: "live", fromOffline: false, nativeGeneration: getConnectivityGeneration() });
+      expect(await apiIfChanged("/databases/example", "live")).toEqual({ data: null, etag: "live", fromOffline: false, nativeGeneration: getConnectivityGeneration() });
+    } finally { vi.unstubAllGlobals(); }
+  });
+});
+
+describe("calculated snapshot reconnect lifecycle", () => {
+  it("requires each database to be natively revalidated after observed disconnects", async () => {
+    // Import with browser events installed before the transport is initialized.
+    // The test uses the same native query reader and eligibility predicate as the widgets.
+    vi.resetModules();
+    const browser = new EventTarget();
+    const network = { onLine: true };
+    vi.stubGlobal("window", browser);
+    vi.stubGlobal("navigator", network);
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    const response = (id: string, etag: string, offline = false) => new Response(JSON.stringify({ database: { id } }), {
+      headers: { "content-type": "application/json", etag, ...(offline ? { "x-nootion-offline": "1" } : {}) },
+    });
+    try {
+      const { api, isOnline, getConnectivityGeneration } = await import("../src/lib/api");
+      const { readDatabaseSnapshot, isNativeDatabaseSnapshot } = await import("../src/database/hooks");
+      fetch.mockResolvedValueOnce(response("a", "a1")).mockResolvedValueOnce(response("b", "b1"));
+      let a = await readDatabaseSnapshot("/databases/a", undefined);
+      let b = await readDatabaseSnapshot("/databases/b", undefined);
+      const eligible = (snapshot: typeof a) => isOnline() && isNativeDatabaseSnapshot(snapshot, getConnectivityGeneration());
+      expect(eligible(a)).toBe(true);
+      expect(eligible(b)).toBe(true);
+
+      // A cached response for B observes a server disconnect; unrelated recovery must not certify A.
+      fetch.mockResolvedValueOnce(response("b", "cached-b", true));
+      b = await readDatabaseSnapshot("/databases/b", b);
+      expect(isOnline()).toBe(false);
+      expect(eligible(a)).toBe(false);
+      expect(eligible(b)).toBe(false);
+      fetch.mockResolvedValueOnce(new Response("{}", { headers: { "content-type": "application/json" } }));
+      await api("/health");
+      expect(isOnline()).toBe(true);
+      expect(eligible(a)).toBe(false);
+      expect(eligible(b)).toBe(false);
+
+      // A real native conditional confirmation can renew A alone.
+      fetch.mockResolvedValueOnce(new Response(null, { status: 304 }));
+      a = await readDatabaseSnapshot("/databases/a", a);
+      expect(fetch.mock.lastCall?.[1].headers["if-none-match"]).toBe("a1");
+      expect(eligible(a)).toBe(true);
+      expect(eligible(b)).toBe(false);
+      // An offline snapshot cannot supply an ETag; B needs a full native response.
+      fetch.mockResolvedValueOnce(response("b", "b2"));
+      b = await readDatabaseSnapshot("/databases/b", b);
+      expect(fetch.mock.lastCall?.[1].headers["if-none-match"]).toBeUndefined();
+      expect(eligible(b)).toBe(true);
+
+      // Observe a browser-only offline/online pair, with no request or render in between.
+      network.onLine = false;
+      browser.dispatchEvent(new Event("offline"));
+      network.onLine = true;
+      browser.dispatchEvent(new Event("online"));
+      expect(isOnline()).toBe(true);
+      expect(eligible(a)).toBe(false);
+      expect(eligible(b)).toBe(false);
+
+      // Even a native response from a request started before a later disconnect
+      // cannot confirm the generation that followed it.
+      let finish!: (value: Response) => void;
+      fetch.mockReturnValueOnce(new Promise<Response>(resolve => { finish = resolve; }));
+      const inFlight = readDatabaseSnapshot("/databases/a", a);
+      network.onLine = false;
+      browser.dispatchEvent(new Event("offline"));
+      network.onLine = true;
+      browser.dispatchEvent(new Event("online"));
+      finish(new Response(null, { status: 304 }));
+      a = await inFlight;
+      expect(eligible(a)).toBe(false);
+      fetch.mockResolvedValueOnce(response("a", "a2"));
+      a = await readDatabaseSnapshot("/databases/a", a);
+      expect(fetch.mock.lastCall?.[1].headers["if-none-match"]).toBeUndefined();
+      expect(eligible(a)).toBe(true);
+      expect(eligible(b)).toBe(false);
     } finally { vi.unstubAllGlobals(); }
   });
 });

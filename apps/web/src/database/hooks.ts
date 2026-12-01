@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { CellValue, DatabaseData, DatabaseProperty, DatabaseRow, DatabaseSummary, PropertyConfig, PropertyType, RelatedRow, ViewConfig, ViewType, DatabaseViewInfo, ViewOwner } from "@nootion/shared";
 import { hasRelationIdentityFilters } from "@nootion/shared";
-import { api, apiIfChanged } from "../lib/api";
+import { api, apiIfChanged, getConnectivityGeneration } from "../lib/api";
 import { sendOrQueue, useOfflineQueue, withQueuedChanges } from "../lib/offline";
 
 export const dbKey = (id: string) => ["database", id] as const;
@@ -25,9 +25,22 @@ const versions = new WeakMap<DatabaseData, string>();
 
 // Browser-cache metadata, not a stored property or server response field. Keep it with
 // the particular snapshot through React Query structural sharing, not global reachability.
-type DatabaseSnapshot = DatabaseData & { nativeSnapshotVerified?: boolean };
-export const isNativeDatabaseSnapshot = (data: DatabaseData | undefined) =>
-  (data as DatabaseSnapshot | undefined)?.nativeSnapshotVerified === true;
+type DatabaseSnapshot = DatabaseData & { nativeSnapshotGeneration?: number | null };
+export const isNativeDatabaseSnapshot = (data: DatabaseData | undefined, generation = getConnectivityGeneration()) =>
+  (data as DatabaseSnapshot | undefined)?.nativeSnapshotGeneration === generation;
+
+/** Read this database through its native query path; a valid 304 can renew a trusted prior snapshot. */
+export async function readDatabaseSnapshot(path: string, current: DatabaseSnapshot | undefined): Promise<DatabaseSnapshot> {
+  const etag = current?.nativeSnapshotGeneration != null ? versions.get(current) : undefined;
+  const res = await apiIfChanged<{ database: DatabaseData }>(path, etag);
+  // Only this database's own native response in the current generation can confirm it.
+  // Never send a conditional validator for an offline or locally patched snapshot.
+  const nativeSnapshotGeneration = res.nativeGeneration;
+  if (!res.data && current?.nativeSnapshotGeneration === nativeSnapshotGeneration) return current;
+  const snapshot: DatabaseSnapshot = { ...(res.data?.database ?? current!), nativeSnapshotGeneration };
+  if (nativeSnapshotGeneration !== null && res.etag) versions.set(snapshot, res.etag);
+  return snapshot;
+}
 
 /** A database; with `owner`, as shown in that linked view (its own views). */
 export function useDatabase(id: string, owner?: ViewOwner | null) {
@@ -38,14 +51,7 @@ export function useDatabase(id: string, owner?: ViewOwner | null) {
     queryKey: key,
     queryFn: async () => {
       const current = qc.getQueryData<DatabaseSnapshot>(key);
-      const res = await apiIfChanged<{ database: DatabaseData }>(`/databases/${id}${linkedQuery(owner)}`, current && isNativeDatabaseSnapshot(current) ? versions.get(current) : undefined);
-      // A real conditional 304 validates the existing snapshot. Never certify a
-      // service-worker offline response, even if another request later reconnects.
-      const nativeSnapshotVerified = !res.fromOffline;
-      if (!res.data && current?.nativeSnapshotVerified === nativeSnapshotVerified) return current;
-      const snapshot: DatabaseSnapshot = { ...(res.data?.database ?? current!), nativeSnapshotVerified };
-      if (nativeSnapshotVerified && res.etag) versions.set(snapshot, res.etag);
-      return snapshot;
+      return readDatabaseSnapshot(`/databases/${id}${linkedQuery(owner)}`, current);
     },
     // Cells changed offline show their new value until the server has them.
     select: pending ? withQueuedChanges : undefined,
@@ -64,7 +70,7 @@ export function useDatabaseList() {
 export function useDatabaseActions(id: string, owner?: ViewOwner | null) {
   const qc = useQueryClient();
   const key = linkedKey(id, owner);
-  const patch = (fn: (d: DatabaseData) => DatabaseData) => qc.setQueryData<DatabaseSnapshot>(key, (d) => (d ? { ...fn(d), nativeSnapshotVerified: false } : d));
+  const patch = (fn: (d: DatabaseData) => DatabaseData) => qc.setQueryData<DatabaseSnapshot>(key, (d) => (d ? { ...fn(d), nativeSnapshotGeneration: null } : d));
   // Every copy of the database: the page itself and its linked views.
   const refresh = () => qc.invalidateQueries({ queryKey: dbKey(id) });
 

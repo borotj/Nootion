@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Settings2 } from "lucide-react";
 import { applyViewOrUnavailable, hasRelationIdentityFilters, isComputedVisualProperty, t, type ViewContext } from "@nootion/shared";
-import { useOnline } from "../../lib/api";
+import { useConnectivityGeneration, useOnline } from "../../lib/api";
 import { useOfflineQueue } from "../../lib/offline";
 import { useIsMutating } from "@tanstack/react-query";
 import { useSession } from "../../lib/session";
@@ -92,6 +92,7 @@ export function useViewRows(databaseId: string | null, viewId: string | null) {
   const view = viewId == null ? data?.views[0] : data?.views.find(v => v.id === viewId);
   const missingView = !!data && viewId != null && !view;
   const online = useOnline();
+  const connectivityGeneration = useConnectivityGeneration();
   const { pending } = useOfflineQueue();
   const mutating = useIsMutating();
   const ctx: ViewContext | null = useMemo(() => (data ? { ...data, me } : null), [data, me]);
@@ -101,7 +102,7 @@ export function useViewRows(databaseId: string | null, viewId: string | null) {
   }, [ctx, missingView, view?.config, online, db.isError]);
   const identityUnavailable = evaluated === null;
   // Computed widgets must not present cached/offline or optimistic values as newly resolved data.
-  const calculationReady = online && db.isSuccess && db.isFetchedAfterMount && !db.isFetching && isNativeDatabaseSnapshot(data) && pending === 0 && mutating === 0;
+  const calculationReady = online && db.isSuccess && db.isFetchedAfterMount && !db.isFetching && isNativeDatabaseSnapshot(data, connectivityGeneration) && pending === 0 && mutating === 0;
   const { hasComputedFilters, computedFilterUnavailable } = useMemo(() => {
     const computedFilters = [...(view?.config.simpleFilters ?? []), ...(view?.config.filters ?? [])]
       .map(f => data?.properties.find(p => p.id === f.propertyId))
