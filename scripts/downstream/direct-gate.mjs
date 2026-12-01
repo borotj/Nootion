@@ -144,7 +144,7 @@ export function checkFreshScan(scan,d,original){
     config.config?.Labels?.['org.opencontainers.image.revision']===d.source&&config.config.Labels['io.nootion.upstream.revision']===d.upstream&&config.config.Labels['org.opencontainers.image.source']==='https://github.com/'+repository&&same(scan.Metadata.OS,original.Metadata.OS),'Fresh scan image mismatch');
   const identities=(report,type)=>{const a=report.Results?.filter(r=>r.Type===type);
     need(a?.length===1&&Array.isArray(a[0].Packages)&&a[0].Packages.length>0&&(!Object.hasOwn(a[0],'Vulnerabilities')||Array.isArray(a[0].Vulnerabilities)&&a[0].Vulnerabilities.length===0),'Missing or failed fresh scan: '+type);
-    const values=a[0].Packages.map(p=>type==='alpine'?[p.Name,p.Version,p.Arch]:[p.Name,p.Version,p.FilePath,p.Identifier?.PURL]);
+    const values=a[0].Packages.map(p=>type==='alpine'?[p.Name,p.Version,p.Arch,p.SrcName,p.SrcVersion]:[p.Name,p.Version,p.FilePath,p.Identifier?.PURL]);
     need(values.every(v=>v.every(x=>typeof x==='string'&&x.length))&&new Set(values.map(v=>JSON.stringify(v))).size===values.length,'Invalid fresh scan inventory');
     return values.map(v=>JSON.stringify(v)).sort();
   };

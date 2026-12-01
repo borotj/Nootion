@@ -50,6 +50,7 @@ async function main(){
     }else if(cmd==='scan'){
       checkScanFile(arg,ctx);inspectLocal(ctx.descriptor);
     }else if(cmd==='guard'){
+      await verifyFreshScanArtifact(ctx,runId,token);
       inspectLocal(ctx.descriptor);
     }else{
       inspectLocal(ctx.descriptor);

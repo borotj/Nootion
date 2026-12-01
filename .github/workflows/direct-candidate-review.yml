@@ -25,8 +25,35 @@ permissions:
   packages: read
 
 jobs:
+  select:
+    if: github.repository == 'borotj/Nootion' && github.ref == 'refs/heads/develop' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.select.outputs.mode }}
+      run: ${{ steps.select.outputs.run }}
+      source: ${{ steps.select.outputs.source }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 26
+      - name: Select only an actual completed build or promotion
+        id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          INPUT_PURPOSE: ${{ inputs.purpose }}
+          INPUT_RUN: ${{ inputs.run_id }}
+          INPUT_SOURCE: ${{ inputs.expected_sha }}
+        run: node scripts/downstream/direct-select.mjs
+
   review:
-    if: github.repository == 'borotj/Nootion' && github.ref == 'refs/heads/develop' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && ((github.event_name == 'workflow_run' && github.event.workflow_run.name == 'CI' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == 'borotj/Nootion' && github.event.workflow_run.head_branch == 'develop' && github.event.workflow_run.head_sha == github.sha && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')) || (github.event_name == 'workflow_dispatch' && inputs.purpose == 'review' && inputs.expected_sha == github.sha))
+    needs: select
+    if: ${{ !cancelled() && needs.select.result == 'success' && needs.select.outputs.mode == 'review' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -38,7 +65,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ github.event.workflow_run.head_sha || inputs.expected_sha }}
+          ref: ${{ needs.select.outputs.source }}
           path: candidate
           fetch-depth: 0
           persist-credentials: false
@@ -50,7 +77,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TRIGGERING_ACTOR: ${{ github.triggering_actor }}
-          BUILD_RUN: ${{ github.event.workflow_run.id || inputs.run_id }}
+          BUILD_RUN: ${{ needs.select.outputs.run }}
         run: node ../trusted/scripts/downstream/direct-cli.mjs review
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -60,7 +87,8 @@ jobs:
           retention-days: 14
 
   consumer:
-    if: github.repository == 'borotj/Nootion' && github.ref == 'refs/heads/develop' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && ((github.event_name == 'workflow_run' && github.event.workflow_run.name == 'Direct candidate promotion' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == 'borotj/Nootion' && github.event.workflow_run.head_branch == 'develop' && github.event.workflow_run.head_sha == github.sha) || (github.event_name == 'workflow_dispatch' && inputs.purpose == 'consumer' && inputs.expected_sha == github.sha))
+    needs: select
+    if: ${{ !cancelled() && needs.select.result == 'success' && needs.select.outputs.mode == 'consumer' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -72,7 +100,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ github.event.workflow_run.head_sha || inputs.expected_sha }}
+          ref: ${{ needs.select.outputs.source }}
           path: candidate
           fetch-depth: 0
           persist-credentials: false
@@ -83,7 +111,7 @@ jobs:
         working-directory: candidate
         env:
           GH_TOKEN: ${{ github.token }}
-          PROMOTION_RUN: ${{ github.event.workflow_run.id || inputs.run_id }}
+          PROMOTION_RUN: ${{ needs.select.outputs.run }}
           TRIGGERING_ACTOR: ${{ github.triggering_actor }}
         run: node ../trusted/scripts/downstream/direct-consumer-run.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

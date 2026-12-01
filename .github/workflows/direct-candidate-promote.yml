@@ -17,7 +17,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: direct-candidate-promotion
+  group: direct-${{ github.repository == 'borotj/Nootion' && github.actor == github.repository_owner && ((github.event_name == 'issue_comment' && github.event.issue.number == 6 && !github.event.issue.pull_request && startsWith(github.event.comment.body, '<!-- nootion-direct-publication-v3 -->')) || github.event_name == 'workflow_dispatch') && 'candidate-promotion' || format('unrelated-{0}-{1}', github.run_id, github.run_attempt) }}
   cancel-in-progress: false
 
 jobs:
@@ -136,6 +136,12 @@ jobs:
         run: |
           set -eu
           test "$(gh api repos/borotj/Nootion/branches/develop --jq .commit.sha)" = "$REVISION"
+          # A concurrent external writer is still possible; never knowingly overwrite.
+          result="$(mktemp)"
+          GITHUB_OUTPUT="$result" node scripts/downstream/registry-manifest.mjs
+          existing="$(sed -n 's/^digest=//p' "$result")"
+          rm -f "$result"
+          if [ -n "$existing" ]; then exit 0; fi
           tag="ghcr.io/borotj/nootion:sha-$REVISION"
           docker tag nootion-candidate:tested "$tag"
           docker push "$tag"

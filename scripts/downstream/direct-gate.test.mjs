@@ -12,6 +12,7 @@ import { repository, image, scope, expiry, riskHash, legacyRevocations, ciWorkfl
 import { directPrepareRequest, candidateRequest } from './candidate-policy.mjs';
 import { checkControl } from './candidate-v2-gate.mjs';
 import { checkPublicDirect } from './verify-candidate-direct.mjs';
+import { alpineSecuritySnapshot } from './direct-vendor.mjs';
 const now=Date.parse('2026-12-01T10:00:00Z'), owner={id:123,login:'maintainer'};
 const source='a'.repeat(40), base='b'.repeat(40), head='c'.repeat(40), tree='d'.repeat(40), upstream='e'.repeat(40);
 const h=c=>c.repeat(64), dg=c=>'sha256:'+h(c);
@@ -31,7 +32,7 @@ const run=(id,path,event,changes={})=>({id,run_attempt:1,head_sha:source,head_br
 const jobs=(required,skipped=[])=>[...required.map(name=>({name,conclusion:'success'})),...skipped.map(name=>({name,conclusion:'skipped'}))];
 const labels={'org.opencontainers.image.source':'https://github.com/'+repository,'org.opencontainers.image.revision':source,'io.nootion.upstream.revision':upstream};
 const scan={ArtifactType:'container_image',Metadata:{ImageID:descriptor.image_id,ImageConfig:{architecture:'amd64',os:'linux',config:{Labels:labels}},OS:{Family:'alpine',Name:'3.24.4'}},
-  Results:[{Type:'alpine',Packages:[{Name:'busybox',Version:'1.37.0-r32',Arch:'x86_64'}]},{Type:'node-pkg',Packages:[{Name:'cross-spawn',Version:'7.1.0',FilePath:'node_modules/cross-spawn/package.json',Identifier:{PURL:'pkg:npm/cross-spawn@7.1.0'}}]}]};
+  Results:[{Type:'alpine',Packages:[{Name:'busybox',Version:'1.37.0-r32',Arch:'x86_64',SrcName:'busybox',SrcVersion:'1.37.0-r32'}]},{Type:'node-pkg',Packages:[{Name:'cross-spawn',Version:'7.1.0',FilePath:'node_modules/cross-spawn/package.json',Identifier:{PURL:'pkg:npm/cross-spawn@7.1.0'}}]}]};
 test('direct migration is exclusive, with five sticky legacy revocations and direct ledger continuity',()=>{
   assert.doesNotThrow(()=>checkDirectControl(control,ledger));
   assert.throws(()=>checkControl(control,null),/Invalid|Unknown/);
@@ -158,4 +159,18 @@ test('workflow boundary: direct preparation cannot publish, promotion does not b
   assert.doesNotMatch(job(promote,'publish'),/contents: write/);
   assert.match(job(promote,'announce'),/needs\.publish\.result == 'success'/);
   assert.doesNotMatch(job(promote,'announce'),/packages: write|id-token: write/);
+});
+
+test('only installed Alpine origins bind the vendor security snapshot; new relevant advisory changes it',()=>{
+  const db=(repo,packages)=>({distroversion:'v3.24',reponame:repo,packages});
+  const pkg=(name,secfixes)=>({pkg:{name,secfixes}});
+  const main=db('main',[pkg('busybox',{'1.37.0-r32':['CVE-SYNTHETIC-1']}),pkg('unrelated',{'2-r0':['CVE-SYNTHETIC-2']})]);
+  const community=db('community',[]);
+  const first=alpineSecuritySnapshot(scan,[main,community]);
+  const different=structuredClone(main);different.packages[1].pkg.secfixes['3-r0']=['CVE-SYNTHETIC-3'];
+  assert.deepEqual(alpineSecuritySnapshot(scan,[different,community]),first);
+  different.packages[0].pkg.secfixes['1.37.0-r33']=['CVE-SYNTHETIC-4'];
+  assert.notDeepEqual(alpineSecuritySnapshot(scan,[different,community]),first);
+  assert.throws(()=>alpineSecuritySnapshot(scan,[main]));
+  assert.throws(()=>alpineSecuritySnapshot(scan,[{...main,distroversion:'v3.23'},community]));
 });

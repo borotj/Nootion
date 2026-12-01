@@ -11,6 +11,7 @@ import { canonicalHash, checkVendorEvidence } from './candidate-v2-gate.mjs';
 import { collectVendorEvidence, policyFingerprint, riskFingerprint, readRuntime } from './candidate-v2-shadow.mjs';
 import { githubEvidenceAdapter, readGitTree, protectedTreeFingerprint } from './restricted-live-evidence.mjs';
 import { downloadSecurityArtifact } from './candidate-artifact-evidence.mjs';
+import { collectAlpineSecurity } from './direct-vendor.mjs';
 import { repository, image, ledgerStart, migrationBase, riskHash, expiry, scope, ciWorkflow, reviewWorkflow, promotionWorkflow,
   predicateType, mergeMarker, approvalMarker, need, sha, hex, id, same, sameOwner, unexpired, checkDirectControl,
   checkHistory, records, checkRun, checkMerge, artifactIdentity, selectArtifact, smallLimit, imageLimit, checkDescriptor, approvalPayload,
@@ -189,7 +190,7 @@ export async function reviewBuild({source,token,buildId,reviewId,reviewAttempt})
   need(reviewId!==buildId&&Date.parse(run.created_at)>=Date.parse(b.run.updated_at),'Review predates preparation');
   return {schema_version:3,source,build_run:buildId,build_attempt:b.descriptor.build_attempt,descriptor_artifact:b.descriptorArtifact,
     descriptor_hash:canonicalHash(b.descriptor),review_run:reviewId,review_attempt:reviewAttempt,verifier_revision:source,
-    verified:true,review_kind:'independent-read-only-build-verification'};
+    verified:true,review_kind:'independent-read-only-build-verification',alpine_security:await collectAlpineSecurity(b.original)};
 }
 export async function authorized({source,token,decisionId,load=false}){
   const state=liveSource(source,token,decisionId);
@@ -206,7 +207,7 @@ export async function authorized({source,token,decisionId,load=false}){
   try{
     const expected={schema_version:3,source,build_run:d.build_run,build_attempt:d.build_attempt,descriptor_artifact:b.descriptorArtifact,
       descriptor_hash:canonicalHash(d),review_run:value.review_run,review_attempt:value.review_attempt,verifier_revision:source,
-      verified:true,review_kind:'independent-read-only-build-verification'};
+      verified:true,review_kind:'independent-read-only-build-verification',alpine_security:await collectAlpineSecurity(b.original)};
     need(same(read(review.path),expected),'Independent review mismatch');
     const payload=approvalPayload(d,b.descriptorArtifact,value.review_run,value.review_attempt,review.artifact);
     const latest=liveSource(source,token,decisionId);
