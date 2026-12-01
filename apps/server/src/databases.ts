@@ -294,7 +294,7 @@ export const identityFilters = (config: ViewConfig) => [...(config.filters ?? []
 
 /** Validate the identity part of a view write without changing legacy draft semantics. */
 export function validateIdentityConfig(db: DbLike, properties: DatabaseProperty[], config: ViewConfig, canRead: CanRead) {
-  requireRelationIdentityTargets(db, properties, identityFilters(config), canRead);
+  if (hasRelationIdentityFilters(config)) requireRelationIdentityTargets(db, properties, identityFilters(config), canRead);
 }
 
 /** A read projection only: unavailable IDs are replaced with null, never removed from the filter.
@@ -315,6 +315,13 @@ export function projectIdentityViews(db: DbLike, properties: DatabaseProperty[],
             throw new HttpError(400, "unavailable_relation_reference", "Relation filter reference unavailable.");
           }
           assertRelationIdentityFilters({ properties, rows: evaluation.rows, people: {}, related: evaluation.related, rollupTargets: {}, relationIdentityTargets: evidence }, [f]);
+          const databaseId = properties.find(p => p.id === f.propertyId)!.config.databaseId!;
+          const members = new Set(evaluation.rows.flatMap(row => (row.values[f.propertyId] as string[] | null) ?? []));
+          for (const member of members) {
+            if (getRowPage(db, databaseId, member) && !canRead(member)) {
+              throw new HttpError(400, "unavailable_relation_reference", "Relation filter reference unavailable.");
+            }
+          }
         }
         const id = f.value as string;
         const databaseId = properties.find(p => p.id === f.propertyId)!.config.databaseId!;
@@ -338,15 +345,17 @@ export function projectIdentityViews(db: DbLike, properties: DatabaseProperty[],
 
 export function loadDatabase(db: Db, page: PageMeta, role: PageRole, canRead: CanRead, linked?: DatabaseData["linked"], readOnlyViews?: DatabaseViewInfo[]): DatabaseData {
   const properties = listProperties(db, page.id);
-  const rows = listRowPages(db, page.id).map((r) => toRow(r, properties));
+  const rawRows = listRowPages(db, page.id).map((r) => toRow(r, properties));
   const views = readOnlyViews ?? (linked ? ensureLinkedViews(db, page.id, linked, canRead) : listViews(db, page.id));
+  const protectedViews = views.some(v => hasRelationIdentityFilters(v.config));
+  const identity = protectedViews
+    ? projectIdentityViews(db, properties, views, canRead, { rows: rawRows, related: {} }) : undefined;
+  const rows = protectedViews ? rawRows.filter(row => canRead(row.id)) : rawRows;
   if (views.some((v) => v.type === "gallery")) addImagePreviews(db, rows);
-  const { related, rollupTargets } = enrichRows(db, properties, rows, canRead);
+  const { related, rollupTargets } = enrichRows(db, properties, rows, canRead, protectedViews);
   const people = collectPeople(db, properties, rows, rollupTargets);
   const templates = listRowTemplates(db, page.id);
   const defaultTemplateId = templates.some((t) => t.id === page.defaultTemplateId) ? page.defaultTemplateId : null;
-  const identity = views.some(v => hasRelationIdentityFilters(v.config))
-    ? projectIdentityViews(db, properties, views, canRead, { rows, related }) : undefined;
   return { id: page.id, title: page.title, icon: page.icon, role, locked: page.locked, properties,
     views: identity?.views ?? views, rows, people, related: identity ? { ...related, ...identity.identityRelated } : related,
     ...(identity ? { relationIdentityTargets: identity.relationIdentityTargets } : {}),
@@ -425,7 +434,7 @@ function addImagePreviews(db: DbLike, rows: DatabaseRow[]) {
  * Fills relation and rollup cells. Relations keep only live rows of databases the reader can see;
  * rollups follow a relation and compute a property of the related rows.
  */
-export function enrichRows(db: DbLike, properties: DatabaseProperty[], rows: DatabaseRow[], canRead: CanRead) {
+export function enrichRows(db: DbLike, properties: DatabaseProperty[], rows: DatabaseRow[], canRead: CanRead, strictRead = false) {
   const related: Record<string, RelatedRow> = {};
   // Related rows with their columns, so that formulas can read them: current.prop("Price").
   const relatedRows = new Map<string, RelatedRowData>();
@@ -437,7 +446,7 @@ export function enrichRows(db: DbLike, properties: DatabaseProperty[], rows: Dat
       if (!isDatabase || !canRead(databaseId)) targetCache.set(databaseId, null);
       else {
         const props = listProperties(db, databaseId);
-        const targetRows = listRowPages(db, databaseId).map((r) => toRow(r, props));
+        const targetRows = listRowPages(db, databaseId).filter(r => !strictRead || canRead(r.id)).map((r) => toRow(r, props));
         // Formulas of the related rows, so rollups can use them (without their own relations).
         computeFormulas(db, props, targetRows, {}, {});
         targetCache.set(databaseId, { properties: props, rows: new Map(targetRows.map((r) => [r.id, r])) });
@@ -450,7 +459,8 @@ export function enrichRows(db: DbLike, properties: DatabaseProperty[], rows: Dat
     if (prop.type !== "relation") continue;
     const t = prop.config.databaseId ? target(prop.config.databaseId) : null;
     for (const row of rows) {
-      const ids = (row.values[prop.id] as string[] | null) ?? [];
+      const value = row.values[prop.id];
+      const ids = strictRead && !Array.isArray(value) ? [] : (value as string[] | null) ?? [];
       const live = t ? ids.filter((id) => t.rows.has(id)) : [];
       row.values[prop.id] = live.length ? live : null;
       for (const id of live) {

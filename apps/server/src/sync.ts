@@ -542,7 +542,7 @@ export async function applyChanges(
           if (c.entity !== "view") continue;
           const previous = tx.select().from(databaseViews).where(eq(databaseViews.id, c.id)).get();
           if (!previous || !hasRelationIdentityFilters(previous.config)) continue;
-          validateIdentitySyncView(db, tx, workspaceId, opts.pusher, previous, opts.relationIdentityFilters === true);
+          validateIdentitySyncView(db, tx, workspaceId, opts.pusher, previous, opts.relationIdentityFilters === true, true);
           if (!c.deleted && (c.data.databaseId !== previous.databaseId ||
             (c.data.ownerPageId ?? null) !== previous.ownerPageId ||
             (c.data.ownerBlockId ?? null) !== previous.ownerBlockId)) throw identitySyncUnavailable();
@@ -692,7 +692,7 @@ export async function applyChanges(
             const row = tx.select().from(table).where(eq(table.id, col.id)).get();
             const identity = c.entity === "view" && hasRelationIdentityFilters(col.config);
             if (opts.pusher && identity) {
-              validateIdentitySyncView(db, tx, workspaceId, opts.pusher, col, opts.relationIdentityFilters === true);
+              validateIdentitySyncView(db, tx, workspaceId, opts.pusher, col, opts.relationIdentityFilters === true, true);
               const previous = tx.select().from(databaseViews).where(eq(databaseViews.id, col.id)).get();
               if (previous && (previous.databaseId !== col.databaseId ||
                 previous.ownerPageId !== (col.ownerPageId ?? null) || previous.ownerBlockId !== (col.ownerBlockId ?? null))) throw identitySyncUnavailable();
@@ -773,7 +773,7 @@ export async function applyChanges(
         // the transaction, rather than writing a projection or skipping a protected view.
         if (opts.pusher) for (const id of identityWrites) {
           const view = tx.select().from(databaseViews).where(eq(databaseViews.id, id)).get();
-          if (view) validateIdentitySyncView(db, tx, workspaceId, opts.pusher, view, opts.relationIdentityFilters === true);
+          if (view) validateIdentitySyncView(db, tx, workspaceId, opts.pusher, view, opts.relationIdentityFilters === true, true);
         }
       }),
     );
