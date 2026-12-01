@@ -1,18 +1,18 @@
 {
   "schema_version": 1,
   "status": "reference-only-not-approved-envelope",
-  "evidence_run": 46465541799,
-  "artifact_id": 15399749439,
-  "archive_sha256": "00aee0cba10fbcd4426e11b1ee29d8d798990f4ce697dd512bf69c79d6d443a8",
-  "source_sha": "1db6518e43790f21a0a21fb7eb371ae32ac2b11c",
+  "evidence_run": 46610350340,
+  "artifact_id": 15469215767,
+  "archive_sha256": "55dd30c032a6d5edbbd56b32368246163f05aa12cf18a09d7632968847ab809d",
+  "source_sha": "d52f45ddaa42c22995b0568196b863d205ce0630",
   "upstream_sha": "7776d1127c10c9c2c2d2de1b9f5a5eddba251fa2",
-  "image_id": "sha256:075c46c917f355c79e8635092edd1b434b1f8092c46d1d0024b62a7cd569b125",
+  "image_id": "sha256:c7cca453de0889f10b1b4b8a097c6f7f1369a6c981a2e4568480a3afc351c4a1",
   "runtime": {
     "alpine": "3.24.4",
     "apk_count": 68,
-    "apk_sha256": "fb2abf106c6be66c1b6689693c20b313bedfc6bc21134408953ffc65a800be25",
+    "apk_sha256": "ca012bcf276e106096b9724937b62b2ef97948be6922e5055112f1024575d1a4",
     "node_count": 339,
-    "node_packages_sha256": "6febbee12fcbc35f6e46fab272ff618e72cd4e083a42b9c0914384c144455cb2",
+    "node_packages_sha256": "a56eaa0083ea82ad5bbebd1273d27100859afa121f39c92b30e21926ac045468",
     "ocr_version": "5.5.2",
     "ocr": {
       "/usr/bin/tesseract": "58a26fb66591a4de3be6af107064e0db23da53ae15505c8d2b124d0baae0b0bf",
@@ -25,5 +25,5 @@
     "embedded_sqlite": "3.54.1",
     "sqlite_compile_sha256": "e11241037af33f901b6b1afbfde3569ae4610696fb2d5e46c89590866eb3bf09"
   },
-  "runtime_sha256": "87541da29321aaa8d27d8d162528e4747085cd6829cb0c49f0368dab28c92ce2"
+  "runtime_sha256": "1797d47d9ab9d4e87594816afa3d6403116629e3642150e9fab512cc34fb9743"
 }
