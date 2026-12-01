@@ -3,7 +3,11 @@ import { Link } from "react-router-dom";
 import { ChevronDown, ChevronRight, GripVertical, Maximize2, Plus, Trash2 } from "lucide-react";
 import { SkeletonLines } from "../components/Skeleton";
 import {
-  applyView,
+  applyViewOrUnavailable,
+  hasRelationIdentityFilters,
+  isRelationIdentityOperator,
+  isRelationIdentityValue,
+  type ViewFilter,
   nestRows,
   subItemProps,
   subItemsOf,
@@ -48,6 +52,7 @@ import { TimelineView } from "./TimelineView";
 import { useIsMobile } from "../lib/mobile";
 import { OptionChip } from "./OptionPicker";
 import { useSession } from "../lib/session";
+import { useOnline } from "../lib/api";
 import { pageTitle } from "../lib/tree";
 import { CREATABLE_TYPES } from "@nootion/shared";
 import { usePluginPropertyTypes } from "../plugins/registry";
@@ -91,11 +96,25 @@ export function DatabaseViews(props: ViewProps) {
   const viewsEditable = data.linked ? !!actions && data.linked.canEditViews : structure;
   const me = useSession().user?.id ?? null;
   const ctx: ViewContext = useMemo(() => ({ ...data, me }), [data, me]);
-  const rows = useMemo(() => applyView(ctx, view?.config ?? {}), [ctx, view?.config]);
+  const online = useOnline();
+  const rows = useMemo(() => !online && hasRelationIdentityFilters(view?.config)
+    ? null : applyViewOrUnavailable(ctx, view?.config ?? {}), [ctx, view?.config, online]);
+  const valid = (f: ViewFilter) => !isRelationIdentityOperator(f.operator) ||
+    (isRelationIdentityValue(f.value) && data.relationIdentityTargets?.[f.propertyId]?.includes(f.value));
+  const removable = [...(view?.config.filters ?? []), ...(view?.config.simpleFilters ?? [])].some(f => !valid(f));
   return (
     <div>
       {view && <ViewBar data={data} view={view} onSelect={select} actions={actions} editable={viewsEditable} rowsEditable={editable} />}
-      {view?.type === "board" ? (
+      {rows === null ? (
+        <div role="alert" data-relation-filter-unavailable className="py-4 text-sm text-neutral-500">
+          {t("filter.identityUnavailable")}
+          {view && viewsEditable && online && removable && (
+            <button className="ml-2 underline" onClick={() => actions?.updateView.mutate({ viewId: view.id, config: {
+              ...view.config, filters: (view.config.filters ?? []).filter(valid), simpleFilters: (view.config.simpleFilters ?? []).filter(valid),
+            } })}>{t("filter.removeUnavailableIdentity")}</button>
+          )}
+        </div>
+      ) : view?.type === "board" ? (
         <div className="pt-2">
           <BoardView {...props} view={view} ctx={ctx} rows={rows} editable={editable} />
         </div>

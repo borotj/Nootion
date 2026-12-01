@@ -304,6 +304,8 @@ export interface DatabaseData {
   properties: DatabaseProperty[];
   views: DatabaseViewInfo[];
   rows: DatabaseRow[];
+  /** Live, authorized targets of saved relation identity predicates, scoped to their property. */
+  relationIdentityTargets?: Record<string, readonly string[]>;
   /** Names of the people referenced by person / created_by cells. */
   people: Record<string, string>;
   /** Rows referenced by relation cells, when the reader can see their database. */

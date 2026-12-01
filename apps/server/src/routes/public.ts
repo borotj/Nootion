@@ -10,7 +10,7 @@ import { getChain, getPageRole, isTrashed } from "../permissions.js";
 import { inlineSyncedBlocks } from "../synced-blocks.js";
 import { getPageMeta, listDescendants, inTree, toSummary } from "../pages.js";
 import { enrichRows, listProperties, listViews, loadDatabase, toRow } from "../databases.js";
-import { atLeast, calendarSources, publicLinkUnlockInput, t } from "@nootion/shared";
+import { atLeast, calendarSources, hasRelationIdentityFilters, publicLinkUnlockInput, t } from "@nootion/shared";
 
 /** Read-only access through a public link. No account needed. */
 export const publicRoutes: FastifyPluginAsync = async (app) => {
@@ -174,11 +174,13 @@ export const publicRoutes: FastifyPluginAsync = async (app) => {
     if (!inScope(link, req.params.id)) throw notFound();
     const meta = getPageMeta(db, req.params.id);
     if (!meta || meta.kind !== "database") throw notFound();
-    const data = loadDatabase(db, meta, "viewer", (id) => inScope(link, id));
+    let views = listViews(db, meta.id);
     if (req.query.page && req.query.block && inScope(link, req.query.page)) {
       const own = listViews(db, meta.id, { pageId: req.query.page, blockId: req.query.block });
-      if (own.length) data.views = own;
+      if (own.length) views = own;
     }
+    const data = loadDatabase(db, meta, "viewer", (id) => inScope(link, id), undefined, views);
+    if (views.some(v => hasRelationIdentityFilters(v.config))) reply.header("cache-control", "private, no-store");
     return { database: { ...data, properties: publicProperties(data.properties), people: {}, templates: [], defaultTemplateId: null } };
   });
 

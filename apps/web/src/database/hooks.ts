@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { CellValue, DatabaseData, DatabaseProperty, DatabaseRow, DatabaseSummary, PropertyConfig, PropertyType, RelatedRow, ViewConfig, ViewType, DatabaseViewInfo, ViewOwner } from "@nootion/shared";
+import { hasRelationIdentityFilters } from "@nootion/shared";
 import { api, apiIfChanged } from "../lib/api";
 import { sendOrQueue, useOfflineQueue, withQueuedChanges } from "../lib/offline";
 
@@ -181,7 +182,15 @@ export function useDatabaseActions(id: string, owner?: ViewOwner | null) {
   const updateView = useMutation({
     mutationFn: ({ viewId, ...body }: { viewId: string; config?: ViewConfig; name?: string; type?: ViewType }) =>
       api(`/databases/${id}/views/${viewId}`, { method: "PATCH", body }),
-    onMutate: ({ viewId, ...changes }) => patch((d) => ({ ...d, views: d.views.map((v) => (v.id === viewId ? { ...v, ...changes } : v)) })),
+    onMutate: ({ viewId, ...changes }) => patch(d => {
+      const current = d.views.find(v => v.id === viewId);
+      // Do not invent authorization evidence for a new or repaired identity predicate.
+      if (hasRelationIdentityFilters(current?.config) || hasRelationIdentityFilters(changes.config)) return d;
+      return { ...d, views: d.views.map(v => v.id === viewId ? { ...v, ...changes } : v) };
+    }),
+    onSuccess: (_result, { config }) => {
+      if (hasRelationIdentityFilters(config) || qc.getQueryData<DatabaseData>(key)?.relationIdentityTargets !== undefined) return refresh();
+    },
     onError: (err) => {
       alert(err instanceof Error ? err.message : String(err));
       return refresh();
@@ -190,7 +199,10 @@ export function useDatabaseActions(id: string, owner?: ViewOwner | null) {
 
   const createView = useMutation({
     mutationFn: (body: { name: string; type: ViewType; duplicateOf?: string }) => api<{ view: DatabaseViewInfo }>(`/databases/${id}/views`, { method: "POST", body: owner ? { ...body, owner } : body }),
-    onSuccess: ({ view }) => patch((d) => ({ ...d, views: [...d.views, view] })),
+    onSuccess: ({ view }) => {
+      if (hasRelationIdentityFilters(view.config)) return refresh();
+      patch(d => ({ ...d, views: [...d.views, view] }));
+    },
     onError: (err) => alert(err instanceof Error ? err.message : String(err)),
   });
 

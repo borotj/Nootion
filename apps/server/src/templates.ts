@@ -6,6 +6,9 @@ import { attachments, databaseProperties, databaseViews, pages } from "./db/sche
 import { fileStore, holdFiles } from "./files.js";
 import { encodeContent, setProsemirrorJSON, writeContent, type Collab, type ProseMirrorNode } from "./collab.js";
 import { listDescendants } from "./pages.js";
+import { hasRelationIdentityFilters, viewConfigSchema } from "@nootion/shared";
+import { canReadAs, listProperties, validateIdentityConfig } from "./databases.js";
+import { HttpError } from "./http.js";
 
 export interface CopyTarget {
   workspaceId: string;
@@ -82,6 +85,18 @@ export async function copyTree(
       ),
     )
     .all();
+  const canRead = canReadAs(db, target.userId);
+  const checkOriginalIdentity = () => {
+    for (const v of views) {
+      if ((v.ownerPageId && !ids.has(v.ownerPageId)) || !hasRelationIdentityFilters(v.config)) continue;
+      const config = viewConfigSchema.safeParse(v.config);
+      if (!config.success || !canRead(v.databaseId) || (v.ownerPageId && !canRead(v.ownerPageId))) {
+        throw new HttpError(400, "unavailable_relation_reference", "Relation filter reference unavailable.");
+      }
+      validateIdentityConfig(db, listProperties(db, v.databaseId), config.data, canRead);
+    }
+  };
+  checkOriginalIdentity();
   const files = db.select().from(attachments).where(inArray(attachments.pageId, pageIds)).all();
   for (const x of [...props, ...views, ...files]) ids.set(x.id, randomUUID());
 
@@ -97,6 +112,7 @@ export async function copyTree(
   const newFileIds = files.map((f) => ids.get(f.id)!);
   const writeRows = () => {
     db.transaction((tx) => {
+      checkOriginalIdentity();
       for (const p of sources) {
         const id = ids.get(p.id)!;
         const content = p.contentJson ? renewBlockIds(remap(p.contentJson as ProseMirrorNode)) : null;
@@ -152,13 +168,20 @@ export async function copyTree(
       for (const v of views) {
         // A linked view's views go with its page: copied with it, left behind when it isn't copied.
         if (v.ownerPageId && !ids.has(v.ownerPageId)) continue;
+        const config = remap(v.config);
+        if (hasRelationIdentityFilters(config)) {
+          const parsed = viewConfigSchema.safeParse(config);
+          const databaseId = ids.get(v.databaseId) ?? v.databaseId;
+          if (!parsed.success || !canRead(databaseId)) throw new HttpError(400, "unavailable_relation_reference", "Relation filter reference unavailable.");
+          validateIdentityConfig(tx, listProperties(tx, databaseId), parsed.data, canRead);
+        }
         tx.insert(databaseViews)
           .values({
             id: ids.get(v.id)!,
             databaseId: ids.get(v.databaseId) ?? v.databaseId,
             name: v.name,
             type: v.type,
-            config: remap(v.config),
+            config,
             position: v.position,
             ownerPageId: v.ownerPageId ? ids.get(v.ownerPageId)! : null,
             ownerBlockId: v.ownerBlockId,

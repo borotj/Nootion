@@ -4,7 +4,7 @@ import type { FastifyPluginAsync } from "fastify";
 import { eq } from "drizzle-orm";
 import { atLeast, calendarDateProp } from "@nootion/shared";
 import { pages } from "../db/schema.js";
-import { listProperties, listViews } from "../databases.js";
+import { canReadAs, listProperties, listViews, validateIdentityConfig } from "../databases.js";
 import { readContent, insertPageBlock, updatePageBlockAttributes, type ProseMirrorNode } from "../collab.js";
 import { requirePageRole } from "../permissions.js";
 import { assertUnlocked } from "../locks.js";
@@ -76,8 +76,11 @@ export const dashboardWidgetRoutes: FastifyPluginAsync = async (app) => {
     }
     source(userId, config.databaseId);
     // listViews without an owner selects ordinary saved views, never local linked views.
-    if (config.viewId !== null && !listViews(db, config.databaseId).some(v => v.id === config.viewId)) throw invalid("Source database view not found.");
+    const views = listViews(db, config.databaseId);
+    const view = config.viewId === null ? views[0] : views.find(v => v.id === config.viewId);
+    if (config.viewId !== null && !view) throw invalid("Source database view not found.");
     const props = listProperties(db, config.databaseId);
+    if (view) validateIdentityConfig(db, props, view.config, canReadAs(db, userId));
     const matches = (id: string, types: string[]) => props.some(p => p.id === id && types.includes(p.type));
     if (config.kind === "progressBar") {
       if (config.checkbox !== null ? !matches(config.checkbox, ["checkbox"]) : !props.some(p => p.type === "checkbox")) throw invalid("A checkbox property is required.");

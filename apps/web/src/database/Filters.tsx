@@ -13,6 +13,8 @@ import {
   formatRelativePeriod,
   intlLocale,
   isActiveFilter,
+  isRelationIdentityOperator,
+  isRelationIdentityValue,
   localDay,
   orderedOptions,
   parseRelativePeriod,
@@ -29,6 +31,9 @@ import { Popover } from "./Popover";
 import { PropertyIcon } from "./icons";
 import { formatDateString, parseNumberInput } from "./format";
 import { useUserDirectory } from "../lib/queries";
+import { useDatabase } from "./hooks";
+import { useOnline } from "../lib/api";
+import { pageTitle } from "../lib/tree";
 
 /**
  * Filters of a view. Simple filters are chips above the rows, one column each, all applied;
@@ -40,6 +45,10 @@ const control =
 const menuItem = "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-neutral-100 dark:hover:bg-neutral-800";
 
 const operatorLabel = (op: FilterOperator) => t(`filter.op.${op}` as MessageKey);
+const operatorsFor = (prop: DatabaseProperty | undefined, kind: FilterKind): FilterOperator[] =>
+  prop?.type === "relation" && prop.config.databaseId
+    ? [...FILTER_OPERATORS_BY_KIND[kind], "contains_id", "not_contains_id"]
+    : FILTER_OPERATORS_BY_KIND[kind];
 const relativeDateLabel = (key: string) => t(`filter.relative.${key}` as MessageKey);
 const isRelativeDate = (v: unknown): v is string => (RELATIVE_DATES as readonly unknown[]).includes(v);
 const isDay = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
@@ -65,7 +74,7 @@ export function newFilter(prop: DatabaseProperty, data: Pick<DatabaseData, "rows
 
 /** A filter with another condition, keeping what still makes sense of its value. */
 export function withOperator(f: ViewFilter, kind: FilterKind, operator: FilterOperator): ViewFilter {
-  if (VALUELESS_OPERATORS.includes(operator)) return { ...f, operator, value: null };
+  if (VALUELESS_OPERATORS.includes(operator) || isRelationIdentityOperator(f.operator) !== isRelationIdentityOperator(operator)) return { ...f, operator, value: null };
   if (kind !== "date") return { ...f, operator, value: VALUELESS_OPERATORS.includes(f.operator) ? null : f.value };
   if (operator === "within") return { ...f, operator, value: parseRelativePeriod(f.value) ? f.value : "this:week" };
   if (operator === "between") {
@@ -82,6 +91,10 @@ export function withOperator(f: ViewFilter, kind: FilterKind, operator: FilterOp
 /** Short text of a filter for its chip ("" while it has no value). */
 function useFilterSummary(prop: DatabaseProperty, kind: FilterKind, f: ViewFilter, data: DatabaseData): string {
   const users = useUserDirectory();
+  if (isRelationIdentityOperator(f.operator)) {
+    if (!isRelationIdentityValue(f.value) || !data.relationIdentityTargets?.[f.propertyId]?.includes(f.value)) return t("filter.identityUnavailable");
+    return `${operatorLabel(f.operator)} ${pageTitle(data.related[f.value]?.title ?? "")} · ${f.value.slice(-8)}`;
+  }
   if (VALUELESS_OPERATORS.includes(f.operator)) return operatorLabel(f.operator);
   if (!isActiveFilter(f, data)) {
     if (f.operator === "between") {
@@ -238,6 +251,14 @@ function SimpleFilterChip({
   // State, not a ref: the popover opened right after the chip is added needs the chip in the page.
   const [el, setEl] = useState<HTMLButtonElement | null>(null);
   const kind = filterKind(prop, data);
+  const [draft, setDraft] = useState<FilterOperator | null>(null);
+  useEffect(() => { if (!open) setDraft(null); }, [open]);
+  const editing = draft ? { ...filter, operator: draft, value: null } : filter;
+  const choose = (operator: FilterOperator) => {
+    const next = withOperator(filter, kind, operator);
+    if (isRelationIdentityOperator(operator) && !isRelationIdentityValue(next.value)) setDraft(operator);
+    else { setDraft(null); onChange(next); }
+  };
   const summary = useFilterSummary(prop, kind, filter, data);
   const active = isActiveFilter(filter, data);
   return (
@@ -252,12 +273,12 @@ function SimpleFilterChip({
         <Popover anchor={el} onClose={onClose} width={kind === "date" && !VALUELESS_OPERATORS.includes(filter.operator) ? 300 : 280}>
           <div className="flex items-center gap-1 px-1 pb-1 text-xs text-neutral-500">
             <span className="max-w-28 truncate font-medium">{prop.name}</span>
-            <OperatorPicker kind={kind} value={filter.operator} onChange={(op) => onChange(withOperator(filter, kind, op))} />
+            <OperatorPicker operators={operatorsFor(prop, kind)} value={editing.operator} onChange={choose} />
             <FilterMoreMenu onDelete={onDelete} onToAdvanced={onToAdvanced} />
           </div>
-          {!VALUELESS_OPERATORS.includes(filter.operator) && (
+          {!VALUELESS_OPERATORS.includes(editing.operator) && (
             <div className="px-1 pb-1">
-              <FilterValue prop={prop} kind={kind} filter={filter} onChange={(value) => onChange({ ...filter, value })} />
+              <FilterValue prop={prop} kind={kind} filter={editing} onChange={(value) => { setDraft(null); onChange({ ...editing, value }); }} />
             </div>
           )}
         </Popover>
@@ -267,7 +288,7 @@ function SimpleFilterChip({
 }
 
 /** The condition of a filter, as a small menu like the column name next to it. */
-function OperatorPicker({ kind, value, onChange }: { kind: FilterKind; value: FilterOperator; onChange: (op: FilterOperator) => void }) {
+function OperatorPicker({ operators, value, onChange }: { operators: FilterOperator[]; value: FilterOperator; onChange: (op: FilterOperator) => void }) {
   const [el, setEl] = useState<HTMLElement | null>(null);
   return (
     <>
@@ -283,7 +304,7 @@ function OperatorPicker({ kind, value, onChange }: { kind: FilterKind; value: Fi
       {el && (
         <Popover anchor={el} onClose={() => setEl(null)} width={220}>
           <div role="menu">
-            {FILTER_OPERATORS_BY_KIND[kind].map((op) => (
+            {operators.map((op) => (
               <button
                 key={op}
                 role="menuitemradio"
@@ -512,23 +533,7 @@ function AdvancedFilterEditor({
                 </option>
               ))}
             </select>
-            <select
-              aria-label={t("filter.condition")}
-              value={f.operator}
-              onChange={(e) => replace(i, withOperator(f, kind, e.target.value as FilterOperator))}
-              className={`${control} w-40`}
-            >
-              {FILTER_OPERATORS_BY_KIND[kind].map((op) => (
-                <option key={op} value={op}>
-                  {operatorLabel(op)}
-                </option>
-              ))}
-            </select>
-            <div className="min-w-0 flex-1">
-              {prop && !VALUELESS_OPERATORS.includes(f.operator) && (
-                <FilterValue compact prop={prop} kind={kind} filter={f} onChange={(value) => replace(i, { ...f, value })} />
-              )}
-            </div>
+            <AdvancedFilterCondition key={f.propertyId} prop={prop} kind={kind} filter={f} onChange={next => replace(i, next)} />
             <button
               aria-label={t("filter.remove")}
               onClick={() => setFilters(filters.filter((_, j) => j !== i))}
@@ -557,6 +562,32 @@ function AdvancedFilterEditor({
       </div>
     </div>
   );
+}
+
+/** Identity drafts stay local until the user picks an authorized target row. */
+function AdvancedFilterCondition({ prop, kind, filter, onChange }: {
+  prop?: DatabaseProperty; kind: FilterKind; filter: ViewFilter; onChange: (f: ViewFilter) => void;
+}) {
+  const [draft, setDraft] = useState<FilterOperator | null>(null);
+  const editing = draft ? { ...filter, operator: draft, value: null } : filter;
+  const operators = operatorsFor(prop, kind);
+  return <>
+    <select aria-label={t("filter.condition")} value={editing.operator} className={`${control} w-40`}
+      onChange={e => {
+        const operator = e.target.value as FilterOperator;
+        const next = withOperator(filter, kind, operator);
+        if (isRelationIdentityOperator(operator) && !isRelationIdentityValue(next.value)) setDraft(operator);
+        else { setDraft(null); onChange(next); }
+      }}>
+      {!operators.includes(editing.operator) && <option disabled value={editing.operator}>{operatorLabel(editing.operator)}</option>}
+      {operators.map(op => <option key={op} value={op}>{operatorLabel(op)}</option>)}
+    </select>
+    <div className="min-w-0 flex-1">
+      {prop && !VALUELESS_OPERATORS.includes(editing.operator) && (
+        <FilterValue compact prop={prop} kind={kind} filter={editing} onChange={value => { setDraft(null); onChange({ ...editing, value }); }} />
+      )}
+    </div>
+  </>;
 }
 
 // ---------- Values ----------
@@ -620,6 +651,7 @@ function FilterValue({
     </select>
   );
 
+  if (isRelationIdentityOperator(filter.operator)) return <RelationIdentityValue prop={prop} value={filter.value} onChange={onChange} />;
   if (kind === "select" || kind === "multi_select") return select(orderedOptions(prop).map((o) => ({ value: o.id, label: o.name })));
   if (kind === "people") return select([{ value: "me", label: t("filter.me") }, ...(users.data ?? []).map((u) => ({ value: u.id, label: u.name }))]);
   if (kind === "date") {
@@ -628,6 +660,22 @@ function FilterValue({
     return <SingleDateValue value={filter.value} onChange={onChange} compact={compact} />;
   }
   return <DebouncedInput key={filter.propertyId} value={String(value)} numeric={kind === "number"} onChange={onChange} />;
+}
+
+/** Use the existing authorized database read, not an observed membership list or a global catalogue. */
+function RelationIdentityValue({ prop, value, onChange }: { prop: DatabaseProperty; value: ViewFilter["value"]; onChange: (v: string) => void }) {
+  const target = useDatabase(prop.type === "relation" ? prop.config.databaseId ?? "" : "");
+  const online = useOnline();
+  const rows = online && !target.isError ? (target.data?.rows ?? []).filter(r => isRelationIdentityValue(r.id)) : [];
+  const selected = rows.some(r => r.id === value) ? String(value) : "";
+  return <>
+    <select aria-label={t("filter.value")} value={selected} disabled={!online || target.isError || target.isLoading}
+      onChange={e => { if (rows.some(r => r.id === e.target.value)) onChange(e.target.value); }} className={`${control} w-full`}>
+      <option value="" disabled>{t("common.choose")}</option>
+      {rows.map(r => <option key={r.id} value={r.id}>{pageTitle(r.title)} · {r.id}</option>)}
+    </select>
+    {(!online || target.isError || (!!value && !selected && !target.isLoading)) && <p role="alert" className="text-xs text-neutral-500">{t("filter.identityUnavailable")}</p>}
+  </>;
 }
 
 /** "Is", "is before"…: a day, or a day that moves with today (tomorrow, a week ago…). */
