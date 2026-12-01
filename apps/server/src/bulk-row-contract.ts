@@ -7,7 +7,8 @@ export const MAX_ITEM_BYTES = 32 * 1024;
 export const MAX_MARKDOWN_BYTES = 16 * 1024;
 export const BULK_BUDGET_MS = 15_000;
 export const bulkId = z.string().min(1).max(64);
-export const operationId = z.union([z.string().uuid(), z.string().regex(V2_ID)]);
+// A portable string schema, preserving Zod's UUID forms and a disjoint canonical V2 namespace.
+export const operationId = z.string().regex(/^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff|v2\.[0-9a-f]{32}\.[0-9a-f]{32}\.[0-9a-f]{64})$/);
 export const issuanceTarget = z.union([
   z.object({ kind: z.literal("create") }).strict(),
   z.object({ kind: z.literal("update"), rowId: bulkId }).strict(),
