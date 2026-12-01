@@ -2,6 +2,8 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync, existsSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { checkControl, checkEnvelopeRecord } from "./candidate-v2-gate.mjs";
+import { checkDirectControl, riskHash, unexpired } from "./direct-gate.mjs";
+import { riskFingerprint } from "./candidate-v2-shadow.mjs";
 
 const sha = /^[0-9a-f]{40}$/;
 const reviewPaths = new Set([
@@ -38,14 +40,29 @@ export function checkReview(review, baseline, now, changedPaths, ancestor) {
   }
 }
 
+export function directPrepareRequest(env) {
+  return (candidateRequest(env) && env.EVENT === "push") || (candidateRequest({ ...env, PURPOSE: "publish" }) && env.EVENT === "workflow_dispatch" && env.PURPOSE === "prepare");
+}
+
 function main(env) {
   const output = (key, value) => appendFileSync(env.GITHUB_OUTPUT, key + "=" + value + "\n");
-  if (!candidateRequest(env)) { output("eligible", "false"); output("policy", "none"); return; }
+  output("direct", "false");
+  if (!candidateRequest(env) && !directPrepareRequest(env)) { output("eligible", "false"); output("policy", "none"); return; }
   const git = (...args) => execFileSync("git", args, { encoding: "utf8" });
   try {
     const control = JSON.parse(readFileSync("docs/downstream/candidate-delivery.json", "utf8"));
     const envelopePath = "docs/downstream/restricted-envelope.json";
     const envelope = existsSync(envelopePath) ? JSON.parse(readFileSync(envelopePath, "utf8")) : null;
+    if (control.mode === "direct") {
+      checkDirectControl(control, JSON.parse(readFileSync("docs/downstream/direct-revocations.json", "utf8")), envelope);
+      if (!directPrepareRequest(env) || git("rev-parse", "HEAD").trim() !== env.GITHUB_SHA || !unexpired(Date.now()) ||
+          riskFingerprint(JSON.parse(readFileSync("docs/downstream/security-review.json", "utf8"))) !== riskHash) throw Error("Direct preparation not authorized");
+      output("eligible", "false"); // Never enter historical registry/release jobs.
+      output("policy", "direct");
+      output("direct", "true");
+      return;
+    }
+    if (!candidateRequest(env)) throw Error("Direct preparation requires direct mode");
     const mode = checkControl(control, envelope);
     if (git("rev-parse", "HEAD").trim() !== env.GITHUB_SHA) throw new Error("Wrong integrated revision");
     if (mode === "v2") {

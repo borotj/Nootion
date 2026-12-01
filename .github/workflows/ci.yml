@@ -11,10 +11,10 @@ on:
   workflow_dispatch:
     inputs:
       purpose:
-        description: Validate a synchronization branch or publish a reviewed develop candidate
+        description: Validate a synchronization branch, prepare a direct artifact, or retry a historical publication
         required: true
         type: choice
-        options: [validate, publish]
+        options: [validate, prepare, publish]
         default: validate
       expected_sha:
         description: Full exact commit SHA for the selected operation
@@ -99,6 +99,7 @@ jobs:
     outputs:
       revision: ${{ steps.revision.outputs.sha }}
       candidate: ${{ steps.candidate.outputs.eligible }}
+      direct: ${{ steps.candidate.outputs.direct }}
       policy: ${{ steps.candidate.outputs.policy }}
       expires_at: ${{ steps.candidate.outputs.expires_at }}
     steps:
@@ -131,7 +132,7 @@ jobs:
                 test "$ACTOR" = "$OWNER" || test "$ACTOR" = 'github-actions[bot]'
                 test "$TRIGGERING_ACTOR" = "$OWNER" || test "$TRIGGERING_ACTOR" = 'github-actions[bot]'
                 ;;
-              publish)
+              prepare|publish)
                 test "$REF" = refs/heads/develop
                 test "$ACTOR" = "$OWNER"
                 test "$TRIGGERING_ACTOR" = "$OWNER"
@@ -157,7 +158,7 @@ jobs:
           PURPOSE: ${{ inputs.purpose }}
           REQUESTED: ${{ inputs.expected_sha }}
         run: node scripts/downstream/candidate-policy.mjs
-      - run: node --test scripts/downstream/candidate-policy.test.mjs scripts/downstream/registry-manifest.test.mjs scripts/downstream/candidate-announcement.test.mjs scripts/downstream/release-recovery.test.mjs scripts/downstream/restricted-envelope.test.mjs scripts/downstream/runtime-evidence.test.mjs scripts/downstream/restricted-live-evidence.test.mjs scripts/downstream/candidate-v2-gate.test.mjs scripts/downstream/candidate-v2-consumer.test.mjs scripts/downstream/candidate-artifact-evidence.test.mjs scripts/downstream/workflow-status.test.mjs
+      - run: node --test scripts/downstream/candidate-policy.test.mjs scripts/downstream/registry-manifest.test.mjs scripts/downstream/candidate-announcement.test.mjs scripts/downstream/release-recovery.test.mjs scripts/downstream/restricted-envelope.test.mjs scripts/downstream/runtime-evidence.test.mjs scripts/downstream/restricted-live-evidence.test.mjs scripts/downstream/candidate-v2-gate.test.mjs scripts/downstream/candidate-v2-consumer.test.mjs scripts/downstream/candidate-artifact-evidence.test.mjs scripts/downstream/workflow-status.test.mjs scripts/downstream/direct-gate.test.mjs
       - run: pnpm install --frozen-lockfile
       - run: node --test scripts/downstream/semantic-classifier.postinstall.mjs
       - run: pnpm typecheck
@@ -187,6 +188,9 @@ jobs:
     timeout-minutes: 45
     outputs:
       image_id: ${{ steps.build.outputs.image_id }}
+      security_id: ${{ steps.security.outputs.artifact-id }}
+      direct_image_id: ${{ steps.direct-image.outputs.artifact-id }}
+      direct_tar_hash: ${{ steps.direct-save.outputs.tar_hash }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -300,6 +304,7 @@ jobs:
           set -eu
           node scripts/downstream/candidate-v2-shadow.mjs inspect "$(git rev-parse HEAD)" security-evidence > security-evidence/v2-reference.json
       - name: Preserve security review evidence
+        id: security
         if: always() && (steps.scan.outcome == 'success' || steps.scan.outcome == 'failure')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -320,8 +325,14 @@ jobs:
           test "$(docker run --rm --network none --entrypoint node nootion-candidate:tested -e 'const db = new (require("better-sqlite3"))(":memory:"); console.log(db.prepare("SELECT sqlite_version() AS v").get().v); db.close()')" = "$(jq -er .embedded_sqlite "$review")"
       - name: Detect scheduled runtime inventory drift
         if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
+          if [ "$(jq -er .mode docs/downstream/candidate-delivery.json)" = direct ]; then
+            node scripts/downstream/direct-monitor.mjs security-evidence/normalized.json
+            exit 0
+          fi
           review=docs/downstream/security-review.json
           inventory="$(docker run --rm --network none --entrypoint /bin/sh nootion-candidate:tested -ec 'apk info -v | LC_ALL=C sort' | sha256sum | cut -d' ' -f1)"
           printf 'Scheduled APK inventory: %s\n' "$inventory" >> "$GITHUB_STEP_SUMMARY"
@@ -343,6 +354,65 @@ jobs:
             candidate.tar.sha256
           if-no-files-found: error
           retention-days: 1
+
+      - name: Preserve exact direct image without publishing
+        id: direct-save
+        if: ${{ needs.test.outputs.direct == 'true' && needs.test.outputs.candidate == 'false' }}
+        run: |
+          set -eu
+          docker save nootion-candidate:tested -o candidate.tar
+          test "$(stat -c %s candidate.tar)" -le 2147483648
+          echo "tar_hash=$(sha256sum candidate.tar | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: direct-image
+        if: ${{ needs.test.outputs.direct == 'true' && needs.test.outputs.candidate == 'false' }}
+        with:
+          name: direct-image
+          path: candidate.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  direct-prepare:
+    needs: [test, container]
+    if: ${{ !cancelled() && needs.test.result == 'success' && needs.container.result == 'success' && needs.test.outputs.direct == 'true' && needs.test.outputs.candidate == 'false' && github.repository == 'borotj/Nootion' && github.ref == 'refs/heads/develop' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.purpose == 'prepare')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 26
+      - name: Bind exact tested source and immutable artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          EXPECTED_ID: ${{ needs.container.outputs.image_id }}
+          SECURITY_ID: ${{ needs.container.outputs.security_id }}
+          IMAGE_ARCHIVE_ID: ${{ needs.container.outputs.direct_image_id }}
+          TAR_SHA256: ${{ needs.container.outputs.direct_tar_hash }}
+        run: node scripts/downstream/direct-cli.mjs prepare
+      - name: Attest the archived build descriptor
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        with:
+          subject-path: direct-descriptor.json
+          push-to-registry: false
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: direct-descriptor
+          path: direct-descriptor.json
+          if-no-files-found: error
+          retention-days: 14
 
   v2-gate:
     needs: [test, container]
