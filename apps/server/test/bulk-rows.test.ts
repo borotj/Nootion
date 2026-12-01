@@ -78,6 +78,20 @@ describe("bounded bulk row safety", () => {
     expect(result.status).toBe("committed");
     expect((await add([fresh])).results[0]).toMatchObject({ status: "replayed", rowId: result.rowId });
     expect((await invoke(client, "query_database", { databaseId: f.databaseId })).total).toBe(1);
+    const forged = { ...fresh, operationId: operationId.slice(0, -1) + (operationId.endsWith("0") ? "1" : "0") };
+    const refusal = await add([forged, f.item({ [f.score]: 8 })]);
+    expect(refusal.results).toMatchObject([{ status: "conflict", code: "invalid_operation_identity", retryable: false }, { status: "not_attempted", retryable: false }]);
+    const readOnly = (await f.admin.post("/api/tokens", { name: "Synthetic read", workspaceIds: [f.space], readOnly: true, expiresInDays: null })).json().token;
+    const reader = await connect(f.base, readOnly);
+    expect((await invoke(reader, "list_databases", { includeBulkContract: true })).bulkContract.contractVersion).toBe(2);
+    expect((await reader.listTools()).tools.map(t => t.name)).not.toContain("issue_bulk_operation_ids");
+    const auth = { authorization: "Bearer " + readOnly };
+    expect((await f.app.inject({ method: "POST", url: "/api/databases/" + f.databaseId + "/bulk-operation-ids", headers: auth, payload: { targets: [{ kind: "create" }] } })).statusCode).toBe(403);
+    expect((await f.app.inject({ method: "GET", url: "/api/admin/bulk-receipts", headers: { authorization: "Bearer " + f.bearer } })).statusCode).toBe(403);
+    const scoped = await f.app.inject({ method: "GET", url: "/api/databases/" + f.databaseId + "/bulk-receipt-capacity", headers: auth });
+    expect(scoped.json()).toMatchObject({ total: 1, limit: 10000, available: 9999, committed: 1 });
+    expect((await f.admin.get("/api/admin/bulk-receipts")).json()).toMatchObject({ total: 1, limit: 100000, maintenanceEnabled: false });
+    expect((await f.admin.post("/api/admin/bulk-receipts/compact", { confirm: true })).statusCode).toBe(409);
   });
 
   it("fails closed before core and after core, stops the batch, and never redispatches a pending key", async () => {
