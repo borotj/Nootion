@@ -151,6 +151,12 @@ A database is a page of kind `database`; its rows are pages of kind `row`, with 
 Rows read back have `values` keyed by column **id**, with option ids: `GET /api/databases/:id` (or the query's
 `properties`) gives the names.
 
+### Nested calculation semantics
+
+Formula and rollup values are computed on read, not stored. Formula dependencies, including a formula that reads a rollup, may be evaluated through up to eight relation hops. Cycles are detected by native row/property identity; traversal also has a 32-active-computed-cell recursion limit and a 100,000-unit dependency-work budget per computed cell (property reads, relation members and page resolution). These bounds apply to native dependency resolution, not to the total number of rows or a guarantee of formula wall-clock latency. Existing formula language and serialization remain unchanged.
+
+Direct rollup-of-rollup and rollup-of-relation targets remain invalid. A configured rollup whose dependency fails returns null rather than a partial or zero result; a formula reading that failed dependency returns its existing error result. Unconfigured rollups remain empty, and a valid sum over an empty relation remains zero. Native authorization applies at every hop. Direct relation metadata is not expanded into a transitive catalogue. Conditional database refresh includes readable nested dependency databases; if the bounded dependency fingerprint is incomplete (more than 128 databases), a stale 304 is not served.
+
 ### Query
 
 ```json

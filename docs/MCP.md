@@ -96,6 +96,12 @@ Use `update_database_property` with `databaseId`, `propertyId`, and a new `name`
 
 For `unique_id`, `config.prefix` accepts up to 20 Unicode letters, numbers or underscores after trimming; an empty prefix is allowed. The MCP catalog describes this constraint without a Unicode regular expression for client portability. Native validation remains authoritative for creation and update.
 
+### Nested native calculations
+
+A formula may read a numeric rollup on its row; another database may roll up that formula. Direct rollup-of-rollup and rollup-of-relation targets are still rejected. Use the existing native relation/formula syntax, for example `prop("Groups").map(current.prop("Entries")).flat().unique().map(id(current))` to return distinct native row IDs, even when titles match. Deduplication of live pages uses row identity, not display title. Formula list readback remains a display list of strings, not a relation property: perform traversal and identity deduplication within the expression, before serialization.
+
+Native permissions and token space scopes apply at every hop. Direct relation values retain their existing redacted membership projection; inaccessible related databases are not read. A configured rollup whose dependency fails (including an unavailable target, cycle, invalid numeric input or evaluation limit) is null in REST and omitted from MCP values; dependent formulas return the existing `kind: "error"` result. Do not interpret absence as numeric zero. A valid sum over an empty authorized relation is still zero. See [API calculation semantics](API.md#nested-calculation-semantics). No new tool or stored property type is introduced.
+
 ### Downstream bounded bulk row operations
 
 Use `add_database_rows` with `databaseId` and `items: [{ operationId, values, markdown? }]`.

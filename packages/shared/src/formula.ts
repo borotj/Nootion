@@ -687,7 +687,23 @@ const BUILTINS: Record<string, Omit<FunctionSpec, "help">> = {
     },
   },
   reverse: { min: 1, max: 1, run: (a) => [...list(a[0]!)].reverse() },
-  unique: { min: 1, max: 1, run: (a) => list(a[0]!).filter((v, i, all) => all.findIndex((w) => equals(v, w)) === i) },
+  unique: {
+    min: 1, max: 1,
+    run: (a) => {
+      const items = list(a[0]!);
+      // A homogeneous relation list has native identity equality. Avoid quadratic
+      // title/identity comparisons for a multi-hop list; preserve mixed-value equality.
+      if (items.every(isPage)) {
+        const seen = new Set<string>();
+        return items.filter(v => {
+          if (seen.has(v.page)) return false;
+          seen.add(v.page);
+          return true;
+        });
+      }
+      return items.filter((v, i, all) => all.findIndex(w => equals(v, w)) === i);
+    },
+  },
   flat: { min: 1, max: 1, run: (a) => list(a[0]!).flatMap(list) },
   at: {
     min: 2,
