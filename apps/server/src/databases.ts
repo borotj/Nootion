@@ -38,6 +38,10 @@ import {
   type PropertyType,
   type SelectOption,
   type ViewOwner,
+  type ViewFilter,
+  type ViewContext,
+  isRelationIdentityOperator,
+  isActiveFilter,
 } from "@nootion/shared";
 import type { Db, DbLike } from "./db/index.js";
 import { attachments, databaseProperties, databaseViews, pages, users } from "./db/schema.js";
@@ -245,6 +249,38 @@ export function collectPeople(
 
 /** Whether the reader may see the rows of a database (used for relations and rollups). */
 export type CanRead = (databaseId: string) => boolean;
+
+/** Bounded, request-scoped validation, independent of observed memberships.
+ * No global target catalogue is constructed or returned to the caller.
+ */
+export function requireRelationIdentityTargets(
+  db: DbLike,
+  properties: DatabaseProperty[],
+  filters: readonly ViewFilter[],
+  canRead: CanRead,
+): ViewContext["relationIdentityTargets"] {
+  const identity = filters.filter(f => isRelationIdentityOperator(f.operator));
+  if (!identity.length) return undefined;
+  const targets: Record<string, string[]> = Object.create(null);
+  for (const f of identity) {
+    if (!isActiveFilter(f, { properties, rows: [] })) {
+      throw new HttpError(400, "invalid_relation_filter", "Invalid relation identity filter.");
+    }
+  }
+  for (const f of identity) {
+    const property = properties.find(p => p.id === f.propertyId)!;
+    const targetId = property.config.databaseId!;
+    const rowId = f.value as string;
+    if (targets[property.id]?.includes(rowId)) continue;
+    const database = db.select({ id: pages.id }).from(pages)
+      .where(and(eq(pages.id, targetId), eq(pages.kind, "database"), isNull(pages.deletedAt))).get();
+    if (!database || !canRead(targetId) || !canRead(rowId) || !getRowPage(db, targetId, rowId)) {
+      throw new HttpError(400, "unavailable_relation_reference", "Relation filter reference unavailable.");
+    }
+    (targets[property.id] ??= []).push(rowId);
+  }
+  return targets;
+}
 
 export function loadDatabase(db: Db, page: PageMeta, role: PageRole, canRead: CanRead, linked?: DatabaseData["linked"]): DatabaseData {
   const properties = listProperties(db, page.id);
