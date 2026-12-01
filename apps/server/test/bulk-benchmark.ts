@@ -92,7 +92,7 @@ async function trial(n: number, mode: Mode, creationOnly = false): Promise<Sampl
       await invoke("create_database_property", { databaseId: sourceId, name: "Weight total", type: "rollup", config: { relationPropertyId: linkId, targetPropertyId: weightId, rollupFunction: "sum" } }, 5);
       await invoke("create_database_property", { databaseId: sourceId, name: "Double", type: "formula", config: { expression: 'prop("Score") * 2' } }, 5);
     });
-    const creationItems = Array.from({ length: n }, (_, i) => ({ operationId: randomUUID(), values: { [titleId]: "Synthetic " + i, Score: i + 1, [linkId]: [referenceRowId] } }));
+    const creationItems = Array.from({ length: n }, (_, i) => ({ operationId: randomUUID() as string, values: { [titleId]: "Synthetic " + i, Score: i + 1, [linkId]: [referenceRowId] } }));
     const ids: string[] = [];
     const create = await phase(async () => {
       if (mode === "unit") {
@@ -138,7 +138,7 @@ async function trial(n: number, mode: Mode, creationOnly = false): Promise<Sampl
       if (creationOnly) return;
       const byId = new Map(initial.map(r => [r.id, r]));
       const updates = ids.map((rowId, i) => ({
-        operationId: randomUUID(), rowId, values: { Score: i + 101, ...(i % 2 ? { [linkId]: null } : {}) },
+        operationId: randomUUID() as string, rowId, values: { Score: i + 101, ...(i % 2 ? { [linkId]: null } : {}) },
         ...(mode === "guarded" ? { expectedRevision: byId.get(rowId)!.revision } : {}),
       }));
       if (mode === "unit") {

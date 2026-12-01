@@ -246,7 +246,7 @@ describe("bounded bulk row safety", () => {
     const b = await connect(f.base, f.bearer);
     const created = (await invoke(a, "add_database_rows", { databaseId: f.databaseId, items: [f.item({ [f.score]: 1 })] })).results[0];
     const query = async () => (await invoke(a, "query_database", { databaseId: f.databaseId, includeRowRevision: true })).rows[0];
-    const patch = { operationId: randomUUID(), rowId: created.rowId, values: { [f.score]: 2 }, expectedRevision: (await query()).revision };
+    const patch = { operationId: f.issue(created.rowId), rowId: created.rowId, values: { [f.score]: 2 }, expectedRevision: (await query()).revision };
     const update = (client: McpClient, entry: typeof patch) => invoke(client, "update_database_rows", { databaseId: f.databaseId, items: [entry] });
     const results = await Promise.all([update(a, patch), update(b, patch)]);
     expect(results.filter(r => r.results[0].status === "committed")).toHaveLength(1);

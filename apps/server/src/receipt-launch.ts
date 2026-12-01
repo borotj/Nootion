@@ -61,7 +61,7 @@ export function acquireReceiptLaunch(dataDir: string, statePath: string | undefi
 export function inspectReceiptRecovery(filename: string) {
   const sqlite = new Database(filename, { readonly: true, fileMustExist: true });
   try {
-    const integrity = sqlite.pragma("quick_check", { simple: true });
+    const integrity = sqlite.pragma("integrity_check", { simple: true });
     if (integrity !== "ok") throw new Error("SQLite recovery integrity check failed");
     const has = (name: string) => !!sqlite.prepare("select name from sqlite_master where type='table' and name=?").get(name);
     const receipts = has("bulk_row_receipts");

@@ -85,6 +85,9 @@ interfaces (including native REST opt-in) and reconciling outstanding keys. Pref
 
 ## Qualification
 
-Permanent tests own compact behavior; native capacity/recovery benchmark is opt-in. The integrator must
+Permanent tests own compact behavior; native capacity/recovery benchmark is opt-in:
+`pnpm build` then `pnpm --filter @nootion/server qualify:receipts`. The separate receipt-qualification PR label
+invokes the same command on the exact head, outside required/default CI. Remove and reapply only when a
+changed candidate needs qualification. Fixtures are disposable and must never target a shared instance. The integrator must
 still qualify actual client inventory, pending-intent disposition, journal readiness, headroom and stop/drain
 before any real incompatible activation. No maintenance on shared data during engineering qualification.

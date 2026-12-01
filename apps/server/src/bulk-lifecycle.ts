@@ -27,7 +27,7 @@ const terminal = sql`${bulkRowReceipts.phase} in ('committed','conflict','closed
 
 /** One authority per exclusive server boot. The signing key never leaves process memory. */
 export class BulkLifecycle {
-  private secret = randomBytes(32);
+  private secret: Buffer = randomBytes(32);
   private generation = random();
   readonly bootId = random();
   private readonly origin: number;
@@ -76,7 +76,9 @@ export class BulkLifecycle {
     // At most the existing receipt cap; a malformed row disables destructive maintenance.
     const bad = tx.get<{ n: number }>(sql`select count(*) as n from bulk_row_receipts where
       identity_version not in (1,2) or (identity_version=1 and generation is not null)
-      or (identity_version=2 and (generation is null or boot_id is null))
+      or (identity_version=2 and (generation is null or boot_id is null or length(generation)!=32
+        or length(boot_id)!=32 or length(operation_id)!=133 or substr(operation_id,1,3)!='v2.'
+        or substr(operation_id,4,32)!=generation or substr(operation_id,36,1)!='.' or substr(operation_id,69,1)!='.'))
       or phase not in ('reserved','core','committed','conflict','closed_unknown')
       or (phase in ('reserved','core') and (resolved_at is not null or deadline is not null or policy_version is not null))
       or (phase in ('committed','conflict','closed_unknown') and
