@@ -18,6 +18,7 @@ import {
   type PropertyConfig,
   type PropertyType,
   applyView,
+  isRelationIdentityOperator,
   viewFilterSchema,
   viewSortSchema,
   hasOptions,
@@ -56,6 +57,7 @@ import {
   validateValues,
   canReadAs,
   databaseVersion,
+  requireRelationIdentityTargets,
 } from "../databases.js";
 import type { PageRole } from "@nootion/shared";
 import type { Db, DbLike } from "../db/index.js";
@@ -307,14 +309,25 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
         return { ...f, propertyId, value: value as typeof f.value };
       }) ?? view?.config.filters;
     const sorts = input.sorts?.map((s) => ({ ...s, propertyId: idOf(s.propertyId) })) ?? view?.config.sorts;
+    const simpleFilters = input.filters ? undefined : view?.config.simpleFilters;
+    const effective = [...(filters ?? []), ...(simpleFilters ?? [])];
+    const saved = [...(view?.config.filters ?? []), ...(view?.config.simpleFilters ?? [])];
+    if (view && [...effective, ...saved].some(f => isRelationIdentityOperator(f.operator))) {
+      const owner = ownerOf(db.select().from(databaseViews).where(and(eq(databaseViews.id, view.id), eq(databaseViews.databaseId, page.id))).get());
+      if (owner) requirePageRole(db, user.id, owner.pageId, "viewer");
+    }
+    const relationIdentityTargets = requireRelationIdentityTargets(db, properties, effective, canRead);
     const all = listRowPages(db, page.id).map((r) => toRow(r, properties));
+    const unavailable = () => new HttpError(400, "unavailable_relation_reference", "Relation filter reference unavailable.");
+    if (relationIdentityTargets && all.some(row => !canRead(row.id))) throw unavailable();
     const { related, rollupTargets } = enrichRows(db, properties, all, canRead);
+    if (relationIdentityTargets && Object.keys(related).some(id => !canRead(id))) throw unavailable();
     const people = collectPeople(db, properties, all, rollupTargets);
-    const rows = applyView({ properties, rows: all, people, related, rollupTargets, me: user.id }, {
+    const rows = applyView({ properties, rows: all, people, related, rollupTargets, me: user.id, relationIdentityTargets }, {
       filters,
       filterMode: input.filterMode ?? view?.config.filterMode,
       // Filters sent with the query replace the view's, chips included.
-      simpleFilters: input.filters ? undefined : view?.config.simpleFilters,
+      simpleFilters,
       sorts,
     });
     const start = Number(input.cursor ?? 0);
