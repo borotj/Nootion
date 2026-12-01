@@ -24,7 +24,7 @@ const capacity = async (n: number) => {
   fs.mkdirSync(dir);
   const filename = path.join(dir, "nootion.db");
   const db = openDb(filename);
-  let app = await buildApp({ db, config: loadConfig({ ...env, DATA_DIR: dir }) });
+  const app = await buildApp({ db, config: loadConfig({ ...env, DATA_DIR: dir }) });
   try {
     const admin = await setupAdmin(app);
     const actor = await admin.id();
