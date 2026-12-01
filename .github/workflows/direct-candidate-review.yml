@@ -1,0 +1,122 @@
+# Independent read-only workflow; candidate source is Git data only.
+name: Direct candidate review
+on:
+  workflow_run:
+    workflows: [CI, Direct candidate promotion]
+    types: [completed]
+    branches: [develop]
+  workflow_dispatch:
+    inputs:
+      purpose:
+        required: true
+        type: choice
+        options: [review, consumer]
+      run_id:
+        required: true
+        type: string
+      expected_sha:
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+  issues: read
+  attestations: read
+  packages: read
+
+jobs:
+  select:
+    if: github.repository == 'borotj/Nootion' && github.ref == 'refs/heads/develop' && (github.actor == github.repository_owner || (github.event_name == 'workflow_run' && github.actor == 'github-actions[bot]')) && (github.triggering_actor == github.repository_owner || (github.event_name == 'workflow_run' && github.triggering_actor == 'github-actions[bot]'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.select.outputs.mode }}
+      run: ${{ steps.select.outputs.run }}
+      source: ${{ steps.select.outputs.source }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 26
+      - name: Select only an actual completed build or promotion
+        id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          INPUT_PURPOSE: ${{ inputs.purpose }}
+          INPUT_RUN: ${{ inputs.run_id }}
+          INPUT_SOURCE: ${{ inputs.expected_sha }}
+        run: node scripts/downstream/direct-select.mjs
+
+  review:
+    needs: select
+    if: ${{ !cancelled() && needs.select.result == 'success' && needs.select.outputs.mode == 'review' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          path: trusted
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.select.outputs.source }}
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 26
+      - name: Independently verify signed preparation and image archive
+        working-directory: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          BUILD_RUN: ${{ needs.select.outputs.run }}
+        run: node ../trusted/scripts/downstream/direct-cli.mjs review
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: direct-review
+          path: candidate/direct-review.json
+          if-no-files-found: error
+          retention-days: 14
+
+  consumer:
+    needs: select
+    if: ${{ !cancelled() && needs.select.result == 'success' && needs.select.outputs.mode == 'consumer' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          path: trusted
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.select.outputs.source }}
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 26
+      - name: Verify anonymous discovery, provenance and pulled image without execution
+        working-directory: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROMOTION_RUN: ${{ needs.select.outputs.run }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: node ../trusted/scripts/downstream/direct-consumer-run.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: direct-consumer
+          path: candidate/direct-consumer.json
+          if-no-files-found: error
+          retention-days: 14

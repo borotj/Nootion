@@ -8,6 +8,7 @@ import { gitSemanticEvidence } from './semantic-classifier.mjs';
 import { normalizeRuntimeEvidence } from './runtime-evidence.mjs';
 import { downloadSecurityArtifact, checkAnchorReference } from './candidate-artifact-evidence.mjs';
 import { evaluateEnvelope } from './restricted-envelope.mjs';
+import { checkDirectControl } from './direct-gate.mjs';
 const repository='borotj/Nootion';
 const prefix='docs/downstream/';
 const controlPath=prefix+'candidate-delivery.json', envelopePath=prefix+'restricted-envelope.json';
@@ -77,8 +78,8 @@ export function inspectReference({revision,dir}){
   const baseline=json(prefix+'baseline.json'), review=json(prefix+'security-review.json'), entries=readGitTree(revision);
   const evidence=readRuntime(dir,revision,baseline.stable_revision);
   const control=json(controlPath), record=existsSync(envelopePath)?json(envelopePath):null;
-  const mode=checkControl(control,record);
-  return {status:mode==='v1'?'reference-only-not-approved-envelope':'candidate-evidence-only',source:revision,upstream:baseline.stable_revision,
+  const mode=control.mode==='direct'?(checkDirectControl(control,json(prefix+'direct-revocations.json'),record),'direct'):checkControl(control,record);
+  return {status:mode==='direct'?'direct-evidence-only':mode==='v1'?'reference-only-not-approved-envelope':'candidate-evidence-only',source:revision,upstream:baseline.stable_revision,
     protected_hash:protectedTreeFingerprint(entries),policy_hash:policyFingerprint(entries),
     risk_hash:riskFingerprint(review),runtime_hash:evidence.runtime_sha256,image_id:evidence.image_id};
 }

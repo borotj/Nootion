@@ -254,6 +254,67 @@ reconciliation. Plain pages and row templates keep their page-only projection.
 Query pagination and the existing 200-row MCP limit are unchanged. No new tool,
 permission boundary, migration, file transfer or general projection framework.
 
+#### Worked example: reconcile an append without losing existing files
+
+For an authorized synthetic row, suppose the Documents cell contains two distinct
+attachments whose stored names are both `same.txt`. A third file has already been
+uploaded to that same row and its returned attachment ID has been retained. Upload
+alone does not associate it with the cell.
+
+First call `read_page` with:
+
+```json
+{
+  "pageId": "<row-id>",
+  "includeFileProperties": true,
+  "includeRowRevision": true
+}
+```
+
+Use the native database ID and current row revision returned by the read. Resolve the
+cell using its native property ID, not its name or the filenames in `values`.
+For this example, the exact ordered membership contains the first two UUIDs below.
+If the cell is missing or its `files` value is null, stop and investigate rather
+than constructing a replacement. An explicit empty array is valid empty membership.
+
+To append the third attachment, call `update_database_rows` with the full intended
+cell value and the default revision guard:
+
+```json
+{
+  "databaseId": "<database-id>",
+  "items": [
+    {
+      "operationId": "59d07b68-2725-4db4-b482-e708632ec504",
+      "rowId": "<row-id>",
+      "expectedRevision": "<current-row-revision>",
+      "values": {
+        "<file-property-id>": [
+          {"id": "59d07b68-2725-4db4-b482-e708632ec511", "name": "same.txt"},
+          {"id": "59d07b68-2725-4db4-b482-e708632ec512", "name": "same.txt"},
+          {"id": "59d07b68-2725-4db4-b482-e708632ec513", "name": "third.txt"}
+        ]
+      }
+    }
+  ]
+}
+```
+
+The UUIDs are illustrative: use the actual native attachment IDs and a fresh
+operation UUID for a new intended mutation. Keep the exact request for receipt
+replay. After an uncertain reply, reconcile using the same operation key and a
+fresh exact read; compare the ordered IDs and stored names against the intended
+membership. Do not upload again or append a duplicate merely because a response
+was lost. A replayed receipt proves a historical completion, not current
+membership. If the guard conflicts, inspect the new membership before deciding
+whether any further change is needed; preserve concurrent changes and use a
+fresh operation UUID and fresh revision only for a newly intended patch.
+
+For several authorized rows, the same readback flags on `query_database` support
+bounded verification; follow pagination and match row and property IDs. Do not
+infer a complete result from a truncated listing. This example does not grant
+write permission or verify attachment bytes.
+
 ### Downstream attachment transfer
 
 `upload_attachment` accepts a page/row ID, filename, MIME type (PNG, JPEG, GIF, WebP, PDF or plain text) and canonical base64 bytes, up to 1 MiB and the server's configured limit. It returns the native attachment ID, filename, size and SHA-256. To associate it with a row's file property, use `update_database_row` with a value such as `[{ "id": "<attachment-id>", "name": "image.png" }]`. This replaces that cell's value; preserve any existing files. Upload and association are separate operations; do not blindly retry after partial failure.
