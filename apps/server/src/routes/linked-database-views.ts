@@ -4,7 +4,7 @@ import type { FastifyPluginAsync } from "fastify";
 import { and, eq } from "drizzle-orm";
 import { atLeast, canGroupBy, calcFunctionsFor, t, viewConfigSchema, type DatabaseData, type DatabaseViewInfo, type ViewConfig, type ViewOwner } from "@nootion/shared";
 import { databaseViews, pages } from "../db/schema.js";
-import { listViews, loadDatabase, canReadAs } from "../databases.js";
+import { listViews, loadDatabase, canReadAs, listProperties, validateIdentityConfig, projectIdentityViews } from "../databases.js";
 import { readContent, insertPageBlock, type ProseMirrorNode } from "../collab.js";
 import { requirePageRole, getPageRole } from "../permissions.js";
 import { assertUnlocked } from "../locks.js";
@@ -77,6 +77,12 @@ export const linkedDatabaseViewRoutes: FastifyPluginAsync = async (app) => {
     return { data: loadDatabase(db, access.page, access.role, canReadAs(db, userId)), block };
   };
   const owned = (databaseId: string, owner: ViewOwner) => listViews(db, databaseId, owner);
+  const projected = (userId: string, databaseId: string, views: DatabaseViewInfo[]) =>
+    projectIdentityViews(db, listProperties(db, databaseId), views, canReadAs(db, userId)).views;
+  const checkIdentityConfig = (userId: string, data: DatabaseData, config: ViewConfig) => {
+    checkConfig(data, config);
+    validateIdentityConfig(db, data.properties, config, canReadAs(db, userId));
+  };
   const ownerRows = (owner: ViewOwner) => db.select().from(databaseViews).where(and(eq(databaseViews.ownerPageId, owner.pageId), eq(databaseViews.ownerBlockId, owner.blockId))).all();
   const checkOwner = (databaseId: string, owner: ViewOwner) => {
     const rows = ownerRows(owner);
@@ -90,10 +96,10 @@ export const linkedDatabaseViewRoutes: FastifyPluginAsync = async (app) => {
     if (db.select({ id: databaseViews.id }).from(databaseViews).where(eq(databaseViews.id, view.id)).get()) throw conflict("View creation identity is already in use.");
     db.insert(databaseViews).values({ ...view, databaseId, ownerPageId: owner.pageId, ownerBlockId: owner.blockId, config: { ...view.config } }).run();
   };
-  const result = (doc: ProseMirrorNode, databaseId: string, owner: ViewOwner) => {
+  const result = (userId: string, doc: ProseMirrorNode, databaseId: string, owner: ViewOwner) => {
     const block = verifiedBlock(doc, databaseId, owner.blockId);
     if (!block) throw notFound();
-    return { ...block, views: owned(databaseId, owner) };
+    return { ...block, views: projected(userId, databaseId, owned(databaseId, owner)) };
   };
 
   app.get<{ Params: { id: string } }>("/:id/linked-database-views", async (req) => {
@@ -113,7 +119,7 @@ export const linkedDatabaseViewRoutes: FastifyPluginAsync = async (app) => {
         if (!atLeast(role, "viewer")) return [];
         const access = requirePageRole(db, user.id, block.databaseId, "viewer");
         if (access.page.kind !== "database") return [];
-        const views = owned(block.databaseId, { pageId: id, blockId: block.linkId });
+        const views = projected(user.id, block.databaseId, owned(block.databaseId, { pageId: id, blockId: block.linkId }));
         return [{ ...block, views, initialized: views.length > 0, canEditViews: !target.page.locked && (atLeast(access.role, "editor") || atLeast(target.role, "editor")) }];
       }),
     };
@@ -130,9 +136,9 @@ export const linkedDatabaseViewRoutes: FastifyPluginAsync = async (app) => {
       assertUnlocked(host(user.id, pageId, true).page);
       const access = source(user.id, databaseId);
       const data = loadDatabase(db, access.page, access.role, canReadAs(db, user.id));
-      const first = data.views[0];
+      const first = listViews(db, databaseId)[0];
       const config = { ...first?.config, ...input.config };
-      checkConfig(data, config);
+      checkIdentityConfig(user.id, data, config);
       return { id: viewId(databaseId, owner, "", true), name: input.name ?? first?.name ?? t("view.defaultTable"), type: input.type ?? first?.type ?? "table", config, position: 0 };
     };
     assertUnlocked(host(user.id, pageId, true).page);
@@ -182,7 +188,7 @@ export const linkedDatabaseViewRoutes: FastifyPluginAsync = async (app) => {
       recordAgentVersion(db, pageId, doc, user.id);
       db.update(pages).set({ updatedAt: new Date(), updatedBy: user.id }).where(eq(pages.id, pageId)).run();
     }
-    return result(doc, databaseId, owner);
+    return result(user.id, doc, databaseId, owner);
   });
 
   app.post<{ Params: { id: string } }>("/:id/linked-database-views/tabs", async (req) => {
@@ -192,17 +198,17 @@ export const linkedDatabaseViewRoutes: FastifyPluginAsync = async (app) => {
     const owner = { pageId: req.params.id, blockId: linkId };
     const { data } = context(user.id, databaseId, owner);
     checkOwner(databaseId, owner);
-    checkConfig(data, config);
+    checkIdentityConfig(user.id, data, config);
     const views = owned(databaseId, owner);
     const id = viewId(databaseId, owner, requestId, false);
     const existing = views.find(v => v.id === id);
     if (existing) {
       if (!sameRequest(existing, input)) throw conflict("View creation ID was used with different settings.");
-      return existing;
+      return projected(user.id, databaseId, [existing])[0]!;
     }
     checkName(views, name);
     insertView(databaseId, owner, { id, name, type, config, position: Math.max(-1, ...views.map(v => v.position)) + 1 });
-    return owned(databaseId, owner).find(v => v.id === id)!;
+    return projected(user.id, databaseId, owned(databaseId, owner)).find(v => v.id === id)!;
   });
 
   app.patch<{ Params: { id: string } }>("/:id/linked-database-views/tabs", async (req) => {
@@ -219,8 +225,8 @@ export const linkedDatabaseViewRoutes: FastifyPluginAsync = async (app) => {
     if (name !== undefined) checkName(views, name, id);
     const merged = { ...view.config, ...config };
     parseBody(viewConfigSchema, merged);
-    checkConfig(data, merged);
+    checkIdentityConfig(user.id, data, merged);
     db.update(databaseViews).set({ ...(name !== undefined ? { name } : {}), ...(type !== undefined ? { type } : {}), config: merged }).where(eq(databaseViews.id, id)).run();
-    return owned(databaseId, owner).find(v => v.id === id)!;
+    return projected(user.id, databaseId, owned(databaseId, owner)).find(v => v.id === id)!;
   });
 };

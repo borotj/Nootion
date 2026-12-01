@@ -110,10 +110,14 @@ export function findView(db: DbLike, databaseId: string, viewId: string): Databa
  * The views of a linked view, made on first sight from the database's first view (its filters and sorts included):
  * a linked view starts out showing what the database shows.
  */
-export function ensureLinkedViews(db: Db, databaseId: string, owner: ViewOwner): DatabaseViewInfo[] {
+export function ensureLinkedViews(db: Db, databaseId: string, owner: ViewOwner, canRead?: CanRead): DatabaseViewInfo[] {
   const own = listViews(db, databaseId, owner);
   if (own.length) return own;
   const first = listViews(db, databaseId)[0];
+  if (first && hasRelationIdentityFilters(first.config)) {
+    if (!canRead) throw new HttpError(400, "unavailable_relation_reference", "Relation filter reference unavailable.");
+    validateIdentityConfig(db, listProperties(db, databaseId), first.config, canRead);
+  }
   db.insert(databaseViews)
     .values({
       id: randomUUID(),
@@ -335,7 +339,7 @@ export function projectIdentityViews(db: DbLike, properties: DatabaseProperty[],
 export function loadDatabase(db: Db, page: PageMeta, role: PageRole, canRead: CanRead, linked?: DatabaseData["linked"], readOnlyViews?: DatabaseViewInfo[]): DatabaseData {
   const properties = listProperties(db, page.id);
   const rows = listRowPages(db, page.id).map((r) => toRow(r, properties));
-  const views = readOnlyViews ?? (linked ? ensureLinkedViews(db, page.id, linked) : listViews(db, page.id));
+  const views = readOnlyViews ?? (linked ? ensureLinkedViews(db, page.id, linked, canRead) : listViews(db, page.id));
   if (views.some((v) => v.type === "gallery")) addImagePreviews(db, rows);
   const { related, rollupTargets } = enrichRows(db, properties, rows, canRead);
   const people = collectPeople(db, properties, rows, rollupTargets);

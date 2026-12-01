@@ -30,7 +30,6 @@ import {
   viewOwnerSchema,
   type DatabaseData,
   type ViewOwner,
-  type ViewConfig,
 } from "@nootion/shared";
 import { and, eq, inArray, isNull, max } from "drizzle-orm";
 import { databaseProperties, databaseViews, pages } from "../db/schema.js";
