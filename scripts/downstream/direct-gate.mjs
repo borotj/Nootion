@@ -109,8 +109,8 @@ export function checkDescriptor(d,now=Date.now()){
   need(d.security.id!==d.image_archive.id,'Artifact identities overlap');
   return d;
 }
-export function approvalPayload(descriptor,descriptorArtifact,reviewRun,reviewAttempt,reviewArtifact){
-  checkDescriptor(descriptor);
+export function approvalPayload(descriptor,descriptorArtifact,reviewRun,reviewAttempt,reviewArtifact,now=Date.now()){
+  checkDescriptor(descriptor,now);
   checkArtifactRef(descriptorArtifact,smallLimit);checkArtifactRef(reviewArtifact,smallLimit);
   need(id(reviewRun)&&id(reviewAttempt)&&reviewRun!==descriptor.build_run&&new Set([descriptor.security.id,descriptor.image_archive.id,descriptorArtifact.id,reviewArtifact.id]).size===4,'Independent review identity invalid');
   return {action:'publish-direct',descriptor,descriptor_hash:canonicalHash(descriptor),descriptor_artifact:descriptorArtifact,
@@ -120,7 +120,8 @@ export function checkApproval({comments,owner,decisionId,payload,head,now=Date.n
   need(id(decisionId)&&unexpired(now)&&head===payload.descriptor.source,'Superseded or expired direct decision');
   checkHistory(history,decisionId);
   const ds=records(comments,owner,approvalMarker);
-  const matching=ds.filter(d=>d.data.descriptor?.source===head);
+  const durable=history.at(-1).ledger.revoked_decisions;
+  const matching=ds.filter(d=>d.data.descriptor?.source===head&&!durable.includes(d.id)&&!findRevoked(comments,owner,d.id));
   need(matching.length===1&&matching[0].id===decisionId&&matching[0].immutable&&same(matching[0].data,payload),'Missing, ambiguous, edited or mismatched direct approval');
   const d=matching[0];
   need(time(buildFinished)&&time(reviewFinished)&&Date.parse(buildFinished)<=Date.parse(reviewFinished)&&Date.parse(reviewFinished)<=Date.parse(d.created_at)&&Date.parse(d.created_at)<=now,'Approval predates independent review');
@@ -149,9 +150,9 @@ export function checkFreshScan(scan,d,original){
   };
   need(scan.Results?.length===2&&['alpine','node-pkg'].every(t=>same(identities(scan,t),identities(original,t))),'Fresh scan inventory differs');
 }
-export function makeManifest({payload,decisionId,registryDigest,publicationRun,publicationAttempt}){
+export function makeManifest({payload,decisionId,registryDigest,publicationRun,publicationAttempt},now=Date.now()){
   const d=payload.descriptor;
-  checkDescriptor(d);
+  checkDescriptor(d,now);
   need(id(decisionId)&&digest(registryDigest)&&id(publicationRun)&&id(publicationAttempt)&&publicationRun!==d.build_run&&publicationRun!==payload.review_run,'Invalid promotion identity');
   return {schema_version:3,channel:'candidate',source_sha:d.source,upstream_sha:d.upstream,image,digest:registryDigest,platform:'linux/amd64',
     security:{scope,expires_at:expiry,risk_hash:d.risk_hash},decision_id:decisionId,approval:payload,publication_run:publicationRun,publication_attempt:publicationAttempt};

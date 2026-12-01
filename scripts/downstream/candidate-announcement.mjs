@@ -51,7 +51,7 @@ function verifyTag(tag, revision, required = false) {
   }
 }
 // Bound network calls, preserve exact asset bytes, never forward credentials to redirects.
-function releaseApi({ tag, revision, token, guard }) {
+export function releaseApi({ tag, revision, token, guard }) {
   const base = "https://api.github.com/repos/" + repository;
   const headers = { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
     Authorization: "Bearer " + token, "User-Agent": "nootion-candidate-announcement" };
