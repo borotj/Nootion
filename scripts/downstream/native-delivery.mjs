@@ -1,0 +1,131 @@
+// Small native delivery guards. No approval envelope or manifest protocol.
+import {execFileSync} from 'node:child_process';
+import {appendFileSync,readFileSync} from 'node:fs';
+import {pathToFileURL} from 'node:url';
+import {inspectManifest} from './registry-manifest.mjs';
+const repo='borotj/Nootion', image='ghcr.io/borotj/nootion', workflow='.github/workflows/ci.yml';
+const sha=/^[a-f0-9]{40}$/, digest=/^sha256:[a-f0-9]{64}$/;
+const need=(v,m)=>{if(!v)throw Error(m);};
+const exec=(cmd,args)=>execFileSync(cmd,args,{encoding:'utf8',timeout:60000,maxBuffer:16*1024*1024}).trim();
+const git=(...args)=>exec('git',args);
+const api=path=>JSON.parse(exec('gh',['api',path]));
+export function planDelivery({event,purpose,current,source,actor,trigger,owner,protectedRef,transition,channel,exact}){
+  need(sha.test(source)&&source===current&&actor===owner&&trigger===owner&&protectedRef,'Untrusted or stale develop delivery');
+  if(event==='push'){
+    if(!channel){
+      need(transition&&!exact,'Missing established develop channel or partial bootstrap; explicit reconciliation required');
+      return 'validate';
+    }
+    need(!transition,'Unexpected existing channel at transition');
+  } else {
+    need(event==='workflow_dispatch'&&['bootstrap','retry'].includes(purpose),'Invalid native delivery event');
+    if(purpose==='bootstrap'){
+      need(transition&&!channel&&!exact,'Bootstrap is allowed once on the exact transition merge before any native tag exists');
+      return 'build';
+    }
+    need(channel,'Retry requires initialized channel; partial bootstrap needs reconciliation');
+  }
+  return exact?'reuse':'build';
+}
+export function invocationId(verified,sourceDigest){
+  need(Array.isArray(verified)&&verified.length>0&&digest.test(sourceDigest),'Missing verified provenance');
+  const ids=new Set();
+  for(const v of verified){
+    const s=v.verificationResult?.statement;
+    need(s?.predicateType==='https://slsa.dev/provenance/v1'&&Array.isArray(s.subject)&&
+      s.subject.some(x=>x.name===image&&x.digest?.sha256===sourceDigest.slice(7)),'Provenance subject mismatch');
+    const invocation=s.predicate?.runDetails?.metadata?.invocationId;
+    const match=/^https:\/\/github\.com\/borotj\/Nootion\/actions\/runs\/([1-9]\d*)\/attempts\/([1-9]\d*)$/.exec(invocation||'');
+    need(match,'Invalid native build invocation');
+    ids.add(match[1]+'/'+match[2]);
+  }
+  need(ids.size===1,'Ambiguous build provenance');
+  const [run,attempt]=[...ids][0].split('/');return {run,attempt};
+}
+export function verifyBuildJobs({run,jobs,artifacts,source,runId,attempt}){
+  need(String(run?.id)===runId&&String(run.run_attempt)===attempt&&run.head_sha===source&&
+    run.head_branch==='develop'&&run.path===workflow&&run.repository?.full_name===repo&&
+    ['push','workflow_dispatch'].includes(run.event),'Wrong build run identity');
+  need(Array.isArray(jobs)&&['test','delivery'].every(name=>jobs.filter(j=>j.name===name&&j.conclusion==='success').length===1),
+    'Missing successful native test or delivery job');
+  need(Array.isArray(artifacts)&&['audit-','image-security-'].every(prefix=>artifacts.filter(a=>
+    a.name===prefix+attempt&&!a.expired&&a.size_in_bytes>0&&String(a.workflow_run?.id)===runId&&a.workflow_run?.head_sha===source).length===1),
+    'Native security evidence missing or expired');
+}
+function checkHead(source){
+  need(sha.test(source)&&git('rev-parse','HEAD')===source&&
+    api('repos/'+repo+'/branches/develop').commit?.sha===source,'Develop source is no longer current');
+}
+function transition(source){
+  const parents=git('rev-list','--parents','-n','1',source).split(' ');
+  if(parents.length!==3)return false;
+  const previous=JSON.parse(git('show',parents[1]+':docs/downstream/security-review.json'));
+  return !previous.native_policy&&Boolean(JSON.parse(readFileSync('docs/downstream/security-review.json','utf8')).native_policy);
+}
+function ownerIntegration(source,owner){
+  const prs=api('repos/'+repo+'/commits/'+source+'/pulls');
+  const merged=prs.filter(p=>p.merge_commit_sha===source&&p.base?.ref==='develop'&&p.merged_at);
+  need(merged.length===1,'Source is not a unique protected PR merge');
+  const p=api('repos/'+repo+'/pulls/'+merged[0].number);
+  need(p.merged===true&&p.merged_by?.login===owner&&p.merge_commit_sha===source,'Integration was not merged by owner');
+}
+export async function verifyProvenance(identity){
+  need(identity&&digest.test(identity.digest)&&sha.test(identity.source),'Invalid image identity');
+  const verified=JSON.parse(exec('gh',['attestation','verify','oci://'+image+'@'+identity.digest,
+    '--repo',repo,'--signer-workflow',repo+'/'+workflow,'--source-ref','refs/heads/develop',
+    '--source-digest',identity.source,'--deny-self-hosted-runners','--predicate-type','https://slsa.dev/provenance/v1','--format','json']));
+  const {run,attempt}=invocationId(verified,identity.digest);
+  const root='repos/'+repo+'/actions/runs/'+run;
+  const metadata=api(root+'/attempts/'+attempt), jobList=api(root+'/attempts/'+attempt+'/jobs?per_page=100'),
+    artifactList=api(root+'/artifacts?per_page=100');
+  need(jobList.total_count===jobList.jobs?.length&&artifactList.total_count===artifactList.artifacts?.length,'Incomplete native evidence listing');
+  verifyBuildJobs({run:metadata,jobs:jobList.jobs,artifacts:artifactList.artifacts,source:identity.source,runId:run,attempt});
+  return {run,attempt};
+}
+async function channelState(source){
+  const channel=await inspectManifest('develop');
+  if(channel){
+    await verifyProvenance(channel);
+    git('merge-base','--is-ancestor',channel.source,source);
+    const exact=await inspectManifest('develop-'+channel.source);
+    need(exact?.digest===channel.digest,'Channel is not bound to its immutable tag');
+  }
+  return channel;
+}
+const output=values=>appendFileSync(process.env.GITHUB_OUTPUT,Object.entries(values).map(([k,v])=>k+'='+v+'\n').join(''));
+async function main(){
+  const [command,source,expectedDigest,expectedConfig]=process.argv.slice(2);
+  checkHead(source);
+  if(command==='plan'){
+    const owner=process.env.OWNER;
+    ownerIntegration(source,owner);
+    const channel=await channelState(source), exact=await inspectManifest('develop-'+source);
+    const mode=planDelivery({event:process.env.GITHUB_EVENT_NAME,purpose:process.env.PURPOSE,current:source,source,
+      actor:process.env.GITHUB_ACTOR,trigger:process.env.TRIGGERING_ACTOR,owner,protectedRef:process.env.PROTECTED_REF==='true',
+      transition:transition(source),channel,exact});
+    if(mode==='reuse')await verifyProvenance(exact);
+    output({mode,digest:exact?.digest||'',config:exact?.config||'',channel:channel?.digest||''});
+  }else if(command==='verify'){
+    const exact=await inspectManifest('develop-'+source);
+    need(exact?.digest===expectedDigest&&exact.config===expectedConfig,'Published image identity differs from tested image');
+    const provenance=await verifyProvenance(exact);
+    output({digest:exact.digest,config:exact.config,run:provenance.run,attempt:provenance.attempt});
+    console.log(JSON.stringify({...exact,...provenance}));
+  }else if(command==='advance'){
+    const exact=await inspectManifest('develop-'+source);
+    need(exact?.digest===expectedDigest&&exact.config===expectedConfig,'Exact image changed before channel update');
+    const before=await channelState(source);
+    need((before?.digest||'')===process.env.PREVIOUS_CHANNEL,'Channel changed during delivery');
+    await verifyProvenance(exact);
+    checkHead(source);
+    if(before?.digest!==exact.digest)
+      exec('docker',['buildx','imagetools','create','--prefer-index=false','--tag',image+':develop',image+'@'+exact.digest]);
+    const after=await inspectManifest('develop');
+    need(after?.digest===exact.digest&&after.platform_digest===exact.platform_digest&&after.config===exact.config&&after.source===source,
+      'Channel root/platform/config identity differs after update');
+    checkHead(source);
+    console.log('Accepted '+image+'@'+exact.digest+' from '+source);
+  }else throw Error('Unknown native delivery operation');
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)
+  main().catch(e=>{console.error(e.message);process.exitCode=1;});

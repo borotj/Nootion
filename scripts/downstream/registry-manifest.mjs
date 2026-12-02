@@ -1,113 +1,82 @@
-import { createHash } from "node:crypto";
-import { appendFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
-
-const digestPattern = /^sha256:[0-9a-f]{64}$/;
-const shaPattern = /^[0-9a-f]{40}$/;
-const leafMedia = ["application/vnd.oci.image.manifest.v1+json", "application/vnd.docker.distribution.manifest.v2+json"];
-const indexMedia = ["application/vnd.oci.image.index.v1+json", "application/vnd.docker.distribution.manifest.list.v2+json"];
-const media = [...leafMedia, ...indexMedia];
-const registry = "https://ghcr.io";
-const repository = "borotj/nootion";
-
-function validLeaf(manifest) {
-  return leafMedia.includes(manifest.mediaType) && digestPattern.test(manifest.config?.digest ?? "") && Array.isArray(manifest.layers);
-}
-
-async function readManifest(reference, request, token, allowMissing = false) {
-  const response = await request(registry + "/v2/" + repository + "/manifests/" + reference, {
-    headers: { Authorization: "Bearer " + token, Accept: media.join(", ") },
-    redirect: "error",
-    signal: AbortSignal.timeout(15000),
-  });
-  if (response.status === 404) {
-    if (!allowMissing) throw new Error("Referenced index child is missing");
+// GHCR has mutable tags. Verify actual manifest bytes, not a local tag or CLI display.
+import { createHash } from 'node:crypto';
+import { appendFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+const digestPattern = /^sha256:[a-f0-9]{64}$/;
+const shaPattern = /^[a-f0-9]{40}$/;
+const leafMedia = ['application/vnd.oci.image.manifest.v1+json','application/vnd.docker.distribution.manifest.v2+json'];
+const indexMedia = ['application/vnd.oci.image.index.v1+json','application/vnd.docker.distribution.manifest.list.v2+json'];
+const media = [...leafMedia,...indexMedia];
+const registry = 'https://ghcr.io';
+const repository = 'borotj/nootion';
+const need = (condition,message) => { if (!condition) throw Error(message); };
+const hash = bytes => 'sha256:'+createHash('sha256').update(bytes).digest('hex');
+const validDigest = d => typeof d === 'string' && digestPattern.test(d);
+const validDescriptor = d => validDigest(d?.digest) && Number.isSafeInteger(d?.size) && d.size > 0;
+async function manifest(ref, request, token, allowMissing=false) {
+  const response = await request(registry+'/v2/'+repository+'/manifests/'+ref,{
+    headers:{Authorization:'Bearer '+token,Accept:media.join(', ')},redirect:'error',signal:AbortSignal.timeout(15000)});
+  if (response.status === 404 && allowMissing) {
     const body = await response.json();
-    // GHCR also returns MANIFEST_UNKNOWN for an unsupported Accept header. Only
-    // a generic, explicit absence after complete media negotiation permits a push.
-    if (Array.isArray(body.errors) && body.errors.length === 1 &&
-        body.errors[0]?.code === "MANIFEST_UNKNOWN" &&
-        typeof body.errors[0].message === "string" &&
-        /^manifest unknown$/i.test(body.errors[0].message.trim())) return null;
-    throw new Error("Ambiguous registry not-found response");
+    need(Array.isArray(body.errors) && body.errors.length === 1 && body.errors[0]?.code === 'MANIFEST_UNKNOWN' &&
+      /^manifest unknown$/i.test(body.errors[0]?.message?.trim()),'Ambiguous registry not-found response');
+    return null;
   }
-  if (!response.ok) throw new Error("Registry manifest request failed: " + response.status);
-  const raw = Buffer.from(await response.arrayBuffer());
-  const digest = "sha256:" + createHash("sha256").update(raw).digest("hex");
-  const manifest = JSON.parse(raw.toString("utf8"));
-  if (response.headers.get("docker-content-digest") !== digest ||
-      (digestPattern.test(reference) && reference !== digest)) {
-    throw new Error("Registry manifest digest mismatch");
-  }
-  const contentType = response.headers.get("content-type")?.split(";")[0].trim();
-  if (!media.includes(manifest.mediaType) || manifest.schemaVersion !== 2 ||
-      contentType !== manifest.mediaType) throw new Error("Unsupported or mismatched registry manifest media type");
-  return { manifest, digest, size: raw.length };
+  need(response.ok,'Registry manifest request failed: '+response.status);
+  const bytes = Buffer.from(await response.arrayBuffer()), digest = hash(bytes), data = JSON.parse(bytes.toString('utf8'));
+  need(response.headers.get('docker-content-digest') === digest && (!validDigest(ref) || ref === digest),'Registry manifest digest mismatch');
+  need(media.includes(data.mediaType) && data.schemaVersion === 2 &&
+    response.headers.get('content-type')?.split(';')[0].trim() === data.mediaType,'Invalid manifest media type');
+  return {data,digest,size:bytes.length};
 }
-
-async function verifyIndex(root, imageId, request, token) {
-  // The containerd image store identifies a built index by its root digest. Do
-  // not accept an index merely because one child has the expected config: that
-  // could conceal extra or changed images/metadata under the immutable SHA tag.
-  if (root.digest !== imageId) throw new Error("Existing SHA tag does not identify the exact tested index");
-  const descriptors = root.manifest.manifests;
-  if (!Array.isArray(descriptors) || descriptors.length < 1 || descriptors.length > 2 ||
-      descriptors.some(d => !leafMedia.includes(d?.mediaType) ||
-        !digestPattern.test(d?.digest ?? "") || !Number.isSafeInteger(d?.size) || d.size <= 0) ||
-      new Set(descriptors.map(d => d.digest)).size !== descriptors.length) {
-    throw new Error("Unsupported index descriptor set");
-  }
-  const runtime = descriptors.filter(d => d.platform?.os === "linux" && d.platform?.architecture === "amd64" &&
-    !d.annotations?.["vnd.docker.reference.type"]);
-  if (runtime.length !== 1) throw new Error("Index must contain exactly one linux/amd64 runtime platform");
-  const primary = runtime[0];
-  const metadata = descriptors.filter(d => d !== primary);
-  if (metadata.some(d => d.platform?.os !== "unknown" || d.platform?.architecture !== "unknown" ||
-      d.annotations?.["vnd.docker.reference.type"] !== "attestation-manifest" ||
-      d.annotations?.["vnd.docker.reference.digest"] !== primary.digest)) {
-    throw new Error("Unsupported additional platform or unbound attestation descriptor");
-  }
-  for (const descriptor of descriptors) {
-    const child = await readManifest(descriptor.digest, request, token);
-    if (!child || child.size !== descriptor.size || child.manifest.mediaType !== descriptor.mediaType ||
-        !validLeaf(child.manifest)) throw new Error("Index child descriptor does not match the remote manifest");
-    if (descriptor !== primary && (!child.manifest.layers.length ||
-        child.manifest.layers.some(layer => layer?.mediaType !== "application/vnd.in-toto+json"))) {
-      throw new Error("Unsupported BuildKit attestation manifest");
-    }
-  }
-}
-
-export async function inspectManifest({ revision, imageId, actor, token }, request = fetch) {
-  if (!shaPattern.test(revision) || !digestPattern.test(imageId) || !actor || !token) throw new Error("Invalid registry verification inputs");
-  const auth = await request(registry + "/token?service=ghcr.io&scope=repository%3A" + repository + "%3Apull", {
-    headers: { Authorization: "Basic " + Buffer.from(actor + ":" + token).toString("base64") },
-    redirect: "error",
-    signal: AbortSignal.timeout(15000),
-  });
-  if (!auth.ok) throw new Error("Registry token request failed: " + auth.status);
-  const credentials = await auth.json();
-  if (typeof credentials.token !== "string" || !credentials.token) throw new Error("Registry token missing");
-  const root = await readManifest("sha-" + revision, request, credentials.token, true);
+export async function inspectManifest(ref, request=fetch) {
+  need(ref === 'develop' || /^develop-[a-f0-9]{40}$/.test(ref) || validDigest(ref),'Invalid native image reference');
+  // Anonymous access deliberately proves public visibility; no credentials on the read path.
+  const auth = await request(registry+'/token?service=ghcr.io&scope=repository%3A'+repository+'%3Apull',
+    {redirect:'error',signal:AbortSignal.timeout(15000)});
+  need(auth.ok,'Public registry token unavailable: '+auth.status);
+  const {token} = await auth.json();
+  need(typeof token === 'string' && token.length > 0,'Missing registry token');
+  const root = await manifest(ref,request,token,!validDigest(ref));
   if (!root) return null;
-  if (indexMedia.includes(root.manifest.mediaType)) {
-    await verifyIndex(root, imageId, request, credentials.token);
-  } else if (!validLeaf(root.manifest) ||
-      (root.manifest.config.digest !== imageId && root.digest !== imageId)) {
-    throw new Error("Existing SHA tag does not identify the exact tested single-platform image");
+  let runtime = root;
+  if (indexMedia.includes(root.data.mediaType)) {
+    const descriptors = root.data.manifests;
+    // Native GitHub provenance is separate. Only a single runnable platform is supported.
+    need(Array.isArray(descriptors) && descriptors.length === 1 && validDescriptor(descriptors[0]) &&
+      leafMedia.includes(descriptors[0].mediaType) && descriptors[0].platform?.os === 'linux' &&
+      descriptors[0].platform?.architecture === 'amd64' && !descriptors[0].annotations?.['vnd.docker.reference.type'],
+      'Unexpected index platform or descriptor set');
+    const d = descriptors[0];
+    runtime = await manifest(d.digest,request,token);
+    need(runtime.size === d.size && runtime.data.mediaType === d.mediaType,'Runtime descriptor mismatch');
   }
-  return root.digest;
+  need(leafMedia.includes(runtime.data.mediaType) && validDescriptor(runtime.data.config) &&
+    Array.isArray(runtime.data.layers) && runtime.data.layers.length > 0 &&
+    runtime.data.layers.every(validDescriptor),'Invalid runtime manifest');
+  const cfg = runtime.data.config;
+  const response = await request(registry+'/v2/'+repository+'/blobs/'+cfg.digest,{
+    headers:{Authorization:'Bearer '+token},redirect:'follow',signal:AbortSignal.timeout(15000)});
+  need(response.ok,'Registry configuration unavailable');
+  const bytes = Buffer.from(await response.arrayBuffer());
+  need(bytes.length === cfg.size && hash(bytes) === cfg.digest,'Configuration digest/size mismatch');
+  const config = JSON.parse(bytes.toString('utf8')), labels = config.config?.Labels;
+  const source = labels?.['org.opencontainers.image.revision'];
+  need(config.os === 'linux' && config.architecture === 'amd64' && shaPattern.test(source || '') &&
+    labels['org.opencontainers.image.source'] === 'https://github.com/borotj/Nootion' &&
+    labels['org.opencontainers.image.licenses'] === 'AGPL-3.0-only','Invalid runtime platform or OCI source identity');
+  need(!ref.startsWith('develop-') || ref === 'develop-'+source,'Immutable tag/source mismatch');
+  return {digest:root.digest,platform_digest:runtime.digest,config:cfg.digest,source};
 }
-
-async function main() {
-  const digest = await inspectManifest({
-    revision: process.env.REVISION, imageId: process.env.EXPECTED_ID,
-    actor: process.env.GITHUB_ACTOR, token: process.env.GH_TOKEN,
-  });
-  if (!digest && process.argv.includes("--require")) throw new Error("Published SHA tag is missing");
-  appendFileSync(process.env.GITHUB_OUTPUT, "digest=" + (digest ?? "") + "\n");
+async function main(){
+  const [ref] = process.argv.slice(2);
+  const result = await inspectManifest(ref);
+  if (!result && process.argv.includes('--require')) throw Error('Required native image reference missing');
+  if (process.env.GITHUB_OUTPUT) {
+    const values = result || {digest:'',platform_digest:'',config:'',source:''};
+    appendFileSync(process.env.GITHUB_OUTPUT,Object.entries(values).map(([k,v])=>k+'='+v+'\n').join(''));
+  }
+  console.log(JSON.stringify(result));
 }
-
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main().catch(err => { console.error(err.message); process.exitCode = 1; });
-}
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
+  main().catch(e=>{console.error(e.message);process.exitCode=1;});
