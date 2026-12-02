@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { expect, it } from "vitest";
 import { BulkLifecycle, ADMISSION_MS } from "../src/bulk-lifecycle.js";
 import { openDb } from "../src/db/index.js";
-import { findReceipt, reserveReceipt, completeReceipt } from "../src/bulk-row-receipts.js";
+import { findReceipt, reserveReceipt, completeReceipt, priorResult } from "../src/bulk-row-receipts.js";
 import { makeApp, setupAdmin } from "./helpers.js";
 
 const scope = { userId: "synthetic-principal", databaseId: "synthetic-database" };
@@ -107,7 +107,10 @@ it("preserves legacy prepared deadlines and pending receipts across native boots
     insert.run(scope.userId, scope.databaseId, first.operationId, "create", randomUUID(), "synthetic", "committed", "a".repeat(64), floor);
     insert.run(scope.userId, scope.databaseId, pending.operationId, "create", randomUUID(), "synthetic", "reserved", null, null);
     const life = new BulkLifecycle(db, 1, false, () => 0);
-    expect(findReceipt(db, first)).toMatchObject({ deadline: floor, resolvedAt: 0, policyVersion: 1 });
+    const retained = findReceipt(db, first)!;
+    expect(retained).toMatchObject({ deadline: floor, resolvedAt: 0, policyVersion: 1 });
+    expect(priorResult(retained, retained.digest, true).status).toBe("replayed");
+    expect(priorResult({ ...retained, historicalRevision: null }, retained.digest, true)).toMatchObject({ status: "indeterminate", retryable: false });
     expect(findReceipt(db, pending)).toMatchObject({ phase: "reserved", deadline: null, resolvedAt: null });
     life.close();
     const next = new BulkLifecycle(db, 2, false, () => 1000);

@@ -125,7 +125,7 @@ runs:
         }
         # Use the actual ENTRYPOINT and CMD for all service launches.
         start
-        docker exec nootion-smoke node -e 'const db = new (require("better-sqlite3"))("/data/nootion.db", {readonly:true}); if (db.prepare("select policy_version from bulk_receipt_state").pluck().get() < 1) process.exit(1)'
+        docker exec nootion-smoke node -e 'const db = new (require("better-sqlite3"))("/data/nootion.db", {readonly:true}); require("node:assert/strict").ok(db.prepare("select policy_version from bulk_receipt_state").pluck().get() >= 1)'
         docker stop -t 10 nootion-smoke
         test "$(docker inspect --format '{{.State.ExitCode}}' nootion-smoke)" = 0
         docker rm -v nootion-smoke
