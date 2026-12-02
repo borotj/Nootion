@@ -134,6 +134,30 @@ describe("Notion import", () => {
     expect((await boris.get("/api/pages/" + home.id + "/linked-database-views")).json().blocks).toEqual([]);
   });
 
+  it("marks initially faithful ordinary and linked views locally modified, without overriding an explicit selection", async () => {
+    notion.enableViews();
+    await runImport();
+    const all = await tree();
+    const source = all.find(p => p.title === "Synthetic view source")!;
+    const home = all.find(p => p.title === "Home")!;
+    const ordinary = (await getDb(source.id)).views;
+    const good = ordinary.find(v => v.name === "Scored tasks")!;
+    const linkedUrl = "/api/pages/" + home.id + "/linked-database-views";
+    const block = (await boris.get(linkedUrl)).json().blocks[0];
+    const schedule = block.views.find((v: { name: string }) => v.name === "Schedule");
+    expect(good.importState).toBe("converted");
+    expect(schedule.importState).toBe("converted");
+    expect(initialDatabaseView(ordinary, null)?.id).toBe(good.id);
+    expect((await boris.patch("/api/databases/" + source.id + "/views/" + good.id, { configPatch: { filters: [] } })).statusCode).toBe(200);
+    expect((await boris.patch(linkedUrl + "/tabs", { databaseId: source.id, linkId: block.linkId, viewId: schedule.id, name: "Local schedule" })).statusCode).toBe(200);
+    const modified = (await getDb(source.id)).views;
+    const linked = (await boris.get(linkedUrl)).json().blocks[0].views;
+    expect.soft(modified.find(v => v.id === good.id)?.importState).toBe("locally_modified");
+    expect.soft(linked.find((v: { id: string }) => v.id === schedule.id).importState).toBe("locally_modified");
+    expect.soft(initialDatabaseView(modified, null)?.id).not.toBe(good.id);
+    expect(initialDatabaseView(modified, good.id)?.id).toBe(good.id);
+  });
+
   it("imports modern saved views, exposes authorized degradation diagnostics and preserves MCP repairs", async () => {
     notion.enableViews();
     ws = (await boris.post("/api/workspaces", { name: "Synthetic fidelity" })).json().workspace.id;
@@ -257,16 +281,6 @@ describe("Notion import", () => {
       expect(applyView(database, repaired.config).map(r => r.title)).toEqual(["D", "A"]);
       const repairedLinked = (await call("list_linked_database_views", { pageId: home.id })).blocks[0].views.find((v: { id: string }) => v.id === local.id);
       expect(applyView(database, repairedLinked.config).map(r => r.title)).toEqual(["A", "D"]);
-      // A formerly faithful view cannot keep its source-equivalence claim after a local edit.
-      await call("update_database_view", { databaseId: source.id, viewId: good.id, config: { filters: [] } });
-      const modified = (await getDb(source.id)).views;
-      expect(modified.find(v => v.id === good.id)?.importState).toBe("locally_modified");
-      expect(initialDatabaseView(modified, null)?.id).not.toBe(good.id);
-      expect(initialDatabaseView(modified, good.id)?.id).toBe(good.id);
-      const schedule = block.views.find((v: { name: string }) => v.name === "Schedule");
-      expect(schedule.importState).toBe("converted");
-      await call("update_linked_database_view", { pageId: home.id, databaseId: source.id, linkId: block.linkId, viewId: schedule.id, name: "Local schedule" });
-      expect((await call("list_linked_database_views", { pageId: home.id })).blocks[0].views.find((v: { id: string }) => v.id === schedule.id).importState).toBe("locally_modified");
       const before = app.db.select().from(notionViewLinks).all();
       await runImport({});
       notion.editViews();
