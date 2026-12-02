@@ -1,0 +1,77 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { execFileSync, spawnSync } from "node:child_process";
+import { expect, it } from "vitest";
+
+const root = fileURLToPath(new URL("../../../", import.meta.url));
+const baseline = "ee192501bc35b552d07fff756bcb9bdf530d3135";
+const git = (args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" });
+const hasBaseline = spawnSync("git", ["cat-file", "-e", baseline + "^{commit}"], { cwd: root }).status === 0;
+
+// CI checks out the full history. Source archives and shallow developer clones may run all
+// other tests without this comparison, but CI must never silently skip the immutable baseline.
+it.skipIf(!hasBaseline && process.env.CI !== "true")("compares the original importer and candidate on the same synthetic source", () => {
+  expect(hasBaseline, "Full Git history is required for the fidelity comparison in CI").toBe(true);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nootion-baseline-"));
+  try {
+    // Reuse exactly the installed external dependency graph, only if the manifests and lock agree.
+    const dependencies = ["package.json", "pnpm-lock.yaml", "apps/server/package.json", "packages/shared/package.json"];
+    expect(git(["diff", "--name-only", baseline, "HEAD", "--", ...dependencies]).trim()).toBe("");
+    const archive = path.join(dir, "source.tar");
+    git(["archive", "--format=tar", "--output=" + archive, baseline, "apps/server", "packages/shared", "tsconfig.base.json", "package.json"]);
+    execFileSync("tar", ["-xf", archive, "-C", dir]);
+    // Keep workspace code entirely in the extracted baseline. In particular, do not resolve
+    // @nootion/shared through the candidate's workspace symlink.
+    const modules = path.join(dir, "apps/server/node_modules");
+    fs.mkdirSync(modules, { recursive: true });
+    const currentModules = path.join(root, "apps/server/node_modules");
+    for (const name of fs.readdirSync(currentModules)) {
+      if (name.startsWith(".") || name === "@nootion") continue;
+      fs.symlinkSync(path.join(currentModules, name), path.join(modules, name), "junction");
+    }
+    fs.mkdirSync(path.join(modules, "@nootion"));
+    fs.symlinkSync(path.join(dir, "packages/shared"), path.join(modules, "@nootion/shared"), "junction");
+    fs.symlinkSync(path.join(root, "packages/shared/node_modules"), path.join(dir, "packages/shared/node_modules"), "junction");
+    // Only synthetic fixture/probe code is common. The baseline app, helpers, shared runtime
+    // and SQL migrations are taken unchanged from the pinned Git object.
+    for (const name of ["notion-fake.ts", "notion-view-fixture.ts", "notion-fidelity-probe.ts"]) {
+      fs.copyFileSync(path.join(root, "apps/server/test", name), path.join(dir, "apps/server/test", name));
+    }
+    const run = (checkout: string) => {
+      const result = spawnSync(process.execPath, ["--import", "tsx", "test/notion-fidelity-probe.ts"], {
+        cwd: path.join(checkout, "apps/server"), encoding: "utf8", timeout: 40_000,
+        env: { ...process.env, NODE_ENV: "test" },
+      });
+      expect(result.status, result.error?.message ?? result.stderr + result.stdout).toBe(0);
+      const line = result.stdout.split("\n").find(l => l.startsWith("NOTION_FIDELITY "));
+      expect(line, result.stdout).toBeDefined();
+      return JSON.parse(line!.slice("NOTION_FIDELITY ".length));
+    };
+    const original = run(dir);
+    const candidate = run(root);
+    expect(original.versions).toEqual(["2022-06-28"]);
+    expect(candidate.versions).toEqual(["2026-03-11"]);
+    expect(original.sourceDatabases).toBe(1);
+    expect(candidate.sourceDatabases).toBe(1);
+    expect(candidate.duplicateLinkedDatabases).toBe(0);
+    expect(original.rows).toHaveLength(5);
+    expect(candidate.rows).toEqual(original.rows);
+    expect(original.ordinary).toHaveLength(1);
+    expect(original.linked).toEqual([]);
+    expect(candidate.ordinary).toEqual([
+      { name: "Imported data (local table)", type: "table" },
+      { name: "Scored tasks", type: "table" },
+      { name: "Mixed ordinary table", type: "table" },
+    ]);
+    expect(candidate.linked).toEqual([
+      { name: "Mixed conditions", type: "gallery" },
+      { name: "Schedule", type: "calendar" },
+      { name: "Mixed linked table", type: "table" },
+    ]);
+    console.log("NOTION_FIDELITY_COMPARISON " + JSON.stringify({ baseline, original, candidate }));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}, 100_000);
