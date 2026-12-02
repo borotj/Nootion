@@ -27,6 +27,8 @@ export interface ImportPageProvenance {
   version: 1;
   parentId: string | null;
   kind: "page" | "database" | "row" | "block";
+  /** Bound only after verifying single-source ownership; not a local mutation baseline. */
+  dataSourceId?: string;
   metadata: ImportUnitState;
   cells?: ImportUnitState;
   content?: ImportUnitState;
