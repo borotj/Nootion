@@ -284,7 +284,7 @@ describe("Notion import", () => {
     const result = await runImport({});
     expect(value()).toBe(34);
     expect(state().status).toBe("pending");
-    expect(result.job.report.details.conflict).toContainEqual(expect.objectContaining({ where: "Call plumber", item: "Weird", info: "incomplete_source" }));
+    expect(result.job.report.details.conflict).toContainEqual(expect.objectContaining({ where: "Tasks › Call plumber", item: "Weird", info: "incomplete_source" }));
     notion.editSnapshot(2, { type: "number", number: null });
     await runImport({});
     expect(value()).toBeUndefined();

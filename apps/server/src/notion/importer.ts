@@ -191,12 +191,13 @@ function sourceCellComplete(value: NotionPropertyValue, type: string): boolean {
       const file = entry[entry.type];
       return record(file) && nonempty(file.url);
     });
-    case "unique_id": return record(raw) && (raw.number === null || typeof raw.number === "number");
+    case "unique_id": return record(raw) && (raw.prefix === null || typeof raw.prefix === "string") &&
+      (raw.number === null || (typeof raw.number === "number" && Number.isSafeInteger(raw.number) && raw.number > 0));
     case "formula":
       if (!record(raw)) return false;
       switch (raw.type) {
         case "string": return raw.string === null || typeof raw.string === "string";
-        case "number": return raw.number === null || typeof raw.number === "number";
+        case "number": return raw.number === null || (typeof raw.number === "number" && Number.isFinite(raw.number));
         case "boolean": return raw.boolean === null || typeof raw.boolean === "boolean";
         case "date": return validDate(raw.date);
         default: return false;
@@ -708,11 +709,6 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
           continue;
         }
         if (["title", "formula", "rollup", "created_time", "last_edited_time", "created_by", "last_edited_by"].includes(prop.type)) continue;
-        if (prop.type === "unique_id" && (!value || value.unique_id?.number == null)) {
-          // Allocate a native number only for this imported, still-pending row; never number unrelated rows.
-          if (guard.link(row.key)?.provenance?.cells?.status === "pending" && typeof values[prop.id] !== "number") used.set(prop.id, prop);
-          continue;
-        }
         if (!value || !sourceCellComplete(value, schema.type)) {
           finished = false;
           conflict(id, "cells: " + schema.name, "incomplete_source");
@@ -722,6 +718,11 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
         if (!current || propertyFingerprint(current) !== propertyFingerprint(prop) || guard.reason(owner, false)) {
           finished = false;
           conflict(id, "cells: " + schema.name, "local_edit");
+          continue;
+        }
+        if (prop.type === "unique_id" && value.unique_id?.number === null) {
+          // Allocate only for an explicit, validated empty value on a still-pending imported row.
+          if (guard.link(row.key)?.provenance?.cells?.status === "pending" && typeof values[prop.id] !== "number") used.set(prop.id, prop);
           continue;
         }
         let unresolved = false;
@@ -767,8 +768,9 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
             if (typeof supplied === "number") {
               if (local.some((r) => r.id !== row.id && r.props?.[prop.id] === supplied)) throw new ImportWriteConflict("local_edit");
             } else {
-            const remote = rowsByDb.get(item.databaseId) ?? [];
-            const max = Math.max(0, ...local.map((r) => Number(r.props?.[prop.id]) || 0), ...remote.flatMap((r) => Object.values(r.properties).filter((v) => cols.get(v.id)?.id === prop.id).map((v) => v.unique_id?.number ?? 0)));
+              const remote = rowsByDb.get(item.databaseId) ?? [];
+              const max = Math.max(0, ...local.map((r) => Number(r.props?.[prop.id]) || 0), ...remote.flatMap((r) => Object.values(r.properties).filter((v) => cols.get(v.id)?.id === prop.id && sourceCellComplete(v, "unique_id")).map((v) => v.unique_id?.number ?? 0)));
+              if (!Number.isSafeInteger(max + 1)) throw new ImportWriteConflict("incomplete_source");
               values[prop.id] = max + 1;
             }
           }
@@ -938,9 +940,10 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
         const url = source.cover.external.url.startsWith("/") ? "https://www.notion.so" + source.cover.external.url : source.cover.external.url;
         if (/^https?:\/\/\S+$/.test(url) && url.length <= 2048) cover = url;
       }
-      if (source.cover && cover === undefined) {
+      if (cover === undefined && (source.cover !== undefined || item.kind !== "database")) {
         finished = false;
-        note("cover", at(id));
+        if (source.cover === undefined) conflict(id, "metadata: cover", "incomplete_source");
+        else note("cover", at(id));
       }
       const description = item.kind === "database" && validText(item.database.description) ? plainText(item.database.description).slice(0, DESCRIPTION_MAX) : undefined;
       if (item.kind === "database" && item.database.description !== undefined && description === undefined) finished = false;
@@ -1163,11 +1166,16 @@ interface CellContext {
 async function cellValue(schema: NotionPropertySchema, v: NotionPropertyValue, prop: DatabaseProperty, c: CellContext): Promise<CellValue> {
   if (c.snapshot) {
     const f = v.formula;
-    if (!f) return null;
-    if (c.snapshot === "number") return typeof f.number === "number" ? f.number : null;
-    if (c.snapshot === "checkbox") return f.boolean ?? null;
-    if (c.snapshot === "date") return f.date ? { start: f.date.start, end: f.date.end } : null;
-    return (f.string ?? (f.number ?? f.boolean ?? null) !== null) ? String(f.string ?? f.number ?? f.boolean) : null;
+    if (f) {
+      const result = f[f.type];
+      if (result === null) return null;
+      if (c.snapshot === "number" && f.type === "number" && typeof result === "number") return result;
+      if (c.snapshot === "checkbox" && f.type === "boolean" && typeof result === "boolean") return result;
+      if (c.snapshot === "date" && f.type === "date" && f.date) return { start: f.date.start, end: f.date.end };
+      if (c.snapshot === "text" && (typeof result === "string" || typeof result === "number" || typeof result === "boolean")) return String(result);
+    }
+    c.note("conflict", "incomplete_source");
+    return null;
   }
   const option = (o: { id: string; name: string; color: string } | null | undefined) => {
     if (!o) return null;
