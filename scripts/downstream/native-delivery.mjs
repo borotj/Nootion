@@ -108,12 +108,36 @@ function transition(source){
   const previous=JSON.parse(git('show',parents[1]+':docs/downstream/security-review.json'));
   return !previous.native_policy&&Boolean(JSON.parse(readFileSync('docs/downstream/security-review.json','utf8')).native_policy);
 }
-export function ownerIntegration(source,owner,read=api){
-  const prs=read('repos/'+repo+'/commits/'+source+'/pulls');
-  const merged=prs.filter(p=>p.merge_commit_sha===source&&p.base?.ref==='develop'&&p.merged_at);
-  need(merged.length===1,'Source is not a unique protected PR merge');
-  const p=read('repos/'+repo+'/pulls/'+merged[0].number);
-  need(p.merged===true&&p.merged_by?.login===owner&&p.merge_commit_sha===source,'Integration was not merged by owner');
+// Native pagination must finish successfully; malformed or conflicting evidence is never absence.
+function integrationList(pages,closedOnly=false){
+  need(Array.isArray(pages)&&pages.length>0&&pages.every((page,i)=>Array.isArray(page)&&page.length<=100&&
+    (i===pages.length-1||page.length===100)&&(page.length>0||pages.length===1)),'Incomplete native PR listing');
+  const prs=pages.flat(), numbers=new Set();
+  for(const p of prs){
+    need(p&&Number.isSafeInteger(p.number)&&p.number>0&&!numbers.has(p.number)&&
+      ['open','closed'].includes(p.state)&&typeof p.base?.ref==='string'&&p.base.ref.length>0&&p.base?.repo?.full_name===repo&&
+      (p.merge_commit_sha===null||typeof p.merge_commit_sha==='string'&&sha.test(p.merge_commit_sha))&&
+      (p.merged_at===null||typeof p.merged_at==='string'&&Number.isFinite(Date.parse(p.merged_at))&&p.state==='closed'&&p.merge_commit_sha!==null)&&
+      (p.merged===undefined||p.merged===(p.merged_at!==null))&&
+      (!closedOnly||p.state==='closed'&&p.base.ref==='develop'),'Malformed or conflicting native PR listing');
+    numbers.add(p.number);
+  }
+  return prs;
+}
+export function ownerIntegration(source,owner,read=api,list=(path)=>JSON.parse(exec('gh',['api','--paginate','--slurp',path]))){
+  need(typeof source==='string'&&sha.test(source)&&typeof owner==='string'&&owner.length>0,'Invalid integration identity');
+  let prs=integrationList(list('repos/'+repo+'/commits/'+source+'/pulls?per_page=100'));
+  // An empty successful association can lag the actual merge. Search the complete native
+  // closed-PR listing, not a title, guessed PR number or search index. Nonempty conflicts and errors stop.
+  if(prs.length===0)
+    prs=integrationList(list('repos/'+repo+'/pulls?state=closed&base=develop&sort=created&direction=desc&per_page=100'),true);
+  const matches=prs.filter(p=>p.merge_commit_sha===source);
+  need(matches.length===1&&matches[0].state==='closed'&&matches[0].base.ref==='develop'&&matches[0].merged_at,
+    'Source is not a unique protected PR merge');
+  const match=matches[0], p=read('repos/'+repo+'/pulls/'+match.number);
+  need(p&&p.number===match.number&&p.state==='closed'&&p.base?.ref==='develop'&&p.base?.repo?.full_name===repo&&
+    p.merged===true&&p.merged_at===match.merged_at&&p.merged_by?.login===owner&&p.merge_commit_sha===source&&
+    (match.merged_by===undefined||match.merged_by?.login===owner),'Integration was not merged by owner or PR evidence conflicts');
 }
 export async function verifyProvenance(identity, requireBuild=false){
   need(identity&&digest.test(identity.digest)&&sha.test(identity.source),'Invalid image identity');

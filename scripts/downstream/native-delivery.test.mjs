@@ -124,8 +124,6 @@ function integrationFixture({association=[[]],fallback=[[pr()]],individual=detai
   };
   const read=path=>{
     calls.push(path);
-    // Reproduce the original direct association lookup, which returns an empty list.
-    if(path===associated.split('?')[0])return association.flat();
     if(path===integrationPath+'/pulls/7')return individual;
     throw Error('Unexpected read '+path);
   };
@@ -174,4 +172,28 @@ test('the individual PR must independently confirm owner and exact list identity
     for(const association of [[[]],[[pr()]]])
       assert.throws(()=>integrationFixture({association,individual:detail(pr(),changes)}).run());
   }
+});
+
+test('closed-list failures and conflicting exact candidates stop without individual lookup',()=>{
+  const failure=Error('closed PR listing unavailable');
+  const calls=[];
+  assert.throws(()=>ownerIntegration(source,'owner',()=>{throw Error('unexpected individual read');},path=>{
+    calls.push(path);
+    if(path===associated)return [[]];
+    throw failure;
+  }),e=>e===failure);
+  assert.deepEqual(calls,[associated,closed]);
+  for(const bad of [
+    pr(8,{base:{ref:'main',repo:{full_name:integrationRepo}}}),
+    pr(8,{merged_at:null}),
+    pr(8,{merged:false}),
+    pr(8,{merge_commit_sha:undefined}),
+    pr(8,{base:{ref:'develop',repo:{full_name:'other/repo'}}}),
+  ]){
+    const f=integrationFixture({association:[[pr(),bad]]});
+    assert.throws(()=>f.run());
+    assert.deepEqual(f.calls,[associated]);
+  }
+  assert.throws(()=>integrationFixture({fallback:[[pr(7,{merged_by:{login:'other'}})]]}).run());
+  assert.throws(()=>ownerIntegration(source,'owner',()=>{throw failure;},()=>[[pr()]]),e=>e===failure);
 });
