@@ -1,6 +1,9 @@
 // Small native delivery guards. No approval envelope or manifest protocol.
 import {execFileSync} from 'node:child_process';
-import {appendFileSync,readFileSync} from 'node:fs';
+import {appendFileSync,readFileSync,mkdtempSync,rmSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {inspectManifest} from './registry-manifest.mjs';
 const repo='borotj/Nootion', image='ghcr.io/borotj/nootion', workflow='.github/workflows/ci.yml';
@@ -111,6 +114,23 @@ async function main(){
     const provenance=await verifyProvenance(exact);
     output({digest:exact.digest,config:exact.config,run:provenance.run,attempt:provenance.attempt});
     console.log(JSON.stringify({...exact,...provenance}));
+  }else if(command==='monitor'){
+    const channel=await channelState(source);
+    need(channel,'No accepted native channel; qualification or reconciliation required');
+    const proof=await verifyProvenance(channel);
+    const dir=mkdtempSync(join(tmpdir(),'nootion-native-monitor-'));
+    try{
+      exec('gh',['run','download',proof.run,'--repo',repo,'--name','image-security-'+proof.attempt,'--dir',dir]);
+      const previous=JSON.parse(readFileSync(join(dir,'normalized.json'),'utf8'));
+      const current=JSON.parse(readFileSync('security-evidence/normalized.json','utf8'));
+      need(previous.source_sha===channel.source&&previous.image_id===channel.config&&
+        /^[a-f0-9]{64}$/.test(previous.runtime_sha256)&&current.runtime_sha256===previous.runtime_sha256,
+        'Scheduled runtime drift or missing native evidence; review required');
+      const policy=JSON.parse(readFileSync('docs/downstream/security-review.json','utf8'));
+      const vendor=JSON.parse(readFileSync('security-evidence/vendor.json','utf8'));
+      need(vendor.sha256===policy.native_policy?.reviewed_vendor_sha256,'Installed vendor security evidence changed');
+      console.log('Runtime unchanged from accepted '+channel.digest);
+    }finally{rmSync(dir,{recursive:true,force:true});}
   }else if(command==='advance'){
     const exact=await inspectManifest('develop-'+source);
     need(exact?.digest===expectedDigest&&exact.config===expectedConfig,'Exact image changed before channel update');
@@ -118,8 +138,14 @@ async function main(){
     need((before?.digest||'')===process.env.PREVIOUS_CHANNEL,'Channel changed during delivery');
     await verifyProvenance(exact);
     checkHead(source);
-    if(before?.digest!==exact.digest)
-      exec('docker',['buildx','imagetools','create','--prefer-index=false','--tag',image+':develop',image+'@'+exact.digest]);
+    if(before?.digest!==exact.digest){
+      const args=['buildx','imagetools','create','--prefer-index=false','--tag',image+':develop',image+'@'+exact.digest];
+      const preview=execFileSync('docker',[...args,'--dry-run'],{timeout:60000});
+      const hash=bytes=>'sha256:'+createHash('sha256').update(bytes).digest('hex');
+      need(hash(preview)===exact.digest||(preview.at(-1)===10&&hash(preview.subarray(0,-1))===exact.digest),'Native manifest copy would change root bytes');
+      checkHead(source);
+      exec('docker',args);
+    }
     const after=await inspectManifest('develop');
     need(after?.digest===exact.digest&&after.platform_digest===exact.platform_digest&&after.config===exact.config&&after.source===source,
       'Channel root/platform/config identity differs after update');

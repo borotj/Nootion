@@ -1,0 +1,190 @@
+name: Build and verify exact container
+description: Shared native single-platform container checks; never pushes or attests.
+inputs:
+  source:
+    required: true
+    description: Exact checked out source
+  mode:
+    required: true
+    description: strict transition or native risk policy
+  policy:
+    required: true
+    description: Reviewed policy file
+  reuse-digest:
+    required: false
+    default: ''
+    description: Existing verified native image digest, never rebuilt
+  reuse-config:
+    required: false
+    default: ''
+    description: Existing verified runtime configuration digest
+  cache-write:
+    required: false
+    default: 'false'
+    description: Write trusted develop BuildKit cache
+outputs:
+  image-id:
+    value: ${{ steps.identity.outputs.image_id }}
+    description: Tested local config digest
+runs:
+  using: composite
+  steps:
+    - name: Prepare build identity
+      id: identity-input
+      shell: bash
+      env:
+        SOURCE: ${{ inputs.source }}
+      run: |
+        set -eu
+        test "$(git rev-parse HEAD)" = "$SOURCE"
+        echo "upstream=$(jq -er .stable_revision docs/downstream/baseline.json)" >> "$GITHUB_OUTPUT"
+        echo "version=$(jq -er .version package.json)-downstream.$SOURCE" >> "$GITHUB_OUTPUT"
+        mkdir -p security-evidence
+    - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      if: inputs.reuse-digest == ''
+    - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
+      if: inputs.reuse-digest == ''
+      id: meta
+      with:
+        images: ghcr.io/borotj/nootion
+        tags: type=raw,value=develop-${{ inputs.source }}
+        labels: |
+          org.opencontainers.image.source=https://github.com/borotj/Nootion
+          org.opencontainers.image.revision=${{ inputs.source }}
+          org.opencontainers.image.url=https://github.com/borotj/Nootion/tree/${{ inputs.source }}
+          org.opencontainers.image.licenses=AGPL-3.0-only
+          org.opencontainers.image.version=${{ steps.identity-input.outputs.version }}
+          io.nootion.upstream.revision=${{ steps.identity-input.outputs.upstream }}
+    - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+      if: inputs.reuse-digest == ''
+      with:
+        context: .
+        file: docker/Dockerfile
+        platforms: linux/amd64
+        load: true
+        push: false
+        provenance: false
+        sbom: false
+        tags: nootion-candidate:tested
+        labels: ${{ steps.meta.outputs.labels }}
+        build-args: VERSION=${{ steps.identity-input.outputs.version }}
+        cache-from: type=gha
+        cache-to: ${{ inputs.cache-write == 'true' && 'type=gha,mode=max' || '' }}
+    - name: Reuse the existing attested image without building
+      if: inputs.reuse-digest != ''
+      shell: bash
+      env:
+        DIGEST: ${{ inputs.reuse-digest }}
+        CONFIG: ${{ inputs.reuse-config }}
+      run: |
+        set -eu
+        [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+        docker pull --platform linux/amd64 "ghcr.io/borotj/nootion@$DIGEST"
+        docker tag "ghcr.io/borotj/nootion@$DIGEST" nootion-candidate:tested
+        test "$(docker image inspect --format '{{.Id}}' nootion-candidate:tested)" = "$CONFIG"
+    - name: Bind local image identity
+      id: identity
+      shell: bash
+      env:
+        SOURCE: ${{ inputs.source }}
+      run: |
+        set -eu
+        test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' nootion-candidate:tested)" = linux/amd64
+        test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' nootion-candidate:tested)" = "$SOURCE"
+        echo "image_id=$(docker image inspect --format '{{.Id}}' nootion-candidate:tested)" >> "$GITHUB_OUTPUT"
+    - name: Smoke test
+      shell: bash
+      run: |
+        set -eu
+        trap 'docker rm -f nootion-smoke >/dev/null 2>&1 || true' EXIT
+        docker run -d --name nootion-smoke -p 127.0.0.1::3000 \
+          -e APP_SECRET="$(openssl rand -hex 32)" -e APP_URL=http://localhost:3000 \
+          -e DEMO_PAGE=false -e UPDATE_CHECK=false \
+          -e NOOTION_RECEIPT_LAUNCH_STATE=/tmp/nootion-receipt-launch.json nootion-candidate:tested \
+          /bin/sh -ec 'printf "%s\n" "{\"contractVersion\":2,\"mode\":\"normal\",\"evidenceRef\":\"synthetic-ci\",\"maintenanceAllowed\":false}" > /tmp/nootion-receipt-launch.json; exec node dist/index.js'
+        port="$(docker port nootion-smoke 3000/tcp | cut -d: -f2)"
+        for attempt in $(seq 1 60); do
+          if curl --fail --silent --max-time 3 "http://127.0.0.1:$port/api/health" >/dev/null; then exit 0; fi
+          sleep 2
+        done
+        echo "Container health endpoint did not become ready"
+        exit 1
+    - name: Verify runtime PDF and OCR tools
+      shell: bash
+      run: |
+        set -eu
+        docker run --rm --entrypoint /bin/sh nootion-candidate:tested -ec '
+          pdftotext -v
+          apk info -e tesseract-ocr
+          apk info -e tesseract-ocr-data-eng
+          apk info -e tesseract-ocr-data-fra
+          tesseract --version
+          tesseract --list-langs | grep -x eng
+          tesseract --list-langs | grep -x fra
+          test "$(id -u)" -ne 0
+        '
+    - name: Exercise PDF and OCR against existing synthetic fixtures
+      shell: bash
+      run: |
+        set -eu
+        docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+          --read-only --tmpfs /tmp:rw,nosuid,nodev,size=128m \
+          --mount "type=bind,src=$PWD/apps/server/test/fixtures,dst=/fixtures,readonly" \
+          --entrypoint /bin/sh nootion-candidate:tested -ec '
+            pdftotext -enc UTF-8 /fixtures/rent.pdf /tmp/rent.txt
+            grep -qi quittance /tmp/rent.txt
+            tesseract /fixtures/invoice.png /tmp/invoice -l fra+eng
+            grep -q 7731 /tmp/invoice.txt
+            pdftoppm -r 200 -gray -png -l 20 /fixtures/scan.pdf /tmp/scan
+            for page in /tmp/scan-*.png; do
+              tesseract "$page" stdout -l fra+eng >> /tmp/scanned.txt
+            done
+            grep -qi "assurance habitation" /tmp/scanned.txt
+          '
+    - name: Record exact runtime inventory
+      shell: bash
+      run: |
+        set -eu
+        mkdir -p security-evidence
+        docker image inspect nootion-candidate:tested --format '{{.Id}} {{index .Config.Labels "org.opencontainers.image.revision"}}' > security-evidence/image.txt
+        docker run --rm --network none --entrypoint /bin/sh nootion-candidate:tested -ec '
+          cat /etc/os-release
+          apk info -v | sort
+          tesseract --version
+          apk info -W "$(command -v tesseract)"
+          sha256sum "$(command -v tesseract)" /usr/share/tessdata/eng.traineddata /usr/share/tessdata/fra.traineddata
+          ldd "$(command -v tesseract)"
+          node --version
+          node -p "process.versions.openssl"
+          node -e "const Database = require(\"better-sqlite3\"); const db = new Database(\":memory:\"); console.log(db.prepare(\"SELECT sqlite_version() AS version\").get()); console.log(db.pragma(\"compile_options\")); db.close()"
+        ' > security-evidence/runtime.txt
+    - name: Fetch complete known-exploited vulnerability catalog
+      shell: bash
+      run: curl --fail --silent --show-error --retry 2 --max-time 40 https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json -o security-evidence/kev.json
+    - name: Scan built image without hiding findings
+      id: scan
+      uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+      env:
+        TRIVY_LIST_ALL_PKGS: 'true'
+      with:
+        image-ref: nootion-candidate:tested
+        scanners: vuln
+        format: json
+        output: security-evidence/trivy.json
+        severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
+        exit-code: '0'
+        ignore-unfixed: 'false'
+        cache: 'false'
+        timeout: 15m
+    - name: Apply exact risk policy and verify runtime identity
+      shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+        POLICY: ${{ inputs.policy }}
+        SOURCE: ${{ inputs.source }}
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -eu
+        node scripts/downstream/native-security.mjs image security-evidence/trivy.json 0 "$MODE" security-evidence/kev.json "$POLICY" > security-evidence/disposition.json
+        node scripts/downstream/runtime-evidence.mjs security-evidence "$SOURCE" "$(jq -er .stable_revision docs/downstream/baseline.json)" --allow-findings > security-evidence/normalized.json
+        node scripts/downstream/vendor-security.mjs security-evidence/trivy.json > security-evidence/vendor.json
