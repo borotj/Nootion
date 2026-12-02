@@ -671,6 +671,7 @@ jobs:
           DIGEST: ${{ needs.verify.outputs.digest }}
           CONFIG: ${{ needs.verify.outputs.config }}
           PREVIOUS_CHANNEL: ${{ needs.delivery-plan.outputs.channel }}
+          DELIVERY_MODE: ${{ needs.delivery-plan.outputs.mode }}
           OWNER: ${{ github.repository_owner }}
           TRIGGERING_ACTOR: ${{ github.triggering_actor }}
           PROTECTED_REF: ${{ github.ref_protected }}

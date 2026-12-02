@@ -25,6 +25,7 @@ export function planDelivery({event,purpose,current,source,actor,trigger,owner,p
     if(!channel){
       need(transition&&acceptance!=='accepted','Missing established develop channel; explicit reconciliation required');
       need(purpose==='bootstrap'||exact,'No partial native image to retry');
+      if(exact)need(acceptance==='incomplete','Missing first channel without known incomplete publication; reconcile');
     }else if(purpose==='bootstrap'){
       need(transition&&channel.source===source&&acceptance==='incomplete','Channel already initialized');
     }
@@ -73,7 +74,7 @@ export function acceptanceStatus(history){
   let incomplete=false;
   for(const {run,jobs} of history){
     const successful=name=>jobs.filter(j=>j.name===name&&j.conclusion==='success').length===1;
-    if(run.conclusion==='success'&&successful('verify')&&successful('channel'))return 'accepted';
+    if(run.conclusion==='success'&&['test','delivery','verify','channel'].every(successful))return 'accepted';
     if(jobs.some(j=>['delivery','verify','channel'].includes(j.name)&&!['skipped','cancelled',null].includes(j.conclusion)))
       incomplete=true;
   }
@@ -111,16 +112,27 @@ export async function verifyProvenance(identity, requireBuild=false){
   return {run,attempt};
 }
 function channelAcceptance(source){
-  const list=api('repos/'+repo+'/actions/workflows/ci.yml/runs?head_sha='+source+'&branch=develop&per_page=100');
-  need(Array.isArray(list.workflow_runs)&&list.total_count===list.workflow_runs.length,'Incomplete channel history listing');
+  const path='repos/'+repo+'/actions/workflows/ci.yml/runs?head_sha='+source+'&branch=develop&per_page=100';
   const history=[];
-  for(const run of list.workflow_runs){
-    need(run.head_sha===source&&run.head_branch==='develop'&&run.path===workflow&&
-      run.repository?.full_name===repo,'Conflicting channel run identity');
-    if(!['push','workflow_dispatch'].includes(run.event)||run.status!=='completed')continue;
-    const jobs=api('repos/'+repo+'/actions/runs/'+run.id+'/attempts/'+run.run_attempt+'/jobs?per_page=100');
-    need(jobs.total_count===jobs.jobs?.length,'Incomplete channel job history');
-    history.push({run,jobs:jobs.jobs});
+  // Only writer events; native writes are restricted to attempt 1. Do not
+  // substitute inherited rerun results or make historical report age a gate.
+  for(const event of ['push','workflow_dispatch']){
+    const pages=JSON.parse(exec('gh',['api','--paginate','--slurp',path+'&event='+event]));
+    need(Array.isArray(pages)&&pages.length>0&&pages.every(p=>Array.isArray(p.workflow_runs)),'Incomplete channel history listing');
+    for(const run of pages.flatMap(p=>p.workflow_runs)){
+      need(run.head_sha===source&&run.head_branch==='develop'&&run.path===workflow&&
+        run.repository?.full_name===repo&&run.event===event,'Conflicting channel run identity');
+      const root='repos/'+repo+'/actions/runs/'+run.id+'/attempts/1';
+      const original=run.run_attempt===1?run:api(root);
+      need(original.id===run.id&&original.run_attempt===1&&original.head_sha===source&&
+        original.head_branch==='develop'&&original.path===workflow&&original.repository?.full_name===repo&&original.event===event,
+        'Conflicting original channel attempt');
+      if(original.status!=='completed')continue;
+      const jobs=api(root+'/jobs?per_page=100');
+      need(jobs.total_count===jobs.jobs?.length,'Incomplete channel job history');
+      history.push({run:original,jobs:jobs.jobs});
+      if(acceptanceStatus(history)==='accepted')return 'accepted';
+    }
   }
   return acceptanceStatus(history);
 }
@@ -178,7 +190,10 @@ async function main(){
     const before=await channelState(source);
     requirePreviousChannel(before,process.env.PREVIOUS_CHANNEL);
     const acceptance=channelAcceptance(before?.source||source);
-    plannedMode(source,before,exact,acceptance);
+    // Recheck the plan's original state, not the tag just created by this run.
+    const mode=process.env.DELIVERY_MODE;
+    need(['build','reuse'].includes(mode)&&plannedMode(source,before,mode==='reuse'?exact:null,acceptance)===mode,
+      'Native delivery plan changed before channel advance');
     await verifyProvenance(exact,true);
     checkHead(source);
     if(before?.digest!==exact.digest){

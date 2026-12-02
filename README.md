@@ -368,10 +368,10 @@ site/            Website and documentation site (GitHub Pages), built from docs/
 
 ## Contributing
 
-For this fork, follow [downstream governance](docs/downstream/GOVERNANCE.md) and open an issue before a change. The following contribution and signing policies describe upstream only.
+For this fork, follow [downstream governance](docs/downstream/GOVERNANCE.md) and open an issue before a change. The [fork contribution guide](CONTRIBUTING.md) applies here. The following contribution and signing policies describe upstream only.
 
 Bug reports and ideas are welcome in the issues. Nootion doesn't accept code contributions (pull requests):
-see [CONTRIBUTING.md](CONTRIBUTING.md).
+see [upstream CONTRIBUTING.md](https://github.com/btronquo/Nootion/blob/7776d1127c10c9c2c2d2de1b9f5a5eddba251fa2/CONTRIBUTING.md).
 For a security issue: [SECURITY.md](SECURITY.md).
 
 ## Upstream code signing policy
@@ -381,7 +381,7 @@ Free code signing on Windows provided by [SignPath.io](https://about.signpath.io
 notarized by Apple.
 
 - Committers and approvers: [Boris](https://github.com/btronquo), the only person who writes code in this
-  repository (see [CONTRIBUTING.md](CONTRIBUTING.md)) and approves each signing of a release.
+  repository (see [upstream CONTRIBUTING.md](https://github.com/btronquo/Nootion/blob/7776d1127c10c9c2c2d2de1b9f5a5eddba251fa2/CONTRIBUTING.md)) and approves each signing of a release.
 - Only installers built by the [Desktop workflow](.github/workflows/desktop.yml) on GitHub Actions, from this
   repository, are signed.
 - Privacy: the desktop app sends nothing to anyone but the Nootion servers its user connects it to. See

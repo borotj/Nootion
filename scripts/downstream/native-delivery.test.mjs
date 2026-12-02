@@ -16,6 +16,7 @@ test('bootstrap, retry and ordinary delivery distinguish absent and incomplete c
   assert.equal(planDelivery({...bootstrap,channel:exact,exact,acceptance:'incomplete'}),'reuse');
   assert.equal(planDelivery({...base,event:'workflow_dispatch',purpose:'retry',channel:exact,exact,acceptance:'incomplete'}),'reuse');
   assert.throws(()=>planDelivery({...bootstrap,exact,acceptance:'accepted'}));
+  assert.throws(()=>planDelivery({...bootstrap,exact,acceptance:'unavailable'}));
   assert.throws(()=>planDelivery({...bootstrap,channel:exact,exact,acceptance:'accepted'}));
   assert.throws(()=>planDelivery({...base,channel:null}));
   assert.throws(()=>planDelivery({...base,event:'workflow_dispatch',purpose:'retry',channel:null,exact}));
@@ -67,5 +68,6 @@ test('historical acceptance is never invented from absent or failed runs',()=>{
   assert.equal(acceptanceStatus([]),'unavailable');
   assert.equal(acceptanceStatus([{run:{conclusion:'failure'},jobs}]),'incomplete');
   assert.equal(acceptanceStatus([{run:{conclusion:'success'},jobs}]),'accepted');
+  assert.equal(acceptanceStatus([{run:{conclusion:'success'},jobs:jobs.slice(2)}]),'incomplete');
   assert.equal(acceptanceStatus([{run:{conclusion:'success'},jobs:[{name:'delivery',conclusion:'skipped'}]}]),'unavailable');
 });
