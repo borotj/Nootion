@@ -171,7 +171,7 @@ async function main(){
     const vendor=JSON.parse(readFileSync('security-evidence/vendor.json','utf8'));
     need(current.source_sha===source&&current.runtime_sha256===policy.native_policy?.reviewed_runtime_sha256&&
       vendor.sha256===policy.native_policy?.reviewed_vendor_sha256,'Current runtime or installed vendor evidence changed');
-    console.log('Fresh current-source runtime matches reviewed security baseline; channel provenance verified: '+channel.digest);
+    console.log('Fresh current-source runtime matches reviewed security baseline; channel provenance verified: '+channel.digest+' (historical reports not retrieved)');
   }else if(command==='advance'){
     const exact=await inspectManifest('develop-'+source);
     need(exact?.digest===expectedDigest&&exact.config===expectedConfig,'Exact image changed before channel update');

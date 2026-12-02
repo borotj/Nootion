@@ -2,7 +2,7 @@
 
 # Nootion
 
-> Independent AGPL-3.0 downstream fork of [Nootion](https://github.com/btronquo/Nootion), extending the native MCP server. See [MCP tools](docs/MCP.md), [governance](docs/downstream/GOVERNANCE.md), and the [release and consumer policy](docs/downstream/RELEASE.md). The upstream badges and feature overview below describe the original project. Downstream images are linux/amd64 restricted test candidates only; no stable downstream release or production clearance exists. See [downstream releases](https://github.com/borotj/Nootion/releases) and [security review](docs/downstream/SECURITY-REVIEW.md).
+> Independent AGPL-3.0 downstream fork of [Nootion](https://github.com/btronquo/Nootion), extending the native MCP server. See [MCP tools](docs/MCP.md), [governance](docs/downstream/GOVERNANCE.md), and the [delivery and consumer policy](docs/downstream/RELEASE.md). The upstream badges and feature overview below describe the original project. Downstream images are linux/amd64 restricted test candidates only; no stable downstream release or production clearance exists. See [downstream container package](https://github.com/borotj/Nootion/pkgs/container/nootion) and [security review](docs/downstream/SECURITY-REVIEW.md).
 
 **Your pages, wikis and real databases, on your own server.**<br>
 An open-source, self-hosted workspace that fits in a single Docker container.
@@ -106,7 +106,7 @@ in a new tab, pin tabs on the left and drag them to reorder.
 
 ## Getting started (upstream)
 
-These instructions use the original upstream image, not the downstream fork. Integrators of this fork must follow the [digest and provenance contract](docs/downstream/RELEASE.md#consumer-contract).
+These instructions use the original upstream image, not the downstream fork. Integrators of this fork must follow the [digest and provenance contract](docs/downstream/RELEASE.md#consumer-verification).
 
 ```bash
 mkdir nootion && cd nootion
