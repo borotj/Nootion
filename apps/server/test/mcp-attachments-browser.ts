@@ -71,6 +71,9 @@ try {
   await call("update_database_view", { databaseId: database.id, viewId: fileGallery.id, config: { previewPropertyId: imageProperty, cardSize: "large" } });
   const coverControl = await admin.patch(`/api/pages/${low.id}`, { cover: "gradient:ocean" });
   assert.equal(coverControl.statusCode, 200);
+  const contentControl = await admin.put(`/api/pages/${row.id}/content`, { markdown: `![Legacy control](/api/attachments/${attachment.id})` });
+  assert.equal(contentControl.statusCode, 200);
+  const publicLink = (await admin.put(`/api/pages/${database.id}/public-link`, { includeSubpages: true })).json().link;
   const dashboard = await call("create_page", { spaceId: workspaceId, title: "Synthetic dashboard" });
   await call("append_database_chart", { pageId: dashboard.id, databaseId: database.id, viewId: filtered.id, kind: "bar", groupBy: group, measure: score });
   const publications = await call("create_database", { spaceId: workspaceId, title: "Synthetic publications", columns: [{ name: "Published", type: "date" }, { name: "Score", type: "number" }, { name: "Category", type: "text" }, { name: "Completed", type: "checkbox" }] });
@@ -367,6 +370,7 @@ try {
   await visible("!!document.querySelector(" + JSON.stringify(highSelector) + ") && !document.querySelector(" + JSON.stringify(lowSelector) + ")");
   await selectTab("Gallery");
   await visible("!!document.querySelector('[data-card-size=large] article[aria-label=\"Synthetic row\"] [data-preview]') && !!document.querySelector('[data-card-size=large] article[aria-label=\"Low score row\"]')");
+  await visible("(() => { const i = document.querySelector('article[aria-label=\\\"Synthetic row\\\"] [data-preview] img'); const g = document.querySelector('article[aria-label=\\\"Low score row\\\"] [data-preview] div[style]'); return !!i && i.complete && i.naturalWidth > 0 && !!g && g.style.background.includes('gradient'); })()");
   await selectTab("File gallery");
   const fileCard = 'article[aria-label="Synthetic row"] [data-preview] img';
   const rendered = "(() => { const i = document.querySelector(" + JSON.stringify(fileCard) + "); return !!i && i.src.startsWith('blob:') && i.complete && i.naturalWidth > 0 && i.naturalHeight > 0 && i.getBoundingClientRect().width > 0; })()";
@@ -388,6 +392,11 @@ try {
   await visible(rendered);
   const cached = await cdp("Runtime.evaluate", { expression: "(async () => { for (const name of await caches.keys()) { const cache = await caches.open(name); if ((await cache.keys()).some(req => new URL(req.url).pathname.endsWith('/preview'))) return true; } return false; })()", awaitPromise: true, returnByValue: true });
   assert.equal(cached.result.value, false, "PWA stored a private preview");
+  const publicBefore = browserNetwork.filter(e => e.endsWith("/preview")).length;
+  await navigate(base + "/p/" + publicLink.token);
+  await selectTab("File gallery");
+  await visible("!!document.querySelector('article[aria-label=\"Synthetic row\"] [data-file-preview-unavailable]') && !document.querySelector('[data-file-preview]')");
+  assert.equal(browserNetwork.filter(e => e.endsWith("/preview")).length, publicBefore, "Public gallery made a private preview request");
   console.log("Gallery original bytes:", bytes.length, "successful visible preview requests:", browserNetwork.filter(e => e.startsWith("200 ") && e.endsWith("/preview")).length);
   await navigate(base + "/page/" + dashboard.id);
   await visible("(() => { const c = document.querySelector('[data-chart=bar]'); return !!c && /A/.test(c.textContent) && /10/.test(c.textContent) && !/B/.test(c.textContent); })()");

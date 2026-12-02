@@ -738,6 +738,10 @@ describe("formula columns", () => {
     expect(results.map(r => r.statusCode)).toEqual([200, 200]);
     const merged = { showPreview: true, custom: "preserve", previewPropertyId: file.id, cardSize: "large" };
     expect((await read()).config).toEqual(merged);
+    expect((await boris.patch(path, { configPatch: { cardSize: "small", collapsedGroups: ["a"] } })).statusCode).toBe(200);
+    expect((await boris.patch(path, { configPatch: { cardSize: "large", collapsedGroups: ["b"] } })).statusCode).toBe(200);
+    expect((await read()).config).toEqual({ ...merged, collapsedGroups: ["b"] });
+    expect((await boris.patch(path, { config: merged })).statusCode).toBe(200);
     for (const body of [
       { config: {}, configPatch: {} },
       { configPatch: { custom: "reject" } },

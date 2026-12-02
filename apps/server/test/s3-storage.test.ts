@@ -7,6 +7,7 @@ import { authorization, presign, s3SettingsFromEnv } from "../src/s3.js";
 import { FolderStore, S3Store, fileStore, moveFiles, uploadsDir } from "../src/files.js";
 import { cleanOrphanFiles } from "../src/attachments.js";
 import { Client, makeApp, setupAdmin } from "./helpers.js";
+import { writeContent } from "../src/collab.js";
 import { fakeS3Env, startFakeS3, type FakeS3 } from "./s3-fake.js";
 
 describe("AWS Signature Version 4", () => {
@@ -137,6 +138,7 @@ describe("private gallery previews", () => {
       expect((await admin.get(url(revision(await snapshot())))).statusCode).toBe(404);
       await set([image]);
       const current = revision(await snapshot());
+      await app.extractor.drain();
       const store = fileStore(app.config.dataDir);
       const open = store.open.bind(store);
       let entered!: () => void;
@@ -162,9 +164,53 @@ describe("private gallery previews", () => {
       expect(stream!.stream.destroyed).toBe(true);
       expect(revision(await snapshot())).toBeUndefined();
       await set([image]);
+      const foreign = (await admin.post(base + "/rows", { values: {} })).json().row;
+      const foreignImage = await upload(admin, foreign.id, "foreign.png", "image/png", png);
+      const invalid = await admin.patch(cell, { values: { [prop.id]: [{ id: foreignImage, name: "foreign.png" }] } });
+      expect(invalid.statusCode).toBe(400);
+      const publicLink = (await admin.put(`/api/pages/${db.id}/public-link`, { includeSubpages: true })).json().link;
+      const publicDb = await admin.get(`/api/public/${publicLink.token}/databases/${db.id}`);
+      expect(publicDb.statusCode).toBe(200);
+      expect(publicDb.json().database.galleryPreviews).toBeUndefined();
+
+      const host = await admin.createPage(workspaceId, "Linked gallery host");
+      await writeContent(app.collab, app.db, host, { type: "doc", content: [{ type: "databaseBlock", attrs: { pageId: db.id, linked: true, linkId: "gallery-block" } }] });
+      const linkedPath = base + `?page=${host}&block=gallery-block`;
+      const linkedView = (await admin.get(linkedPath)).json().database.views[0];
+      expect((await admin.patch(base + "/views/" + linkedView.id, { type: "gallery", configPatch: { previewPropertyId: prop.id } })).statusCode).toBe(200);
+      const linked = (await admin.get(linkedPath)).json().database.galleryPreviews.views[linkedView.id][row.id];
+      const linkedUrl = base + `/views/${linkedView.id}/rows/${row.id}/preview?revision=${linked}`;
+      expect((await admin.get(linkedUrl)).rawPayload).toEqual(png);
+      await writeContent(app.collab, app.db, host, { type: "doc", content: [{ type: "paragraph" }] });
+      expect((await admin.get(linkedUrl)).statusCode).toBe(404);
+      expect((await admin.get(linkedPath)).json().database.galleryPreviews).toBeUndefined();
+      expect((await admin.patch(base + "/views/" + linkedView.id, { configPatch: { cardSize: "small" } })).statusCode).toBe(404);
+
       const last = revision(await snapshot());
       await store.remove(image);
       expect((await admin.get(url(last))).statusCode).toBe(404);
+      await store.putBuffer(image, png, "image/png");
+      // A session revoked during asynchronous storage open must never receive original bytes.
+      let revokeEntered!: () => void;
+      let revokeRelease!: () => void;
+      const revoking = new Promise<void>(r => { revokeEntered = r; });
+      const revokeGate = new Promise<void>(r => { revokeRelease = r; });
+      const revokeSpy = vi.spyOn(store, "open").mockImplementationOnce(async (...args) => {
+        stream = await open(...args);
+        revokeEntered();
+        await revokeGate;
+        return stream;
+      });
+      const revoked = admin.get(url(last));
+      try {
+        await revoking;
+        expect((await admin.post("/api/auth/logout")).statusCode).toBe(200);
+      } finally {
+        revokeRelease();
+        revokeSpy.mockRestore();
+      }
+      expect((await revoked).statusCode).toBe(404);
+      expect(stream!.stream.destroyed).toBe(true);
     } finally {
       await app.close();
     }

@@ -53,19 +53,22 @@ export function useDatabase(id: string, owner?: ViewOwner | null) {
   const key = linkedKey(id, owner);
   return useQuery({
     queryKey: key,
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const current = qc.getQueryData<DatabaseSnapshot>(key);
       try {
         return await readDatabaseSnapshot(`/databases/${id}${linkedQuery(owner)}`, current, qc.getQueryState(key)?.isInvalidated === true);
       } catch (error) {
         // A failed refresh must remove preview authority immediately, even during native query retries.
-        if (current?.galleryPreviews) qc.setQueryData<DatabaseSnapshot>(key, old => old ? { ...old, galleryPreviews: undefined } : old);
+        if (!signal.aborted && current?.galleryPreviews) qc.setQueryData<DatabaseSnapshot>(key, old => old === current ? { ...old, galleryPreviews: undefined } : old);
         throw error;
       }
     },
     // Cells changed offline show their new value until the server has them.
     select: pending ? (data: DatabaseSnapshot) => ({ ...withQueuedChanges(data), galleryPreviews: undefined }) : undefined,
     enabled: !!id,
+    // File-mode authorization is revalidated at native focus/reconnect events as well as polling.
+    refetchOnWindowFocus: query => query.state.data?.views.some(v => v.type === "gallery" && v.config.previewPropertyId != null && v.config.showPreview !== false) ? "always" : false,
+    refetchOnReconnect: query => query.state.data?.views.some(v => v.type === "gallery" && v.config.previewPropertyId != null && v.config.showPreview !== false) ? "always" : false,
     // Picks up changes made by other people.
     refetchInterval: () => (document.visibilityState === "visible" ? 5000 : false),
   });
@@ -207,12 +210,15 @@ export function useDatabaseActions(id: string, owner?: ViewOwner | null) {
   const updateView = useMutation({
     mutationFn: ({ viewId, config, ...body }: { viewId: string; config?: ViewConfig; name?: string; type?: ViewType }) =>
       api(`/databases/${id}/views/${viewId}`, { method: "PATCH", body: { ...body, ...(config !== undefined ? { configPatch: config } : {}) } }),
-    onMutate: ({ viewId, ...changes }) => patch(d => {
+    onMutate: async ({ viewId, ...changes }) => {
+      await qc.cancelQueries({ queryKey: key, exact: true });
+      patch(d => {
       const current = d.views.find(v => v.id === viewId);
       // Do not invent authorization evidence for a new or repaired identity predicate.
       if (hasRelationIdentityFilters(current?.config) || hasRelationIdentityFilters(changes.config)) return d;
-      return { ...d, views: d.views.map(v => v.id === viewId ? { ...v, ...changes, config: { ...v.config, ...changes.config } } : v) };
-    }),
+        return { ...d, views: d.views.map(v => v.id === viewId ? { ...v, ...changes, config: { ...v.config, ...changes.config } } : v) };
+      });
+    },
     onSuccess: () => refresh(),
     onError: (err) => {
       alert(err instanceof Error ? err.message : String(err));
