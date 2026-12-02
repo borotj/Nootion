@@ -6,9 +6,9 @@ import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import { expect, it } from "vitest";
-import { notionLinks, notionPropertyLinks } from "../src/db/schema.js";
+import { notionLinks, notionPropertyLinks, notionViewLinks } from "../src/db/schema.js";
 
-it("upgrades the preceding migration without adopting legacy baselines and retains deleted identities", () => {
+it.each(["0053_notion_import_provenance", "0054_notion_view_provenance"])("upgrades from before %s without adopting legacy baselines and retains deleted identities", (tag) => {
   const migrations = fileURLToPath(new URL("../migrations/", import.meta.url));
   const previous = fs.mkdtempSync(path.join(os.tmpdir(), "notion-import-migration-"));
   const sqlite = new Database(":memory:");
@@ -16,7 +16,7 @@ it("upgrades the preceding migration without adopting legacy baselines and retai
     fs.cpSync(migrations, previous, { recursive: true });
     const journalPath = path.join(previous, "meta", "_journal.json");
     const journal = JSON.parse(fs.readFileSync(journalPath, "utf8"));
-    const index = journal.entries.findIndex((entry: { tag: string }) => entry.tag === "0053_notion_import_provenance");
+    const index = journal.entries.findIndex((entry: { tag: string }) => entry.tag === tag);
     expect(index).toBeGreaterThan(0);
     journal.entries = journal.entries.slice(0, index);
     fs.writeFileSync(journalPath, JSON.stringify(journal));
@@ -31,6 +31,7 @@ it("upgrades the preceding migration without adopting legacy baselines and retai
     migrate(db, { migrationsFolder: migrations });
     expect(db.select().from(notionLinks).get()).toMatchObject({ pageId: "p", notionEditedAt: "2024-01-01", provenance: null });
     expect(db.select().from(notionPropertyLinks).get()).toMatchObject({ propertyId: "c", provenance: null });
+    expect(db.select().from(notionViewLinks).all()).toEqual([]);
     sqlite.exec("DELETE FROM pages WHERE id = 'p'; DELETE FROM database_properties WHERE id = 'c'");
     expect(db.select().from(notionLinks).get()!.pageId).toBe("p");
     expect(db.select().from(notionPropertyLinks).get()!.propertyId).toBe("c");

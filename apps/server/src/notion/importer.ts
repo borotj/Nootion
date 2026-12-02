@@ -26,7 +26,8 @@ import { attachments, customIcons, databaseProperties, databaseViews, notionLink
 import { imageExtension } from "../images.js";
 import { iconsDir } from "../routes/icons.js";
 import { fileStore, holdFiles } from "../files.js";
-import type { Collab, ProseMirrorNode } from "../collab.js";
+import { readContent, type Collab, type ProseMirrorNode } from "../collab.js";
+import { pageBlocks } from "../dashboard-blocks.js";
 import { checkFormula, listProperties } from "../databases.js";
 import { nextPosition } from "../pages.js";
 import { ImportGuard, ImportWriteConflict, complete, type ImportTarget } from "./import-guard.js";
@@ -1094,6 +1095,7 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
     const host = target.get(id)!;
     if (plannedHosts.has(id) || guard.reason(host)) continue;
     if (guard.link(id)?.provenance?.content?.status !== "complete") continue;
+    if (!pageBlocks(readContent(guard.collab, guard.db, host.id)).some(b => b.node.type === "databaseBlock" && b.node.attrs?.linked === true)) continue;
     const blocks = await loadBlocks(item.page.id);
     await discoverLinked(host, blocks, { type: "page_id", id: item.page.id });
   }

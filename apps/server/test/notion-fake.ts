@@ -356,11 +356,11 @@ export function fakeNotion() {
     const { archived, ...rest } = value;
     return { ...rest, parent: modernParent(value.parent), in_trash: archived };
   }
-  function modernContainer(value: ReturnType<typeof database>) {
+  function modernContainer(value: Omit<ReturnType<typeof database>, "icon"> & { icon: unknown }) {
     const { properties: _properties, archived, ...rest } = value;
     return { ...rest, parent: modernParent(value.parent), in_trash: archived, data_sources: [{ id: SOURCE_IDS[value.id], name: value.title[0]?.plain_text }] };
   }
-  function modernSource(value: ReturnType<typeof database>) {
+  function modernSource(value: Omit<ReturnType<typeof database>, "icon"> & { icon: unknown }) {
     const properties = Object.fromEntries(Object.entries(value.properties as Record<string, Record<string, unknown>>).map(([name, property]) => {
       const relation = property.relation as { database_id: string } | undefined;
       return [name, relation ? { ...property, relation: { ...relation, data_source_id: SOURCE_IDS[relation.database_id] } } : property];
