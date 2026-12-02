@@ -95,7 +95,8 @@ const recovery = async () => {
   assert.notEqual(run().status,0);
   assert.equal(fs.existsSync(filename),false);
   write("normal");
-  const child = spawn(process.execPath,[binary],{env:{...env,DATA_DIR:data,NOOTION_RECEIPT_LAUNCH_STATE:statePath},stdio:["ignore","pipe","pipe"]});
+  const normalBoot = async (extra: Record<string,string> = {}, verify?: (port: number) => Promise<void>) => {
+  const child = spawn(process.execPath,[binary],{env:{...env,DATA_DIR:data,NOOTION_RECEIPT_LAUNCH_STATE:statePath,...extra},stdio:["ignore","pipe","pipe"]});
   let output="";
   try {
     const port = await new Promise<number>((resolve,reject)=>{
@@ -109,9 +110,11 @@ const recovery = async () => {
       child.once("exit",code=>{clearTimeout(timer);reject(new Error("startup exit "+code+": "+output.slice(-500)));});
     });
     assert.equal((await fetch("http://127.0.0.1:"+port+"/api/health")).status,200);
-    assert.notEqual(run().status,0);
+    if (verify) await verify(port);
   } finally { if(child.exitCode===null){child.kill("SIGTERM"); await once(child,"exit");} }
   assert.equal(fs.existsSync(lock),false);
+  };
+  await normalBoot({}, async () => { assert.notEqual(run().status,0); });
   // A failure after migration/preflight keeps the exclusive boundary. No automatic takeover.
   assert.notEqual(run([], { BULK_RECEIPT_RETENTION_DAYS:"0" }).status,0);
   assert.equal(fs.existsSync(lock),true);
@@ -161,6 +164,53 @@ const recovery = async () => {
     fresh.close();
   } finally { released.$client.close(); launch.release(); }
   console.log("RECEIPT_RECOVERY "+JSON.stringify({missingAndHeldBeforeDb:true,normalHealth:true,overlapRefused:true,failedStartLockRetained:true,offlineCheck:true,offlinePrepare:true,holdNotReleased:true,actualSnapshotRestore:true,deadlineExtended:true,pendingPreserved:true,explicitReleaseRetiresAbsentOldIdentity:true}));
+
+  // Restore a genuinely pre-0052 database under hold. A later lower config/release record
+  // must not erase the longer floor already approved and prepared offline.
+  const legacyMigrations = path.join(root, "legacy-migrations");
+  const migrations = path.resolve(import.meta.dirname, "../migrations");
+  fs.cpSync(migrations, legacyMigrations, { recursive: true, filter: source => !path.basename(source).startsWith("0052_") });
+  const journalPath = path.join(legacyMigrations, "meta", "_journal.json");
+  const journal = JSON.parse(fs.readFileSync(journalPath, "utf8"));
+  journal.entries = journal.entries.filter((entry: { tag: string }) => !entry.tag.startsWith("0052_"));
+  fs.writeFileSync(journalPath, JSON.stringify(journal));
+  const legacyFile = path.join(root, "legacy-snapshot.db");
+  const oldEnv = process.env.MIGRATIONS_DIR;
+  process.env.MIGRATIONS_DIR = legacyMigrations;
+  let legacy: ReturnType<typeof openDb>;
+  try { legacy = openDb(legacyFile); }
+  finally { if (oldEnv === undefined) delete process.env.MIGRATIONS_DIR; else process.env.MIGRATIONS_DIR = oldEnv; }
+  const legacyIds = [randomUUID(),randomUUID(),randomUUID()];
+  try {
+    assert.equal(legacy.$client.prepare("select name from sqlite_master where name='bulk_receipt_state'").get(),undefined);
+    const insert = legacy.$client.prepare("insert into bulk_row_receipts (user_id,database_id,operation_id,kind,row_id,digest,phase,historical_revision) values (?,?,?,?,?,?,?,?)");
+    for (const [i,phase] of ["committed","conflict","reserved"].entries()) {
+      insert.run(scope.userId,scope.databaseId,legacyIds[i],"create",randomUUID(),"a".repeat(64),phase,phase==="committed"?"b".repeat(64):null);
+    }
+  } finally { legacy.$client.close(); }
+  const floor = 120 * ADMISSION_MS;
+  fs.writeFileSync(statePath,JSON.stringify({contractVersion:2,mode:"hold",evidenceRef:"synthetic-legacy-restore",maintenanceAllowed:false,retentionFloorMs:floor}));
+  for (const suffix of ["-wal", "-shm"]) fs.rmSync(filename + suffix, { force: true });
+  fs.copyFileSync(legacyFile,filename);
+  const legacyPrepared = run(["--receipt-recovery-prepare"], { BULK_RECEIPT_RETENTION_DAYS:"90" });
+  assert.equal(legacyPrepared.status,0,legacyPrepared.stderr);
+  assert.deepEqual(JSON.parse(legacyPrepared.stdout),{extended:2,legacyInitializationPending:true});
+  // Repeated preparation with a shorter interval must be monotone as well.
+  write("hold");
+  const repeated = run(["--receipt-recovery-prepare"], { BULK_RECEIPT_RETENTION_DAYS:"10" });
+  assert.equal(repeated.status,0,repeated.stderr);
+  assert.deepEqual(JSON.parse(repeated.stdout),{extended:0,legacyInitializationPending:true});
+  write("normal");
+  await normalBoot({ BULK_RECEIPT_RETENTION_DAYS:"1" });
+  const legacyRestored = new Database(filename, { readonly: true });
+  try {
+    const row = legacyRestored.prepare("select phase,deadline,resolved_at,policy_version from bulk_row_receipts where operation_id=?");
+    assert.deepEqual(row.get(legacyIds[0]),{phase:"committed",deadline:floor,resolved_at:0,policy_version:1});
+    assert.deepEqual(row.get(legacyIds[1]),{phase:"conflict",deadline:floor,resolved_at:0,policy_version:1});
+    assert.deepEqual(row.get(legacyIds[2]),{phase:"reserved",deadline:null,resolved_at:null,policy_version:null});
+    assert.equal(legacyRestored.prepare("select retention_days from bulk_receipt_state where id=1").pluck().get(),1);
+  } finally { legacyRestored.close(); }
+  console.log("RECEIPT_LEGACY_FLOOR "+JSON.stringify({preV2Snapshot:true,preparedFloorDays:120,firstBootRetentionDays:1,repeatedPreparationPreservesFloor:true,terminalDeadlinesPreserved:true,pendingUnchanged:true}));
 };
 try { await capacity(10000); await capacity(100000); await recovery(); }
 finally { fs.rmSync(root,{recursive:true,force:true}); }
