@@ -305,6 +305,18 @@ export function ViewBar({
             </label>
           )}
           {view.type === "gallery" && (
+            <label className="block px-2 py-1.5 text-xs text-neutral-500">
+              {t("view.previewSource")}
+              <select className="mt-1 block w-full rounded border border-neutral-200 bg-transparent p-1.5 text-sm dark:border-neutral-700"
+                value={config.previewPropertyId ?? ""} onChange={e => save({ previewPropertyId: e.target.value || null })}>
+                <option value="">{t("view.previewLegacy")}</option>
+                {config.previewPropertyId && !data.properties.some(p => p.id === config.previewPropertyId && p.type === "file") &&
+                  <option value={config.previewPropertyId} disabled>{t("view.previewUnavailable")}</option>}
+                {data.properties.filter(p => p.type === "file").map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+            </label>
+          )}
+          {view.type === "gallery" && (
             <div className="px-2 py-1.5">
               <div className="mb-1 text-xs text-neutral-500">{t("view.cardSize")}</div>
               <div className="flex rounded-md border border-neutral-200 p-0.5 dark:border-neutral-700" role="radiogroup" aria-label={t("view.cardSize")}>

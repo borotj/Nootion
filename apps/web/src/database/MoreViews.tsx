@@ -1,4 +1,5 @@
 import { useNavigate } from "react-router-dom";
+import { useMemo } from "react";
 import { FileText, Plus } from "lucide-react";
 import {
   initialValues,
@@ -11,7 +12,10 @@ import {
 import { Cell } from "./Cell";
 import { orderedColumns } from "./DatabaseTable";
 import { isEmpty } from "./BoardView";
-import type { useDatabaseActions } from "./hooks";
+import { galleryRefreshOf, isNativeDatabaseSnapshot, type useDatabaseActions } from "./hooks";
+import { useConnectivityGeneration, useOnline } from "../lib/api";
+import { useSession } from "../lib/session";
+import { FileGalleryPreview, createPreviewQueue } from "./FileGalleryPreview";
 import { CoverFill } from "../components/PageCover";
 import { pageTitle } from "../lib/tree";
 import { pageIcon } from "../lib/icons";
@@ -138,6 +142,14 @@ export function GalleryView(props: MoreViewProps) {
   const navigate = useNavigate();
   const add = useAddRow(props);
   const preview = view.config.showPreview !== false;
+  const explicitFile = view.config.previewPropertyId != null;
+  const session = useSession();
+  const online = useOnline();
+  const generation = useConnectivityGeneration();
+  const queue = useMemo(() => createPreviewQueue(4), []);
+  const manifest = props.data.galleryPreviews;
+  const proofs = !fileUrl && props.actions && online && !session.loading && manifest?.accountId === session.user?.id &&
+    isNativeDatabaseSnapshot(props.data, generation) ? manifest?.views[view.id] : undefined;
   const size = view.config.cardSize ?? "medium";
   const { limit, more } = useShownRows(`${props.data.id}|${view.id}`, 60);
   // Files of a public page go through its link.
@@ -161,7 +173,13 @@ export function GalleryView(props: MoreViewProps) {
         >
           {preview && (
             <div className={`${coverBox} w-full shrink-0 overflow-hidden border-b border-neutral-100 bg-neutral-50 dark:border-neutral-700/60 dark:bg-neutral-900/40`} data-preview>
-              {row.cover ? (
+              {explicitFile ? (
+                proofs?.[row.id] && manifest ? (
+                  <FileGalleryPreview key={JSON.stringify([manifest.sessionEpoch, generation, galleryRefreshOf(props.data), view.id, row.id, proofs[row.id]])}
+                    path={`/api/databases/${encodeURIComponent(props.data.id)}/views/${encodeURIComponent(view.id)}/rows/${encodeURIComponent(row.id)}/preview?${new URLSearchParams({ revision: proofs[row.id]! })}`}
+                    queue={queue} />
+                ) : <div data-file-preview-unavailable className="flex h-full items-center justify-center text-neutral-300 dark:text-neutral-600"><FileText size={32} strokeWidth={1.5} /></div>
+              ) : row.cover ? (
                 <CoverFill cover={coverUrl(row.cover)} position={row.coverPosition} />
               ) : (
                 <div className="flex h-full items-center justify-center text-4xl text-neutral-300 dark:text-neutral-600">

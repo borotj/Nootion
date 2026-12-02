@@ -25,19 +25,23 @@ const versions = new WeakMap<DatabaseData, string>();
 
 // Browser-cache metadata, not a stored property or server response field. Keep it with
 // the particular snapshot through React Query structural sharing, not global reachability.
-type DatabaseSnapshot = DatabaseData & { nativeSnapshotGeneration?: number | null };
+type DatabaseSnapshot = DatabaseData & { nativeSnapshotGeneration?: number | null; nativeGalleryRefresh?: number };
+export const galleryRefreshOf = (data: DatabaseData) => (data as DatabaseSnapshot).nativeGalleryRefresh ?? 0;
 export const isNativeDatabaseSnapshot = (data: DatabaseData | undefined, generation = getConnectivityGeneration()) =>
   (data as DatabaseSnapshot | undefined)?.nativeSnapshotGeneration === generation;
 
 /** Read this database through its native query path; a valid 304 can renew a trusted prior snapshot. */
-export async function readDatabaseSnapshot(path: string, current: DatabaseSnapshot | undefined): Promise<DatabaseSnapshot> {
-  const etag = current?.nativeSnapshotGeneration != null ? versions.get(current) : undefined;
+export async function readDatabaseSnapshot(path: string, current: DatabaseSnapshot | undefined, refreshOriginals = false): Promise<DatabaseSnapshot> {
+  const etag = current?.nativeSnapshotGeneration != null && !current.galleryPreviews ? versions.get(current) : undefined;
   const res = await apiIfChanged<{ database: DatabaseData }>(path, etag);
   // Only this database's own native response in the current generation can confirm it.
   // Never send a conditional validator for an offline or locally patched snapshot.
   const nativeSnapshotGeneration = res.nativeGeneration;
-  if (!res.data && current?.nativeSnapshotGeneration === nativeSnapshotGeneration) return current;
+  if (!res.data && current?.nativeSnapshotGeneration === nativeSnapshotGeneration && !current.galleryPreviews) return current;
   const snapshot: DatabaseSnapshot = { ...(res.data?.database ?? current!), nativeSnapshotGeneration };
+  // File previews must be confirmed by a full fresh 200, never by an offline/conditional answer.
+  if (!res.data || nativeSnapshotGeneration === null) delete snapshot.galleryPreviews;
+  if (snapshot.galleryPreviews) snapshot.nativeGalleryRefresh = (current?.nativeGalleryRefresh ?? 0) + Number(refreshOriginals);
   if (nativeSnapshotGeneration !== null && res.etag) versions.set(snapshot, res.etag);
   return snapshot;
 }
@@ -51,10 +55,16 @@ export function useDatabase(id: string, owner?: ViewOwner | null) {
     queryKey: key,
     queryFn: async () => {
       const current = qc.getQueryData<DatabaseSnapshot>(key);
-      return readDatabaseSnapshot(`/databases/${id}${linkedQuery(owner)}`, current);
+      try {
+        return await readDatabaseSnapshot(`/databases/${id}${linkedQuery(owner)}`, current, qc.getQueryState(key)?.isInvalidated === true);
+      } catch (error) {
+        // A failed refresh must remove preview authority immediately, even during native query retries.
+        if (current?.galleryPreviews) qc.setQueryData<DatabaseSnapshot>(key, old => old ? { ...old, galleryPreviews: undefined } : old);
+        throw error;
+      }
     },
     // Cells changed offline show their new value until the server has them.
-    select: pending ? withQueuedChanges : undefined,
+    select: pending ? (data: DatabaseSnapshot) => ({ ...withQueuedChanges(data), galleryPreviews: undefined }) : undefined,
     enabled: !!id,
     // Picks up changes made by other people.
     refetchInterval: () => (document.visibilityState === "visible" ? 5000 : false),

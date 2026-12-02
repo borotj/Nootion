@@ -9,8 +9,10 @@ type Session = { accountId: string; sessionEpoch: string };
 type Scope = Session & { databaseId: string; owner: ViewOwner | null; viewId: string; rowId: string; propertyId: string };
 type Member = { id: string; name: string };
 
-export const fileGallery = (view: { type: string; config: Record<string, unknown> }) =>
-  view.type === "gallery" && view.config.showPreview !== false && typeof view.config.previewPropertyId === "string";
+export function fileGallery(view: { type: string; config: unknown }) {
+  const config = view.config as { showPreview?: unknown; previewPropertyId?: unknown } | null;
+  return view.type === "gallery" && config?.showPreview !== false && typeof config?.previewPropertyId === "string";
+}
 
 function members(value: unknown): Member[] | null {
   const parsed = valueSchema("file").safeParse(value ?? null);
@@ -53,7 +55,7 @@ export function selectGalleryPreview(db: DbLike, value: unknown, scope: Scope) {
 
 /** Fresh, permission-scoped metadata only. Batch attachment lookups; no hidden-card byte reads. */
 export function galleryPreviewManifest(db: DbLike, data: DatabaseData, session: Session, canRead: (id: string) => boolean): NonNullable<DatabaseData["galleryPreviews"]> {
-  const views = data.views.filter(v => fileGallery({ type: v.type, config: { ...v.config } }));
+  const views = data.views.filter(fileGallery);
   const properties = new Set(data.properties.filter(p => p.type === "file").map(p => p.id));
   const selected = [...new Set(views.map(v => v.config.previewPropertyId!))].filter(id => properties.has(id));
   const cells = new Map<string, Map<string, Member[]>>();
