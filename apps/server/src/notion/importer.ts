@@ -186,8 +186,11 @@ function sourceCellComplete(value: NotionPropertyValue, type: string): boolean {
     case "phone_number": return raw === null || typeof raw === "string";
     case "relation":
     case "people": return Array.isArray(raw) && raw.every(idObject);
-    case "files": return Array.isArray(raw) && raw.every((entry: unknown) => record(entry) &&
-      (entry.type === "file" || entry.type === "external") && record(entry[entry.type]) && nonempty(entry[entry.type].url));
+    case "files": return Array.isArray(raw) && raw.every((entry: unknown) => {
+      if (!record(entry) || (entry.type !== "file" && entry.type !== "external")) return false;
+      const file = entry[entry.type];
+      return record(file) && nonempty(file.url);
+    });
     case "unique_id": return record(raw) && (raw.number === null || typeof raw.number === "number");
     case "formula":
       if (!record(raw)) return false;
