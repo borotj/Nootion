@@ -29,5 +29,13 @@
     }
   ],
   "evidence_source": "1db6518e43790f21a0a21fb7eb371ae32ac2b11c",
-  "upstream_revision": "7776d1127c10c9c2c2d2de1b9f5a5eddba251fa2"
+  "upstream_revision": "7776d1127c10c9c2c2d2de1b9f5a5eddba251fa2",
+  "native_policy": {
+    "approval": "https://github.com/borotj/Nootion/issues/67#issuecomment-7342068588",
+    "evidence": "https://github.com/borotj/Nootion/issues/6#issuecomment-7340247249",
+    "scope": "restricted-test-candidate-only",
+    "reviewed_runtime_sha256": "fa0349ddf80c6c9fbe0d68dd04081622ffb3c42b17d2353bd2502e8d8f29e175",
+    "reviewed_vendor_sha256": "f337564d075d6f6276ce30d61082d752bd84805ceaba52e1b43476076573802c",
+    "exceptions": []
+  }
 }

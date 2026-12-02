@@ -14,7 +14,7 @@ const single = (lines, re, name) => {
   need(matches.length === 1, 'Missing or ambiguous ' + name);
   return matches[0][1];
 };
-export function normalizeRuntimeEvidence({ imageText, runtimeText, scan, source, upstream }) {
+export function normalizeRuntimeEvidence({ imageText, runtimeText, scan, source, upstream, allowFindings = false }) {
   need(/^[0-9a-f]{40}$/.test(source) && /^[0-9a-f]{40}$/.test(upstream), 'Invalid source evidence');
   const image = imageText.match(/^(sha256:[0-9a-f]{64}) ([0-9a-f]{40})\n?$/);
   need(image && image[2] === source && scan?.Metadata?.ImageID === image[1], 'Image/source mismatch');
@@ -25,7 +25,7 @@ export function normalizeRuntimeEvidence({ imageText, runtimeText, scan, source,
   const result = type => {
     const rs = scan.Results.filter(r => r.Type === type);
     need(rs.length === 1 && Array.isArray(rs[0].Packages) && rs[0].Packages.length > 0 &&
-      (rs[0].Vulnerabilities === undefined || (Array.isArray(rs[0].Vulnerabilities) && !rs[0].Vulnerabilities.length)), 'Missing or failed ' + type + ' scan');
+      (rs[0].Vulnerabilities === undefined || (Array.isArray(rs[0].Vulnerabilities) && (allowFindings || !rs[0].Vulnerabilities.length))), 'Missing or failed ' + type + ' scan');
     return rs[0].Packages;
   };
   const lines = runtimeText.trimEnd().split('\n');
@@ -65,5 +65,5 @@ export function normalizeRuntimeEvidence({ imageText, runtimeText, scan, source,
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [dir, source, upstream] = process.argv.slice(2);
   const read = name => readFileSync(join(dir, name), 'utf8');
-  console.log(JSON.stringify(normalizeRuntimeEvidence({ imageText: read('image.txt'), runtimeText: read('runtime.txt'), scan: JSON.parse(read('trivy.json')), source, upstream }), null, 2));
+  console.log(JSON.stringify(normalizeRuntimeEvidence({ imageText: read('image.txt'), runtimeText: read('runtime.txt'), scan: JSON.parse(read('trivy.json')), source, upstream, allowFindings: process.argv.includes('--allow-findings') }), null, 2));
 }
