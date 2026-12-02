@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import Database from "better-sqlite3";
 import { BulkLifecycle, ADMISSION_MS } from "../src/bulk-lifecycle.js";
@@ -83,6 +83,17 @@ const capacity = async (n: number) => {
 const nativeStartup = async () => {
   const data = path.join(root, "native-data");
   const binary = path.resolve(import.meta.dirname, "../dist/index.js");
+  // Retired offline commands must never enter normal startup or create the data directory.
+  for (const command of ["--receipt-recovery-check", "--receipt-recovery-prepare", "unsupported"]) {
+    const result = spawnSync(process.execPath, [binary, command], {
+      env: { ...env, DATA_DIR: data }, encoding: "utf8", timeout: 5000, killSignal: "SIGKILL",
+    });
+    assert.equal(fs.existsSync(data), false, "Unsupported command touched the data directory");
+    assert.ifError(result.error);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Unsupported server command/);
+  }
+  console.log("RECEIPT_UNSUPPORTED_ARGUMENTS " + JSON.stringify({ retiredCommandsRefused: true, unknownArgumentRefused: true, dataDirectoryUntouched: true }));
   const desktopToken = randomUUID() + randomUUID();
   const boot = async (desktop: boolean, crash: boolean, verify: (url: string) => Promise<void>) => {
     const child = spawn(process.execPath, [binary], {
