@@ -52,9 +52,11 @@ token is read-only." }` (the message is in your interface language):
 | 403 | `token_not_allowed` | Tokens can't make this request (see above). |
 | 403 | `token_read_only` | Writing with a read-only token. |
 | 404 | `not_found` | It doesn't exist, or the token can't reach it (they are not told apart). |
+| 409 | Conflict | Stale guard, conflicting identity or closed bulk admission (see route contract). |
+| 423 | Locked | Native structure/host lock prevents the write. |
 | 429 | `too_many_requests` | More than 300 requests in a minute with this token (`API_RATE_LIMIT` on the server changes it). |
 
-Ids are UUIDs. Dates are ISO 8601.
+Ids are UUIDs except opaque server-issued bulk operation identities. Dates are ISO 8601. The native [token allowlist](../apps/server/src/api-tokens.ts) and route schemas are authoritative for access and parameters; not every internal browser route is exposed to API tokens.
 
 ## Spaces and pages
 
@@ -74,6 +76,7 @@ Ids are UUIDs. Dates are ISO 8601.
 | `GET /api/pages/all` | Every page and database you can read, with its space, `path`, author and dates. |
 | `GET /api/pages/graph` | The same pages as `nodes`, and `links` between them: `child` (a subpage) or `link` (a link or mention in the content). |
 | `GET /api/pages/:id/history` | Its versions; `GET /api/pages/:id/history/:versionId` reads one. |
+| `POST /api/pages/:id/history/:versionId/restore` | Restores an authorized version. |
 | `GET /api/inbox` | Your inbox (`pageId`, made on first use in your personal space) and the notes still in it (`items`, newest first). |
 | `POST /api/inbox` | Needs a token that reaches your personal space, like the request above. Drops a note in it: `{ "text", "title"?, "url"? }`. Without a title, the first line of the text is the title. Notes are subpages of the inbox: file one by moving it. |
 | `GET /api/pages/templates` | Page templates; `POST /api/pages/:id/apply-template` with `{ "templateId" }` fills an empty page from one. |
@@ -90,6 +93,15 @@ Pages and database rows have content. It is read and written as **Markdown**, or
 | `GET /api/pages/:id/content` | `{ "id", "title", "markdown", "content" }`. Includes what people are typing right now. |
 | `PUT /api/pages/:id/content` | Replaces the content: `{ "markdown": "…" }` or `{ "content": { "type": "doc", … } }`. The previous content stays in the page's history. |
 | `POST /api/pages/:id/content` | Adds at the end of the page, same body. |
+| `GET /api/pages/:id/linked-database-views` | Read authorized linked blocks, local views and content revision without initializing views. |
+| `POST /api/pages/:id/linked-database-views` | Insert a linked database block and initial tab: databaseId, linkId, optional name/type/config/placement. |
+| `POST /api/pages/:id/linked-database-views/tabs` | Add a tab: databaseId, linkId, requestId, name, type, optional config. |
+| `PATCH /api/pages/:id/linked-database-views/tabs` | Patch one tab: databaseId, linkId, viewId, optional name/type/config. |
+| `GET /api/pages/:id/dashboard-widgets` | Discover authorized physical native database-backed widgets, including legacy paths and page revision. |
+| `POST /api/pages/:id/dashboard-widgets` | Insert a typed widget: blockId, expectedRevision, config, optional placement. |
+| `PATCH /api/pages/:id/dashboard-widgets` | Patch one typed widget: blockId, expectedRevision, partial config, optional legacyPath for explicit adoption. |
+| `GET /api/pages/:id/dashboard-layout` | Read authorized physical structural descriptors and canonical page revision without mutation. |
+| `POST /api/pages/:id/dashboard-layout` | Create a native column group: blockId, columnIds (2–3 UUIDs), expectedRevision, optional widths and root placement. |
 
 Changes show at once to people who have the page open.
 
@@ -109,9 +121,13 @@ written out as their content, or as "No access to this content" when you can't r
 
 | Request | What it does |
 | --- | --- |
-| `POST /api/pages/:id/synced-blocks` | Makes a synced block in the page: `{ "content"?: [ …blocks ] }` (an empty line when missing). Answers `{ "id" }`; add `{ "type": "syncedBlock", "attrs": { "sourceId": id } }` to the content of the pages that show it. |
-| `GET /api/synced-blocks/:id` | `{ "block": { "id", "host", "role", "locked", "content", "pages" } }`: where it lives, its content and the pages (you can read) that show it. 404 without access. |
-| `GET /api/synced-blocks?q=` | Synced blocks you can read whose text or page title matches, latest first: `{ "blocks": [{ "id", "host", "preview", "updatedAt" }] }`. |
+| `POST /api/pages/:id/synced-blocks` (native session) | Makes a synced block in the page: `{ "content"?: [ …blocks ] }` (an empty line when missing). Answers `{ "id" }`; add `{ "type": "syncedBlock", "attrs": { "sourceId": id } }` to the content of the pages that show it. |
+| `GET /api/synced-blocks/:id` (native session) | `{ "block": { "id", "host", "role", "locked", "content", "pages" } }`: where it lives, its content and the pages (you can read) that show it. 404 without access. |
+| `GET /api/synced-blocks?q=` (native session) | Synced blocks you can read whose text or page title matches, latest first: `{ "blocks": [{ "id", "host", "preview", "updatedAt" }] }`. |
+
+### Linked views, widgets and layout
+
+These native routes operate on the physical host page and authorized sources, not arbitrary block JSON or rows. See [linked views](MCP.md#linked-database-views), [widgets](MCP.md#dashboard-widgets) and [layout](MCP.md#dashboard-layout) for exact identities, placement, matching retries, partial settings, role/lock rules and calculated rendering semantics. Insertion uses an unlocked host editor and source viewer; linked-tab editing follows native host/source ownership, widget patches require read access to all old/new sources. Read-only token writes are refused. Invalid input/reference 400, read-only 403, inaccessible 404, stale/conflicting/ambiguous identity or placement 409, locked host 423. Responses describe configuration and addresses, not evaluated chart/progress values or source rows. No relocation, generic block write or source mutation.
 
 ## Databases
 
@@ -130,6 +146,20 @@ A database is a page of kind `database`; its rows are pages of kind `row`, with 
 | `POST /api/databases/:id/rows/:rowId/move` | Changes the manual order of the rows: `{ "after": rowId \| null }` (`null`: first). Views without a sort show this order. |
 | `POST /api/databases/:id/rows/delete` | Moves rows to the trash: `{ "ids": [ … ] }`. |
 | `POST /api/databases/:id/properties` | Adds a column: `{ "name", "type", "config" }`. `PATCH`/`DELETE …/properties/:propId` change or remove one. |
+| `GET /api/databases?includeBulkContract=true` | Fresh authorized database list and bulk capability (no-store). |
+| `POST /api/databases/:id/bulk-operation-ids` | Issues nonrenewable operation IDs for new bulk writes; no reservation. |
+| `GET /api/databases/:id/bulk-receipt-capacity` | Advisory caller/database receipt counts; database viewer required. |
+| `GET /api/databases/:id/rows/:rowId` | Exact row read, including individually shared rows; opt-in file membership and revision. |
+| `PATCH /api/databases/:id/properties/:propId` | Changes native property settings. |
+| `DELETE /api/databases/:id/properties/:propId` | Removes a property (REST; not exposed by MCP). |
+| `PUT /api/databases/:id/structure` | Enables/disables native subitems or dependencies. |
+| `POST /api/databases/:id/templates` | Creates an empty row template. |
+| `PUT /api/databases/:id/default-template` | Sets/clears the default row template. |
+| `POST /api/databases/:id/views` | Creates a native view. |
+| `PATCH /api/databases/:id/views/:viewId` | Updates native view settings. |
+| `DELETE /api/databases/:id/views/:viewId` | Removes a native view (REST only). |
+| `GET /api/databases/:id/export` | Exports authorized database/view rows. |
+| `POST /api/databases/:id/import` | Imports CSV under native editor/structure validation. |
 
 ### Cell values
 
@@ -190,7 +220,13 @@ Operators, by column type:
 | relation only | `contains_id`, `not_contains_id` | exact native target row UUID |
 | all | `is_empty`, `is_not_empty` | none |
 
-### Downstream file property readback
+#### Exact relation membership
+
+Use `contains_id` and `not_contains_id` only on a relation property, with one live target row UUID from its configured database. The target need not already occur in the relation. Negative membership includes empty relations. The legacy title/filename operators remain unchanged. A missing, malformed, deleted, wrong-database or inaccessible reference fails the entire query, including OR branches and pagination, rather than becoming an empty or unrestricted result. Saved view writes use property IDs; an inaccessible saved identity is projected as `value: null`, not silently removed. Repair or remove the rule explicitly; do not write back a redacted configuration.
+
+Native single-space sync (GET /api/sync/:workspaceId/changes, POST /api/sync/:workspaceId/push and PUT /api/sync/:workspaceId/attachments/:id) requires explicit peer support (`relationIdentityFilters=1` on pull, echoed as `true`, and `relationIdentityFilters: true` on push). The source, linked host (when applicable) and target must be authorized within the replicated space. An incompatible or unavailable identity view rejects its affected batch without advancing the cursor or transmitting a redacted canonical view. Legacy-only batches keep their existing contract. This can block a replica until the reference is repaired or the peer upgraded; it does not retroactively revoke previously downloaded offline data.
+
+### File property readback
 
 `POST /api/databases/:id/query` accepts optional `includeFileProperties: true`.
 For each authorized returned row it adds `fileProperties`, keyed by native
@@ -206,46 +242,20 @@ viewer permission on the row, not necessarily its database. It accepts optional
 query parameters `includeFileProperties=true` and `includeRowRevision=true`
 to add the same file projection and the existing opaque guarded-update revision
 (the latter for actual rows, not templates). Both use the original scoped
-bearer and native permissions. See the [MCP reference](MCP.md#downstream-lossless-file-property-readback).
-No schema migration is required.
+bearer and native permissions. See [MCP file handling](MCP.md#file-properties-and-attachments).
 
-### Downstream bulk row receipts
+### Bulk row receipts
 
-The two MCP bulk tools call existing `POST /api/databases/:id/rows` and
-`PATCH /api/databases/:id/rows/:rowId` once per attempted item with the original bearer.
-Their narrow opt-in body adds `bulkOperation: { operationId, expectedRevision?, conflictPolicy? }`.
-It is token-only and subject to the same native scopes, roles, locks and request limiter. Create accepts only
-values and optional Markdown; update accepts only values and the guard. Opted-in responses carry a compact
-`bulkReceipt` (and `row.id` when authorized); default REST responses remain unchanged.
-`POST /api/databases/:id/query` accepts optional `includeRowRevision: true`, with per-row opaque revision.
-See [MCP contract](MCP.md#downstream-bounded-bulk-row-operations) for recovery, limits and authorization.
+Existing POST rows and PATCH row routes accept token-only `bulkOperation: {operationId, expectedRevision?, conflictPolicy?}`; create accepts values and optional Markdown, update only values/guard. Each attempted item is one native authenticated request, including replay. Native scope, roles, locks and limiter apply. Opt-in responses carry compact bulkReceipt (and row.id when authorized); defaults remain unchanged. Query and exact row read may return opaque revision. See [MCP bulk behavior](MCP.md#bulk-rows-and-receipts) for discovery, guards, statuses, bounds and retry.
 
-V2 positive discovery: `GET /api/databases?includeBulkContract=true` returns the unchanged authorized database
-array plus the typed bulkContract object documented in MCP.md, with Cache-Control no-store. No conditional or
-cached capability authorization. `POST /api/databases/:id/bulk-operation-ids` accepts strictly bounded
-`{targets:[{kind:"create"}|{kind:"update",rowId}]}` and returns ordered nonrenewable IDs, version and advisory
-expiresInMs. Write token and current native database/row editor required; no row/reservation created.
-Both existing bulk write routes accept canonical V2 IDs or normalized retained UUIDs. Absent legacy, retired,
-wrong-scope/invalid ID or closed admission => typed 409; malformed encoding => 400. Existing receipts retain
-the native authorization, digest and result contract.
+Fresh `GET /api/databases?includeBulkContract=true` returns the authorized list plus bulkContract, Cache-Control no-store. POST bulk-operation-ids takes bounded `{targets:[{kind:"create"},{kind:"update",rowId}]}`, returns ordered nonrenewable IDs/version/advisory expiresInMs and requires write token plus current native database/row editor. No row/reservation is created. Writes accept canonical V2 IDs or normalized retained legacy UUIDs only. Absent legacy, retired, wrong-scope/invalid ID or closed admission => typed 409; malformed encoding => 400. Never use a fresh UUID in V2.
 
-`GET /api/databases/:id/bulk-receipt-capacity` returns only the caller's principal/database counts with current
-database viewer access (no expansion for row-only shares). Counts and available are advisory scoped estimates;
-the instance cap may also refuse admission. Native administrative session only (no API/OAuth tokens):
-`GET /api/admin/bulk-receipts` returns aggregate instance counts; `POST /api/admin/bulk-receipts/compact`
-with `{confirm:true}` executes at most one audited 250-row batch when explicitly enabled;
-`POST /api/admin/bulk-receipts/close-unknown` accepts one exact user/database/operation reference, reason
-(outcome_unverifiable or partial_effects_reconciled), bounded evidenceRef, acknowledgeUnknownEffects:true
-and priorExecutorStopped:true. Requires current native editor access to relevant evidence and a prior stopped
-boot; no automatic closure, no row mutation or external effect, no admin MCP tool.
+The capacity endpoint exposes only caller/database counts and advisory available, not instance occupation. Native **administrative session only**, not API/OAuth tokens or MCP:
+- `GET /api/admin/bulk-receipts`: aggregate counts.
+- `POST /api/admin/bulk-receipts/compact`: confirm:true, at most one audited 250-row batch when explicitly enabled.
+- `POST /api/admin/bulk-receipts/close-unknown`: exact user/database/operation reference, reason (outcome_unverifiable or partial_effects_reconciled), bounded evidenceRef, acknowledgeUnknownEffects:true, priorExecutorStopped:true; requires current native editor access to relevant evidence and prior stopped boot. No automatic closure, row mutation or external effect.
 
-Migrations 0051 and 0052 are additive. Existing UUID receipts survive, and their terminal retention starts
-conservatively at migration initialization. **New absent UUIDs are refused irreversibly after transition.**
-Back up SQLite and attachments consistently; no independent receipt import/pruning. Do not start an old
-admission-capable binary after cutover, even after restoring an older snapshot; block all old bulk mutation paths.
-See [receipt lifecycle and recovery](downstream/RECEIPT-LIFECYCLE.md) for the mandatory external launch
-record, offline hold, conservative restore retention and qualified integration procedure. No restore or cutover
-authority follows from this contract.
+Additive migrations 0051/0052 preserve legacy receipts. New absent UUIDs are irreversibly refused after transition. See [receipt lifecycle](downstream/RECEIPT-LIFECYCLE.md) for capacity, retention, unknown closure, launch/recovery, backup and rollback restrictions. No operation authority follows from documentation.
 
 ## Files
 
@@ -326,11 +336,11 @@ Filters, as more parameters (each optional; with filters and no `q`, the most re
 | ------------- | --------------------------------------------------------------------- |
 | `workspaceId` | pages of this space                                                   |
 | `kind`        | `page`, `database`, `row` (database rows) or `file` (attached files)   |
-| `databaseId`  | rows of this database (`GET /api/search/databases` lists them)        |
+| `databaseId`  | rows of this database (use the authorized database list)        |
 | `authorId`    | pages created (files: added) by this person                           |
 | `editedSince` | pages changed since a number of days (`7d`) or a date (`2026-01-31`)  |
 
-Saved searches, the user's own: `GET /api/search/saved`, `POST /api/search/saved` with
+Saved searches (native session), the user's own: `GET /api/search/saved`, `POST /api/search/saved` with
 `{ "name", "query", "filters": { …the parameters above } }` (the same name replaces it), `PATCH` and `DELETE
 /api/search/saved/:id`.
 
@@ -370,42 +380,3 @@ res = requests.post(f"{API}/databases/{db}/query", headers=headers, json={
 for row in res.json()["rows"]:
     print(row["title"])
 ```
-
-## Downstream linked dashboard block API
-
-| Route | Contract |
-| --- | --- |
-| `GET /api/pages/:id/linked-database-views` | Read authorized linked blocks, local views and content revision without initializing views. |
-| `POST /api/pages/:id/linked-database-views` | Insert a linked database block and initial tab: databaseId, linkId, optional name/type/config/placement. |
-| `POST /api/pages/:id/linked-database-views/tabs` | Add a tab: databaseId, linkId, requestId, name, type, optional config. |
-| `PATCH /api/pages/:id/linked-database-views/tabs` | Patch one tab: databaseId, linkId, viewId, optional name/type/config. |
-
-Use the [MCP reference](MCP.md#downstream-linked-database-views) for identity, placement, retry and permission rules. These narrow routes use native token/space authorization and preserve source ownership. Conflicting or stale placement and identity return 409; invalid settings return 400, insufficient access 404, read-only writes 403 and a locked host 423. Responses contain configuration, not row data.
-
-## Downstream native dashboard widget API
-
-| Route | Contract |
-| --- | --- |
-| `GET /api/pages/:id/dashboard-widgets` | Discover authorized physical native database-backed widgets, including legacy paths and page revision. |
-| `POST /api/pages/:id/dashboard-widgets` | Insert a typed widget: blockId, expectedRevision, config, optional placement. |
-| `PATCH /api/pages/:id/dashboard-widgets` | Patch one typed widget: blockId, expectedRevision, partial config, optional legacyPath for explicit adoption. |
-
-See the [MCP reference](MCP.md#downstream-database-backed-dashboard-widgets) for the closed six-kind schema, native defaults, supported references, and retry rules. Creation/update returns the addressed block with its path and configuration. No generic block write, row mutation or calendar-feed management. The same original bearer, source/host roles, scope and host lock rules apply. Errors: invalid configuration/reference 400, read-only write 403, missing/inaccessible source or host 404, stale revision or ambiguous identity 409, locked host 423.
-
-Chart configurations accept the eligible native calculated properties described in the MCP reference. The optional `progressBar.calculation` object selects one property and an explicit ratio/percent unit; it is mutually exclusive with a non-null checkbox property. An explicit null clears the calculation, with omission preserving existing patch semantics. Readback describes configuration, not evaluated chart or progress values. Runtime visuals consume authorized native database snapshots; unavailable calculation results never become a valid numeric zero.
-
-
-## Downstream native dashboard layout API
-
-| Method and path | Behavior |
-| --- | --- |
-| `GET /api/pages/:id/dashboard-layout` | Read authorized physical structural descriptors and canonical page revision without mutation. |
-| `POST /api/pages/:id/dashboard-layout` | Create a native column group: blockId, columnIds (2–3 UUIDs), expectedRevision, optional widths and root placement. |
-
-Existing linked-view and dashboard-widget POST routes accept optional placement.parentColumnId with a fresh revision and one direct-child index or authorized anchor. See [MCP layout contract](MCP.md#downstream-native-dashboard-layout). Host editor role and unlocked host required for insertion, source viewer permission for database-backed components. Read-only token writes are refused. Invalid input is 400, inaccessible resources 404, stale or ambiguous placement 409, locked host 423. No generic block write, relocation or source mutation.
-
-### Exact relation membership
-
-Use `contains_id` and `not_contains_id` only on a relation property, with one live target row UUID from its configured database. The target need not already occur in the relation. Negative membership includes empty relations. The legacy title/filename operators remain unchanged. A missing, malformed, deleted, wrong-database or inaccessible reference fails the entire query, including OR branches and pagination, rather than becoming an empty or unrestricted result. Saved view writes use property IDs; an inaccessible saved identity is projected as `value: null`, not silently removed. Repair or remove the rule explicitly; do not write back a redacted configuration.
-
-Native single-space sync requires explicit peer support (`relationIdentityFilters=1` on pull, echoed as `true`, and `relationIdentityFilters: true` on push). The source, linked host (when applicable) and target must be authorized within the replicated space. An incompatible or unavailable identity view rejects its affected batch without advancing the cursor or transmitting a redacted canonical view. Legacy-only batches keep their existing contract. This can block a replica until the reference is repaired or the peer upgraded; it does not retroactively revoke previously downloaded offline data.
