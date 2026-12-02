@@ -12,9 +12,9 @@ import { linkedCreate, linkedAdd, linkedUpdate } from "./linked-view-contract.js
 import { widgetCreate, widgetUpdate } from "./dashboard-widget-contract.js";
 
 import { columnGroupCreate } from "./dashboard-layout-contract.js";
-import { bulkId, bulkCreateItem, bulkUpdateItem, conflictPolicy, bytes, itemLimitError, BULK_BUDGET_MS, MAX_BULK_BYTES, MAX_BULK_ROWS, type BulkResult } from "./bulk-row-contract.js";
+import { bulkId, bulkCreateItem, bulkUpdateItem, conflictPolicy, bytes, itemLimitError, issuanceTargets, normalizeOperationId, identityStop, nonRetryableTail, BULK_BUDGET_MS, MAX_BULK_BYTES, MAX_BULK_ROWS, type BulkResult } from "./bulk-row-contract.js";
 
-const VERSION = "1.2.0";
+const VERSION = "1.3.0";
 
 const INSTRUCTIONS = `Nootion is a self-hosted notes and databases app, like Notion. Content is organised in spaces; a space holds a tree of pages.
 A page can be a plain page, a database (a table whose rows are pages with cell values) or a database row.
@@ -370,9 +370,10 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     },
   );
 
-  tool("list_databases", { title: "List databases", description: "The databases this connection can read.", inputSchema: {}, annotations: read }, async () =>
-    json((await call<{ databases: unknown[] }>("GET", "/databases")).databases),
-  );
+  tool("list_databases", { title: "List databases", description: "The databases this connection can read. Opt in to fresh bulk contract discovery before each bulk workload or resume.", inputSchema: { includeBulkContract: z.boolean().optional() }, annotations: read }, async ({ includeBulkContract }) => {
+    const answer = await call<{ databases: unknown[]; bulkContract?: unknown }>("GET", "/databases" + (includeBulkContract ? "?includeBulkContract=true" : ""));
+    return json(includeBulkContract ? answer : answer.databases);
+  });
 
   tool(
     "get_database",
@@ -906,7 +907,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     const rowIds = new Set<string>();
     const policy = args.conflictPolicy ?? "require_revision";
     for (const item of args.items) {
-      const key = item.operationId.toLowerCase();
+      const key = normalizeOperationId(item.operationId);
       if (keys.has(key)) throw new ApiError("Duplicate operationId; no rows attempted.");
       keys.add(key);
       if ("rowId" in item) {
@@ -925,7 +926,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
       if (!stop && (shouldStop() || signal?.aborted || performance.now() - started >= BULK_BUDGET_MS)) stop = "budget_or_disconnect";
       let result: BulkResult;
       if (stop) {
-        result = { status: "not_attempted", code: stop, retryable: true };
+        result = { status: "not_attempted", code: stop, retryable: !nonRetryableTail(stop) };
       } else {
         const path = "/databases/" + encodeURIComponent(args.databaseId) + "/rows";
         const operation = { operationId: item.operationId, ...("rowId" in item ? { conflictPolicy: policy, ...(item.expectedRevision ? { expectedRevision: item.expectedRevision } : {}) } : {}) };
@@ -937,6 +938,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
           );
           result = answer.bulkReceipt ?? { status: "indeterminate", code: "missing_receipt" };
           if (result.status === "indeterminate") stop = "previous_indeterminate";
+          else if (identityStop(result.code)) { stop = identityStop(result.code); result.retryable = false; }
         } catch (error) {
           if (error instanceof ApiError && error.status !== undefined && error.status < 500) {
             const code = error.code && /^[a-z0-9_]{1,64}$/.test(error.code) ? error.code : "native_rejection";
@@ -946,6 +948,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
             } else {
               result = { status: error.status === 409 ? "conflict" : "rejected", code };
               if (error.status === 401) stop = "authentication_required";
+              else if (identityStop(code)) { stop = identityStop(code); result.retryable = false; }
             }
           } else {
             result = { status: "indeterminate", code: "native_outcome_unknown" };
@@ -960,16 +963,23 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     return json({ databaseId: args.databaseId, results, summary });
   }
 
+  tool("issue_bulk_operation_ids", {
+    title: "Issue bounded bulk operation identities",
+    description: "Issue 1–30 nonrenewable V2 identities for newly intended operations after fresh list_databases(includeBulkContract=true) discovery. Persist the exact identity and request before dispatch. Never issue a replacement for an uncertain previous mutation.",
+    inputSchema: { databaseId: bulkId, targets: issuanceTargets },
+    annotations: write,
+  }, async ({ databaseId, targets }) => json(await call("POST", "/databases/" + encodeURIComponent(databaseId) + "/bulk-operation-ids", { targets })), true);
+
   tool("add_database_rows", {
     title: "Add database rows (bounded bulk)",
-    description: "Create 1–30 rows in one database. Generate a distinct UUID operationId per item and retain it across retries. Sequential partial success; never blindly repeat indeterminate items. Values use native property IDs or names. Optional Markdown; bounded payload.",
+    description: "Create 1–30 rows in one database. Obtain V2 operationIds from issue_bulk_operation_ids and retain them across retries; legacy UUIDs are replay-only. Sequential partial success; never blindly repeat indeterminate items. Values use native property IDs or names. Optional Markdown; bounded payload.",
     inputSchema: { databaseId: bulkId, items: z.array(bulkCreateItem).min(1).max(MAX_BULK_ROWS) },
     annotations: write,
   }, async (args, signal) => bulkRows(args, "create", signal), true);
 
   tool("update_database_rows", {
     title: "Update database rows (bounded bulk)",
-    description: "Patch 1–30 existing rows in one database. Default requires each expectedRevision from query_database(includeRowRevision=true); use unconditional_patch explicitly only when intended. Reuse operation UUIDs for retries, do not overwrite concurrent state blindly.",
+    description: "Patch 1–30 existing rows in one database. Default requires each expectedRevision from query_database(includeRowRevision=true); use unconditional_patch explicitly only when intended. Use server-issued V2 identities for new intents and reuse exact identities for retries; legacy UUIDs are replay-only.",
     inputSchema: { databaseId: bulkId, items: z.array(bulkUpdateItem).min(1).max(MAX_BULK_ROWS), conflictPolicy: conflictPolicy.optional() },
     annotations: write,
   }, async (args, signal) => bulkRows(args, "update", signal), true);

@@ -7,10 +7,27 @@ import { fileStore } from "./files.js";
 import { purgeOrphanViews } from "./databases.js";
 import { loadConfig } from "./config.js";
 import { openDb } from "./db/index.js";
+import { BulkLifecycle } from "./bulk-lifecycle.js";
+import { acquireReceiptLaunch, inspectReceiptRecovery, prepareReceiptRecovery } from "./receipt-launch.js";
 
 const config = loadConfig();
-const db = openDb(path.join(config.dataDir, "nootion.db"));
-const app = await buildApp({ db, config, logger: true });
+const filename = path.join(config.dataDir, "nootion.db");
+const command = process.argv[2];
+if (command !== undefined) {
+  if (process.argv.length !== 3 || !["--receipt-recovery-check", "--receipt-recovery-prepare"].includes(command)) throw new Error("Unsupported server command");
+  const hold = acquireReceiptLaunch(config.dataDir, process.env.NOOTION_RECEIPT_LAUNCH_STATE, "hold");
+  try {
+    const result = command === "--receipt-recovery-check" ? inspectReceiptRecovery(filename)
+      : prepareReceiptRecovery(filename, config.bulkRetentionDays ?? 90, hold.record.retentionFloorMs);
+    console.log(JSON.stringify(result));
+  } finally { hold.release(); }
+  process.exit(0);
+}
+const launch = acquireReceiptLaunch(config.dataDir, process.env.NOOTION_RECEIPT_LAUNCH_STATE, "normal");
+if (config.bulkMaintenance && !launch.record.maintenanceAllowed) throw new Error("Receipt maintenance is not authorized by the external launch record");
+const db = openDb(filename);
+const lifecycle = new BulkLifecycle(db, config.bulkRetentionDays, config.bulkMaintenance === true && launch.record.maintenanceAllowed, undefined, launch.record.retentionFloorMs);
+const app = await buildApp({ db, config, logger: true, bulkLifecycle: lifecycle });
 
 // A bucket that can't be reached is said at once, rather than at the first upload.
 const files = fileStore(config.dataDir);
@@ -32,9 +49,15 @@ setInterval(() => {
   purgeOldAuditEvents(db);
 }, 60 * 60 * 1000).unref();
 
+let stopping = false;
 const shutdown = async () => {
+  if (stopping) return;
+  stopping = true;
+  lifecycle.stopAdmission();
   await app.close();
+  lifecycle.close();
   db.$client.close();
+  launch.release();
   process.exit(0);
 };
 process.on("SIGTERM", shutdown);

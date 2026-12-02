@@ -6,9 +6,7 @@ import { bulkRowReceipts, pages } from "./db/schema.js";
 import { HttpError, notFound } from "./http.js";
 import type { BulkResult } from "./bulk-row-contract.js";
 
-// No time-based eviction: dropping a key could authorize another creation after a lost response.
-const MAX_RECEIPTS = 100_000;
-const MAX_RECEIPTS_PER_PRINCIPAL_DATABASE = 10_000;
+import { type BulkLifecycle, RECEIPT_LIMIT, SCOPED_RECEIPT_LIMIT } from "./bulk-lifecycle.js";
 
 type Receipt = typeof bulkRowReceipts.$inferSelect;
 export type ReceiptKey = Pick<Receipt, "userId" | "databaseId" | "operationId">;
@@ -35,17 +33,18 @@ export function findReceipt(db: DbLike, key: ReceiptKey): Receipt | undefined {
 }
 
 /** Durable reservation before any native side effect. A unique key and immediate transaction exclude racing writers. */
-export function reserveReceipt(db: Db, input: Reservation): { fresh: boolean; receipt: Receipt } {
+export function reserveReceipt(db: Db, input: Reservation, lifecycle: BulkLifecycle): { fresh: boolean; receipt: Receipt } {
   return db.transaction(tx => {
     const prior = findReceipt(tx, input);
     if (prior) return { fresh: false, receipt: prior };
+    const provenance = lifecycle.admit(tx, input, input.kind === "create" ? { kind: "create" } : { kind: "update", rowId: input.rowId });
     const total = tx.select({ n: sql<number>`count(*)` }).from(bulkRowReceipts).get()!.n;
     const scoped = tx.select({ n: sql<number>`count(*)` }).from(bulkRowReceipts)
       .where(and(eq(bulkRowReceipts.userId, input.userId), eq(bulkRowReceipts.databaseId, input.databaseId))).get()!.n;
-    if (total >= MAX_RECEIPTS || scoped >= MAX_RECEIPTS_PER_PRINCIPAL_DATABASE) {
+    if (total >= RECEIPT_LIMIT || scoped >= SCOPED_RECEIPT_LIMIT) {
       throw new HttpError(409, "receipt_capacity", "Bulk receipt capacity reached; existing operation keys are retained.");
     }
-    tx.insert(bulkRowReceipts).values({ ...input, phase: "reserved" }).run();
+    tx.insert(bulkRowReceipts).values({ ...input, ...provenance, phase: "reserved" }).run();
     return { fresh: true, receipt: findReceipt(tx, input)! };
   }, { behavior: "immediate" });
 }
@@ -54,12 +53,12 @@ export function markCore(db: DbLike, key: ReceiptKey) {
   db.update(bulkRowReceipts).set({ phase: "core" }).where(where(key)).run();
 }
 
-export function markConflict(db: DbLike, key: ReceiptKey) {
-  db.update(bulkRowReceipts).set({ phase: "conflict" }).where(where(key)).run();
+export function markConflict(db: DbLike, key: ReceiptKey, lifecycle: BulkLifecycle) {
+  lifecycle.resolve(db, key, "conflict");
 }
 
-export function completeReceipt(db: DbLike, key: ReceiptKey, historicalRevision: string) {
-  db.update(bulkRowReceipts).set({ phase: "committed", historicalRevision }).where(where(key)).run();
+export function completeReceipt(db: DbLike, key: ReceiptKey, historicalRevision: string, lifecycle: BulkLifecycle) {
+  lifecycle.resolve(db, key, "committed", historicalRevision);
 }
 
 /** Stored editable state, not a millisecond timestamp or a calculated/display projection. */
@@ -81,5 +80,6 @@ export function priorResult(receipt: Receipt, expectedDigest: string, visibleRow
     if (!visibleRow) throw notFound();
     return { status: "replayed", rowId: receipt.rowId, historicalRevision: receipt.historicalRevision! };
   }
+  if (receipt.phase === "closed_unknown") return { status: "indeterminate", code: "operation_reconciled_unknown", retryable: false, ...(visibleRow ? { rowId: receipt.rowId } : {}) };
   return { status: "indeterminate", code: "operation_incomplete", ...(visibleRow ? { rowId: receipt.rowId } : {}) };
 }

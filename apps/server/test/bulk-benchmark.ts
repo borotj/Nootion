@@ -76,6 +76,7 @@ async function trial(n: number, mode: Mode, creationOnly = false): Promise<Sampl
   try {
     let sourceId = "", referenceId = "", referenceRowId = "", titleId = "", linkId = "", twinName = "";
     const setup = await phase(async () => {
+      if (mode !== "unit") expect((await invoke("list_databases", { includeBulkContract: true })).bulkContract.admissionMode).toBe("v2_only");
       const source = await invoke("create_database", { spaceId, title: "Synthetic source", columns: [{ name: "Score", type: "number" }] }, 6);
       const ref = await invoke("create_database", { spaceId, title: "Synthetic reference", columns: [{ name: "Weight", type: "number" }] }, 6);
       sourceId = source.id; referenceId = ref.id;
@@ -91,7 +92,7 @@ async function trial(n: number, mode: Mode, creationOnly = false): Promise<Sampl
       await invoke("create_database_property", { databaseId: sourceId, name: "Weight total", type: "rollup", config: { relationPropertyId: linkId, targetPropertyId: weightId, rollupFunction: "sum" } }, 5);
       await invoke("create_database_property", { databaseId: sourceId, name: "Double", type: "formula", config: { expression: 'prop("Score") * 2' } }, 5);
     });
-    const creationItems = Array.from({ length: n }, (_, i) => ({ operationId: randomUUID(), values: { [titleId]: "Synthetic " + i, Score: i + 1, [linkId]: [referenceRowId] } }));
+    const creationItems = Array.from({ length: n }, (_, i) => ({ operationId: randomUUID() as string, values: { [titleId]: "Synthetic " + i, Score: i + 1, [linkId]: [referenceRowId] } }));
     const ids: string[] = [];
     const create = await phase(async () => {
       if (mode === "unit") {
@@ -99,6 +100,8 @@ async function trial(n: number, mode: Mode, creationOnly = false): Promise<Sampl
       } else {
         for (let i = 0; i < n; i += 30) {
           const items = creationItems.slice(i, i + 30);
+          const issued = await invoke("issue_bulk_operation_ids", { databaseId: sourceId, targets: items.map(() => ({ kind: "create" })) });
+          items.forEach((entry, index) => { entry.operationId = issued.operationIds[index]; });
           const result = await invoke("add_database_rows", { databaseId: sourceId, items }, items.length);
           expect(result.results.every((r: { status: string }) => r.status === "committed")).toBe(true);
           ids.push(...result.results.map((r: { rowId: string }) => r.rowId));
@@ -135,7 +138,7 @@ async function trial(n: number, mode: Mode, creationOnly = false): Promise<Sampl
       if (creationOnly) return;
       const byId = new Map(initial.map(r => [r.id, r]));
       const updates = ids.map((rowId, i) => ({
-        operationId: randomUUID(), rowId, values: { Score: i + 101, ...(i % 2 ? { [linkId]: null } : {}) },
+        operationId: randomUUID() as string, rowId, values: { Score: i + 101, ...(i % 2 ? { [linkId]: null } : {}) },
         ...(mode === "guarded" ? { expectedRevision: byId.get(rowId)!.revision } : {}),
       }));
       if (mode === "unit") {
@@ -143,6 +146,8 @@ async function trial(n: number, mode: Mode, creationOnly = false): Promise<Sampl
       } else {
         for (let i = 0; i < n; i += 30) {
           const items = updates.slice(i, i + 30);
+          const issued = await invoke("issue_bulk_operation_ids", { databaseId: sourceId, targets: items.map(entry => ({ kind: "update", rowId: entry.rowId })) });
+          items.forEach((entry, index) => { entry.operationId = issued.operationIds[index]; });
           const result = await invoke("update_database_rows", { databaseId: sourceId, items, ...(mode === "bulk" ? { conflictPolicy: "unconditional_patch" } : {}) }, items.length);
           expect(result.results.every((r: { status: string }) => r.status === "committed")).toBe(true);
         }

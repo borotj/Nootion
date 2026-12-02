@@ -1019,9 +1019,25 @@ export const bulkRowReceipts = sqliteTable(
     kind: text("kind", { enum: ["create", "update"] }).notNull(),
     rowId: text("row_id").notNull(),
     digest: text("digest").notNull(),
-    phase: text("phase", { enum: ["reserved", "core", "committed", "conflict"] }).notNull(),
+    phase: text("phase", { enum: ["reserved", "core", "committed", "conflict", "closed_unknown"] }).notNull(),
+    identityVersion: integer("identity_version").notNull().default(1),
+    generation: text("generation"),
+    bootId: text("boot_id"),
+    resolvedAt: integer("resolved_at"),
+    deadline: integer("deadline"),
+    policyVersion: integer("policy_version"),
     historicalRevision: text("historical_revision"),
     createdAt: createdAt(),
   },
-  (t) => [primaryKey({ columns: [t.userId, t.databaseId, t.operationId] })],
+  (t) => [primaryKey({ columns: [t.userId, t.databaseId, t.operationId] }), index("bulk_receipts_deadline_idx").on(t.deadline)],
 );
+
+/** A single durable clock/authority record; signing secrets never persist. */
+export const bulkReceiptState = sqliteTable("bulk_receipt_state", {
+  id: integer("id").primaryKey(),
+  watermark: integer("watermark").notNull(),
+  bootId: text("boot_id"),
+  generation: text("generation"),
+  retentionDays: integer("retention_days"),
+  policyVersion: integer("policy_version").notNull(),
+});

@@ -301,7 +301,9 @@ jobs:
           trap 'docker rm -f nootion-smoke >/dev/null 2>&1 || true' EXIT
           docker run -d --name nootion-smoke -p 127.0.0.1::3000 \
             -e APP_SECRET="$(openssl rand -hex 32)" -e APP_URL=http://localhost:3000 \
-            -e DEMO_PAGE=false -e UPDATE_CHECK=false nootion-candidate:tested
+            -e DEMO_PAGE=false -e UPDATE_CHECK=false \
+            -e NOOTION_RECEIPT_LAUNCH_STATE=/tmp/nootion-receipt-launch.json nootion-candidate:tested \
+            /bin/sh -ec 'printf "%s\n" "{\"contractVersion\":2,\"mode\":\"normal\",\"evidenceRef\":\"synthetic-ci\",\"maintenanceAllowed\":false}" > /tmp/nootion-receipt-launch.json; exec node dist/index.js'
           port="$(docker port nootion-smoke 3000/tcp | cut -d: -f2)"
           for attempt in $(seq 1 60); do
             if curl --fail --silent --max-time 3 "http://127.0.0.1:$port/api/health" >/dev/null; then exit 0; fi

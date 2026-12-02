@@ -5,6 +5,7 @@
 //! The app signs its user in without a password: see apps/server/src/routes/desktop.ts.
 
 use std::fs;
+use std::io::{ErrorKind, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -110,6 +111,32 @@ fn for_node(path: &Path) -> PathBuf {
     }
 }
 
+/// The native launcher enrolls only a genuinely new local install.
+/// Existing state (including hold, malformed records and stale locks) is never replaced.
+fn receipt_launch_state(base: &Path, data: &Path) -> Result<PathBuf, String> {
+    let state = base.join("receipt-launch.json");
+    match fs::symlink_metadata(&state) {
+        Ok(_) => return Ok(for_node(&state)),
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Err(e) => return Err(e.to_string()),
+    }
+    let absent = |p: &Path| matches!(fs::symlink_metadata(p), Err(e) if e.kind() == ErrorKind::NotFound);
+    if !absent(&base.join("settings.json"))
+        || !absent(&base.join("receipt-launch.json.lock"))
+        || fs::read_dir(data).map_err(|e| e.to_string())?.next().is_some()
+    {
+        return Err(
+            "receipt_enrollment_required: existing local data or launch state requires explicit enrollment; see docs/DESKTOP.md".into()
+        );
+    }
+    // Exclusive create: a partial write or competing enrollment fails closed; never overwrite.
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&state).map_err(|e| e.to_string())?;
+    file.write_all(br#"{"contractVersion":2,"mode":"normal","evidenceRef":"fresh-desktop-install","maintenanceAllowed":false}"#)
+        .and_then(|_| file.sync_all())
+        .map_err(|e| e.to_string())?;
+    Ok(for_node(&state))
+}
+
 fn user_name() -> String {
     std::env::var("USERNAME").or_else(|_| std::env::var("USER")).unwrap_or_else(|_| "Nootion".into())
 }
@@ -141,6 +168,7 @@ impl Local {
         let base = app.path().app_data_dir().map_err(|e| e.to_string())?.join("local");
         let data = base.join("data");
         fs::create_dir_all(&data).map_err(|e| e.to_string())?;
+        let launch_state = receipt_launch_state(&base, &data)?;
         let settings_path = base.join("settings.json");
         let mut settings = load_settings(&settings_path);
         let port = match settings.port {
@@ -164,6 +192,7 @@ impl Local {
             .env("APP_URL", format!("http://127.0.0.1:{port}"))
             .env("APP_SECRET", &secret)
             .env("DATA_DIR", &data)
+            .env("NOOTION_RECEIPT_LAUNCH_STATE", launch_state)
             .env("WEB_DIR", server.join("web"))
             .env("UPDATE_CHECK", "false")
             .env("NOOTION_VERSION", env!("NOOTION_DESKTOP_VERSION"))
@@ -241,6 +270,39 @@ pub async fn sign_in_url(port: u16, token: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn receipt_enrollment_preserves_native_local_startup_boundary() {
+        let base = std::env::temp_dir().join(format!("nootion-receipt-test-{}", random_hex(8)));
+        let data = base.join("data");
+        let state = base.join("receipt-launch.json");
+        let lock = base.join("receipt-launch.json.lock");
+        fs::create_dir_all(&data).unwrap();
+        fs::write(data.join("nootion.db"), b"synthetic existing data").unwrap();
+        assert!(receipt_launch_state(&base, &data).is_err());
+        assert!(!state.exists());
+        fs::remove_file(data.join("nootion.db")).unwrap();
+        fs::write(base.join("settings.json"), b"{}").unwrap();
+        assert!(receipt_launch_state(&base, &data).is_err());
+        fs::remove_file(base.join("settings.json")).unwrap();
+        fs::create_dir(&lock).unwrap();
+        assert!(receipt_launch_state(&base, &data).is_err());
+        fs::remove_dir(&lock).unwrap();
+        assert_eq!(receipt_launch_state(&base, &data).unwrap(), for_node(&state));
+        let record: serde_json::Value = serde_json::from_slice(&fs::read(&state).unwrap()).unwrap();
+        assert_eq!(record["contractVersion"], 2);
+        assert_eq!(record["mode"], "normal");
+        assert_eq!(record["maintenanceAllowed"], false);
+        fs::write(data.join("nootion.db"), b"synthetic enrolled data").unwrap();
+        fs::write(&state, br#"{"contractVersion":2,"mode":"hold","evidenceRef":"synthetic","maintenanceAllowed":false}"#).unwrap();
+        let held = fs::read(&state).unwrap();
+        assert_eq!(receipt_launch_state(&base, &data).unwrap(), for_node(&state));
+        assert_eq!(fs::read(&state).unwrap(), held);
+        fs::write(&state, b"invalid").unwrap();
+        assert_eq!(receipt_launch_state(&base, &data).unwrap(), for_node(&state));
+        assert_eq!(fs::read(&state).unwrap(), b"invalid");
+        fs::remove_dir_all(&base).unwrap();
+    }
 
     #[test]
     fn settings_round_trip() {

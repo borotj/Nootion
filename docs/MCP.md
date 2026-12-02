@@ -61,7 +61,8 @@ Agents that only know OAuth connect as Claude does above.
 | `search` | Searches titles, content, values of database rows and attached files (PDFs, scans); filters: space, kind, database, author, edited since. |
 | `list_spaces`, `list_pages` | The spaces it can reach, and the tree of pages and databases of one. |
 | `read_page` | A page as Markdown, with its place in the tree; for a database row, its cell values too. |
-| `list_databases`, `get_database` | Databases, and a database's columns, select options and views. |
+| `list_databases`, `get_database` | Databases, and a database's columns, select options and views. Opt in to fresh bulk contract discovery. |
+| `issue_bulk_operation_ids` | Issue bounded, nonrenewable V2 operation identities for newly intended bulk writes. |
 | `get_database_schema` | Property IDs, types, positions and native configuration, without row values (downstream). |
 | `download_attachment` | Reads an authorized attachment as bounded base64 chunks with SHA-256 (downstream). |
 | `upload_attachment` | Uploads bounded base64 file bytes to a page or row (downstream). |
@@ -119,8 +120,24 @@ budget, connection closure, rate limit or uncertain outcome; the active native o
 Each attempted item still makes one native authenticated API request, including receipt replays; the API limiter is
 not bypassed. Native templates and automations can add work; there is no hard wall-clock or downstream side-effect cap.
 
-**Identity and results:** Generate and keep a distinct UUID operationId per intended mutation, including after a lost
-response. A response contains databaseId, ordered results (index, operationId, status, optional rowId,
+**Positive negotiation and identity:** Before each new bulk workload or resume, call
+`list_databases({includeBulkContract: true})` on the actual authenticated connection. Default list output stays
+an array; opted-in output is `{ databases, bulkContract }`. Require exactly
+`{contractVersion:2, admissionMode:"v2_only", legacyReplay:"retained_only", identityFormat:"server_issued_v2", maxItems:30}`
+before fresh dispatch. Missing/unknown/closed capability, stale connector catalogue or a trial mutation is not authorization.
+Refresh on reconnect, schema refresh or mode change. No silent single-row fallback. Existing read-only clients may discover,
+not issue. Database list can be empty for an individually shared row.
+
+For 1–30 newly intended operations call `issue_bulk_operation_ids` with
+`{ databaseId, targets: [{kind:"create"}, {kind:"update",rowId:"<row-id>"}] }` as appropriate.
+It returns ordered `operationIds`, `contractVersion:2` and advisory `expiresInMs`. It creates no row or reservation;
+the server binds each opaque canonical ID to principal/database/kind and exact update target. Persist the exact identity,
+intent and request before dispatch. Never normalize, invent, wrap, renew or re-sign V2 IDs. Admission generations
+last at most 24 running hours, and close earlier on restart. A retained UUID from the previous contract can still
+replay case-insensitively; an absent UUID is permanently refused. Never use a fresh UUID on a V2 deployment.
+Only an independently pinned pre-cutover V1 deployment retains the historical fresh UUID contract.
+
+A response contains databaseId, ordered results (index, operationId, status, optional rowId,
 historicalRevision, code, retryable), and summary counts. Native create assigns a separate row UUID. No whole-batch
 transaction or rollback. The result is a historical receipt, not a current row read.
 
@@ -131,7 +148,7 @@ transaction or rollback. The result is a historical receipt, not a current row r
 | rejected | This attempt made no row mutation (for example invalid value, inaccessible target); correct the input/authorization before retry. A previously confirmed operation may still exist if current access was revoked. |
 | conflict | Reconcile a stale guard or changed request before using a fresh key for a newly intended operation. Capacity refusal requires an explicit maintenance decision, not a new key. Never overwrite blindly. |
 | indeterminate | A reservation exists or the native outcome is unknown. Reuse the same key to check; do not generate a replacement creation key or replay a non-transactional side effect automatically. |
-| not_attempted | No native mutation was started for this entry; retain the same key and retry within the budget/rate limits. |
+| not_attempted | This invocation did not start the item; earlier attempts may exist. Retry the same eligible identity only after rediscovery; never infer that it was never sent before. |
 
 `query_database(includeRowRevision: true)` adds `revision` to authorized rows without altering the default read
 projection; `read_page(includeRowRevision: true)` can obtain the same guard for an exact row. The guard hashes native row identity, stored editable state, lock and schema; comparison and patch share
@@ -146,9 +163,21 @@ only where an independent fresh guard is unavailable; the existing single-row wr
 The durable receipt key is scoped to authenticated user and database, not to an expiring access token. Replays
 recheck current native permissions and relation access; inaccessible, moved or trashed rows cannot be recovered
 through the receipt store. Same key and different request is a conflict after reservation. No title-based deduplication.
-Receipt capacity is 100,000 per instance and 10,000 per user/database, including tombstones. New reservations
-fail closed at capacity, while prior keys remain readable through authorized replay. No silent eviction. This
-is not a queue or distributed transaction coordinator.
+Receipt capacity remains 100,000 per instance and 10,000 per user/database. New reservations fail closed
+at capacity; no new-key workaround. Terminal resolved receipts are retained for 90 credited running days by
+default (configurable prospectively) and may be compacted only after irreversible namespace retirement.
+Pending reserved/core receipts never age out. Retained exact replays keep the original historical semantics.
+An absent retired ID never becomes admissible. It does NOT prove that the intent never executed.
+Explicit administrative closure of an unresolved receipt returns `indeterminate/operation_reconciled_unknown`
+while retained, never a fabricated success.
+
+Absent legacy (`legacy_admission_closed`), inactive/expired (`operation_identity_retired`), invalid
+(`invalid_operation_identity`), closed admission (`bulk_admission_closed`) or explicit recovery gate
+(`recovery_hold`) stop ordered dispatch. These results have `retryable:false`; remaining items are
+`not_attempted` with `previous_identity_refused`, `admission_closed` or `recovery_hold` as applicable.
+Malformed envelopes fail before dispatch. Existing stale-revision conflicts, budget/rate and unknown-outcome
+semantics are unchanged. An offline hold is not a reachable MCP status service; transport loss is unknown.
+This is not a queue or distributed transaction coordinator.
 
 Creation reserves the row ID before template copy. Core row/twin changes and the core receipt marker are transactional;
 default template copying, unique IDs, collaborative Markdown and automations still have native separate boundaries.
@@ -158,12 +187,22 @@ together; an interruption before that boundary may leave a core write without a 
 from backup may remove later receipts; reconcile those operations from authoritative data rather than retrying.
 See [API notes](API.md#downstream-bulk-row-receipts) for migration and rollback constraints.
 
+#### Consumer journal and cooperative recovery
+
+Persist the stable business intent, exact native target, payload, guard, operation identity and a dispatch marker
+before sending. Atomically retain ordered results and historical IDs/revisions. A retry of an active unused ID can
+reserve it: a mutation call is NOT a read-only status check. Reuse an exact retained/eligible identity, never
+replace an uncertain create. A fresh issuance is safe only for a journal-proven never-dispatched intent
+(across all attempts), or a separately reconciled new intent. If no authoritative proof exists, quarantine the intent.
+Use a cooperative single writer and require stop/drain of its predecessor before takeover; a client lock or
+native revision does not fence a delayed remote request. No global exclusion, cross-database atomicity or
+exactly-once external delivery. See [receipt lifecycle and recovery](downstream/RECEIPT-LIFECYCLE.md).
+
 #### Worked example: preserve operation identity when a batch reply is lost
 
 Assume a synthetic database whose native ID is `<database-id>` with a number column named Score.
-Replace the placeholder with the actual ID obtained from database discovery. The UUIDs below are
-illustrative: generate fresh UUIDs for a new workload, then keep the exact argument values and
-keys until the results have been reconciled.
+Replace the placeholder with the actual ID obtained from database discovery. After positive discovery, issue two create identities with `issue_bulk_operation_ids` and retain the actual
+returned strings in a durable journal. The identity placeholders below are not valid wire values.
 
 Call `add_database_rows` with:
 
@@ -171,13 +210,13 @@ Call `add_database_rows` with:
 {
   "databaseId": "<database-id>",
   "items": [
-    {"operationId": "59d07b68-2725-4db4-b482-e708632ec501", "values": {"Score": 10}},
-    {"operationId": "59d07b68-2725-4db4-b482-e708632ec502", "values": {"Score": 20}}
+    {"operationId": "<issued-create-id-1>", "values": {"Score": 10}},
+    {"operationId": "<issued-create-id-2>", "values": {"Score": 20}}
   ]
 }
 ```
 
-If the reply is lost, resubmit the same arguments, not a new pair of UUIDs. A confirmed item
+If the reply is lost, resubmit the same arguments, not new operation identities. A confirmed item
 returns `replayed` with its original row ID; a pending item may return `indeterminate`.
 If the first item is indeterminate, the second may be `not_attempted` in that retry.
 Retain confirmed row IDs and their historical revisions in the local operation ledger; do not
@@ -186,15 +225,15 @@ against authorized native reads and the operator's evidence before considering a
 mutation. A fresh key is not a recovery mechanism for an uncertain creation.
 
 For an intended update, query the database with `includeRowRevision: true`, find the exact
-row ID in the results (paginate when necessary), and copy its current revision. For example,
-call `update_database_rows` with:
+row ID in the results (paginate when necessary), and copy its current revision. Issue a new update identity
+bound to that row. For example, call `update_database_rows` with:
 
 ```json
 {
   "databaseId": "<database-id>",
   "items": [
     {
-      "operationId": "59d07b68-2725-4db4-b482-e708632ec503",
+      "operationId": "<issued-update-id>",
       "rowId": "<confirmed-row-id>",
       "expectedRevision": "<current-query-revision>",
       "values": {"Score": 15}
@@ -206,7 +245,7 @@ call `update_database_rows` with:
 If a stale revision produces a conflict, read the current row again and compare the actual
 values with the intended change. Do not silently substitute the new revision into the already
 reserved operation key. Only after resolving the conflict should a newly intended patch receive
-a fresh operation UUID and the newly read revision. If another confirmed item needs no further
+a fresh server-issued update identity and the newly read revision. If another confirmed item needs no further
 change, omit it from that patch. Verify the resulting data with a bounded query rather than
 mandatory per-item readback. This example does not bypass token scope, request limits, or the
 need for separate authorization to write the database.
@@ -283,7 +322,8 @@ For this example, the exact ordered membership contains the first two UUIDs belo
 If the cell is missing or its `files` value is null, stop and investigate rather
 than constructing a replacement. An explicit empty array is valid empty membership.
 
-To append the third attachment, call `update_database_rows` with the full intended
+After fresh discovery, issue an update identity for the exact row. To append the third attachment,
+call `update_database_rows` with the full intended
 cell value and the default revision guard:
 
 ```json
@@ -291,7 +331,7 @@ cell value and the default revision guard:
   "databaseId": "<database-id>",
   "items": [
     {
-      "operationId": "59d07b68-2725-4db4-b482-e708632ec504",
+      "operationId": "<issued-update-id>",
       "rowId": "<row-id>",
       "expectedRevision": "<current-row-revision>",
       "values": {
@@ -306,15 +346,14 @@ cell value and the default revision guard:
 }
 ```
 
-The UUIDs are illustrative: use the actual native attachment IDs and a fresh
-operation UUID for a new intended mutation. Keep the exact request for receipt
+The UUIDs are illustrative: use the actual native attachment IDs and an actual server-issued update identity for the exact row. Keep the exact request for receipt
 replay. After an uncertain reply, reconcile using the same operation key and a
 fresh exact read; compare the ordered IDs and stored names against the intended
 membership. Do not upload again or append a duplicate merely because a response
 was lost. A replayed receipt proves a historical completion, not current
 membership. If the guard conflicts, inspect the new membership before deciding
 whether any further change is needed; preserve concurrent changes and use a
-fresh operation UUID and fresh revision only for a newly intended patch.
+fresh server-issued update identity and fresh revision only for a newly intended patch.
 
 For several authorized rows, the same readback flags on `query_database` support
 bounded verification; follow pagination and match row and property IDs. Do not

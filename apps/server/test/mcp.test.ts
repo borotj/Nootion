@@ -75,6 +75,7 @@ describe("MCP server", () => {
       "update_linked_database_view",
       "add_database_row",
       "update_database_row",
+      "issue_bulk_operation_ids",
       "add_database_rows",
       "update_database_rows",
       "upload_attachment",
@@ -174,7 +175,7 @@ describe("MCP server", () => {
       const client = await connect(await token([personal], readOnly));
       try {
         const { tools } = await client.listTools();
-        expect(tools).toHaveLength(readOnly ? 14 : 38);
+        expect(tools).toHaveLength(readOnly ? 14 : 39);
         for (const tool of tools) checkPatterns(tool.inputSchema, tool.name);
         for (const name of ["read_page", "query_database"]) {
           const schema = tools.find(t => t.name === name)!.inputSchema;
@@ -306,9 +307,10 @@ describe("MCP server", () => {
     };
     try {
       const db = await invoke("create_database", { spaceId: personal, title: "Synthetic bulk", columns: [{ name: "Score", type: "number" }] });
-      const first = { operationId: randomUUID(), values: { Score: 1 }, markdown: "Synthetic note" };
-      const invalid = { operationId: randomUUID(), values: { Score: "invalid" } };
-      const second = { operationId: randomUUID(), values: { Score: 2 } };
+      const issue = async (rowId?: string) => (await invoke("issue_bulk_operation_ids", { databaseId: db.id, targets: [rowId === undefined ? { kind: "create" } : { kind: "update", rowId }] })).operationIds[0] as string;
+      const first = { operationId: await issue(), values: { Score: 1 }, markdown: "Synthetic note" };
+      const invalid = { operationId: await issue(), values: { Score: "invalid" } };
+      const second = { operationId: await issue(), values: { Score: 2 } };
       const args = { databaseId: db.id, items: [first, invalid, second] };
       const result = await invoke("add_database_rows", args);
       expect(result.results.map((r: { status: string }) => r.status)).toEqual(["committed", "rejected", "committed"]);
@@ -318,7 +320,7 @@ describe("MCP server", () => {
       expect(repeated.results[0]).toMatchObject({ status: "replayed", rowId });
       const changed = await invoke("add_database_rows", { databaseId: db.id, items: [{ ...first, values: { Score: 9 } }] });
       expect(changed.results[0].status).toBe("conflict");
-      const simultaneous = { databaseId: db.id, items: [{ operationId: randomUUID(), values: { Score: 3 } }] };
+      const simultaneous = { databaseId: db.id, items: [{ operationId: await issue(), values: { Score: 3 } }] };
       const attempts = await Promise.all([invoke("add_database_rows", simultaneous), invoke("add_database_rows", simultaneous, other)]);
       expect(attempts.map(r => r.results[0].status)).toContain("committed");
       expect(attempts.filter(r => r.results[0].status === "committed")).toHaveLength(1);
@@ -327,10 +329,10 @@ describe("MCP server", () => {
       expect(before.total).toBe(3);
       const revision = before.rows.find((r: { id: string }) => r.id === rowId).revision;
       expect(typeof revision).toBe("string");
-      const patch = { operationId: randomUUID(), rowId, values: { Score: 7 }, expectedRevision: revision };
+      const patch = { operationId: await issue(rowId), rowId, values: { Score: 7 }, expectedRevision: revision };
       const update = await invoke("update_database_rows", { databaseId: db.id, items: [patch] });
       expect(update.results[0].status).toBe("committed");
-      const stale = await invoke("update_database_rows", { databaseId: db.id, items: [{ ...patch, operationId: randomUUID(), values: { Score: 8 } }] });
+      const stale = await invoke("update_database_rows", { databaseId: db.id, items: [{ ...patch, operationId: await issue(rowId), values: { Score: 8 } }] });
       expect(stale.results[0].status).toBe("conflict");
       const replay = await invoke("update_database_rows", { databaseId: db.id, items: [patch] });
       expect(replay.results[0].status).toBe("replayed");
@@ -622,10 +624,11 @@ describe("MCP server", () => {
       const bulkExtra = await upload(row.id, "bulk extra");
       const recovered = await get();
       expect(recovered.fileProperties[fileId].files).toEqual([b, a, unused]);
-      const item = { operationId: randomUUID(), rowId: row.id, expectedRevision: recovered.revision, values: { [fileId]: [...recovered.fileProperties[fileId].files, bulkExtra], Score: 2 } };
+      const issue = async () => (await invoke("issue_bulk_operation_ids", { databaseId: db.id, targets: [{ kind: "update", rowId: row.id }] })).operationIds[0] as string;
+      const item = { operationId: await issue(), rowId: row.id, expectedRevision: recovered.revision, values: { [fileId]: [...recovered.fileProperties[fileId].files, bulkExtra], Score: 2 } };
       expect((await invoke("update_database_rows", { databaseId: db.id, items: [item] })).results[0].status).toBe("committed");
       expect((await invoke("update_database_rows", { databaseId: db.id, items: [item] })).results[0].status).toBe("replayed");
-      expect((await invoke("update_database_rows", { databaseId: db.id, items: [{ ...item, operationId: randomUUID() }] })).results[0].status).toBe("conflict");
+      expect((await invoke("update_database_rows", { databaseId: db.id, items: [{ ...item, operationId: await issue() }] })).results[0].status).toBe("conflict");
       const final = await get();
       expect(final.values.Score).toBe(2);
       expect(final.fileProperties[fileId].files).toEqual([b, a, unused, bulkExtra]);
