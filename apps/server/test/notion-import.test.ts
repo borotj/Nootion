@@ -322,8 +322,11 @@ describe("Notion import", () => {
     const notes = all.find((p) => p.title === "Notes")!;
     const tasks = await getDb(all.find((p) => p.title === "Tasks")!.id);
     const price = prop(tasks, "Price");
-    app.db.delete(databaseProperties).where(eq(databaseProperties.id, price.id)).run();
-    app.db.delete(pages).where(eq(pages.id, notes.id)).run();
+    expect((await boris.delete(`/api/databases/${tasks.id}/properties/${price.id}`)).statusCode).toBe(200);
+    expect((await boris.delete(`/api/pages/${notes.id}`)).statusCode).toBe(200);
+    await runImport({ refresh: true });
+    expect(app.db.select().from(pages).where(eq(pages.id, notes.id)).get()!.deletedAt).not.toBeNull();
+    expect((await boris.delete(`/api/pages/${notes.id}/permanent`)).statusCode).toBe(200);
     const result = await runImport({ refresh: true });
     expect(result.job.report.notes.conflict).toBeGreaterThan(0);
     expect((await tree()).some((p) => p.title === "Notes")).toBe(false);
