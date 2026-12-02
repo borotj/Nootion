@@ -59,6 +59,10 @@ const prop = (d: DatabaseData, name: string) => d.properties.find((p) => p.name 
 describe("Notion import", () => {
   it("imports modern saved views, exposes authorized degradation diagnostics and preserves MCP repairs", async () => {
     notion.enableViews();
+    ws = (await boris.post("/api/workspaces", { name: "Synthetic fidelity" })).json().workspace.id;
+    const viewer = await inviteUser(app, boris, { name: "Synthetic viewer", email: "viewer@example.org", password: "viewer-password" });
+    await boris.put(`/api/workspaces/${ws}/members`, { userId: await viewer.id(), role: "viewer" });
+    const outsider = await inviteUser(app, boris, { name: "Synthetic outsider", email: "outsider@example.org", password: "outsider-password" });
     const status = await runImport();
     expect(notion.observedVersions()).toEqual(["2026-03-11"]);
     expect(status.job.report.notes.degraded).toBeGreaterThan(0);
@@ -99,6 +103,26 @@ describe("Notion import", () => {
       expect(diagnostic).toMatchObject({ databaseId: source.id, viewId: bad.id, mayShowMoreAuthorizedRows: true,
         effectiveFilter: { filters: [], simpleFilters: [] }, issues: [{ reason: "unsupported_filter_expression", sourceConfiguration: { kind: "and" } }] });
       expect(JSON.stringify(database.views)).not.toContain("sourceConfiguration");
+      const viewerRead = await viewer.get("/api/databases/" + source.id + "?importDiagnostics=1");
+      expect(viewerRead.statusCode).toBe(200);
+      expect(JSON.stringify(viewerRead.json())).not.toContain("sourceConfiguration");
+      expect(viewerRead.json().database.views.find((v: { id: string }) => v.id === bad.id).importState).toBe("degraded");
+      expect((await outsider.get("/api/databases/" + source.id + "?importDiagnostics=1")).statusCode).toBe(404);
+      expect((await outsider.get("/api/pages/" + home.id + "/linked-database-views?importDiagnostics=1")).statusCode).toBe(404);
+      const viewerLinked = await viewer.get("/api/pages/" + home.id + "/linked-database-views?importDiagnostics=1");
+      expect(viewerLinked.statusCode).toBe(200);
+      expect(JSON.stringify(viewerLinked.json())).not.toContain("sourceConfiguration");
+      const viewerToken = (await viewer.post("/api/tokens", { name: "Synthetic read-only", workspaceIds: [ws], readOnly: true, expiresInDays: null })).json().token;
+      const reader = new McpClient({ name: "fixture-reader", version: "1" });
+      await reader.connect(new StreamableHTTPClientTransport(new URL(base + "/mcp"), { requestInit: { headers: { authorization: "Bearer " + viewerToken } } }));
+      try {
+        for (const [name, args] of [["list_database_views", { databaseId: source.id }], ["list_linked_database_views", { pageId: home.id }]] as const) {
+          const result = await reader.callTool({ name, arguments: args });
+          expect(result.isError ?? false).toBe(false);
+          expect(JSON.stringify(result)).not.toContain("sourceConfiguration");
+          expect(JSON.stringify(result)).not.toContain("importDiagnostics");
+        }
+      } finally { await reader.close(); }
       const linked = await call("list_linked_database_views", { pageId: home.id });
       expect(linked.blocks).toHaveLength(1);
       const block = linked.blocks[0];

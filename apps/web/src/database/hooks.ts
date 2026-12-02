@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { CellValue, DatabaseData, DatabaseProperty, DatabaseRow, DatabaseSummary, PropertyConfig, PropertyType, RelatedRow, ViewConfig, ViewType, DatabaseViewInfo, ViewOwner } from "@nootion/shared";
-import { hasRelationIdentityFilters } from "@nootion/shared";
+import { hasRelationIdentityFilters, initialDatabaseView } from "@nootion/shared";
 import { api, apiIfChanged, getConnectivityGeneration } from "../lib/api";
 import { sendOrQueue, useOfflineQueue, withQueuedChanges } from "../lib/offline";
 
@@ -263,8 +263,7 @@ export function useActiveView(databaseId: string, views: DatabaseViewInfo[], lin
       return null;
     }
   });
-  const view = views.find((v) => v.id === picked) ?? views.find(v => v.importState === "converted")
-    ?? views.find(v => v.importState !== "degraded" && v.importState !== "locally_modified") ?? views[0];
+  const view = initialDatabaseView(views, picked);
   const select = (viewId: string) => {
     setPicked(viewId);
     try {
