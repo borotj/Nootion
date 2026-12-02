@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { DatabaseProperty } from "@nootion/shared";
+import { applyView, type DatabaseProperty, type ViewConfig, type ViewContext } from "@nootion/shared";
 import { convertNotionView, type ViewConversionContext } from "../src/notion/view-convert.js";
 import { viewFixture } from "./notion-view-fixture.js";
 
@@ -14,6 +14,15 @@ const properties: DatabaseProperty[] = [
   { id: "local-files", name: "Images", type: "file", config: {}, position: 4 },
 ];
 const ctx: ViewConversionContext = { properties: viewFixture.properties.map((source, i) => ({ source, local: properties[i]! })) };
+
+const nativeContext: ViewContext = {
+  properties, people: {}, related: {}, rollupTargets: {},
+  rows: viewFixture.rows.map(row => ({
+    id: row.title, title: row.title, icon: null, cover: null, coverPosition: 0,
+    createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", createdBy: null,
+    values: { "local-score": row.score, "local-status": row.status },
+  })),
+};
 
 describe("Notion saved view conversion", () => {
   it("maps source IDs, option IDs, explicit visibility and widths without using local names", () => {
@@ -41,6 +50,81 @@ describe("Notion saved view conversion", () => {
     if (v.outcome === "omitted") throw new Error("Gallery was omitted");
     expect(v.config.filters).toBeUndefined();
     expect(JSON.stringify(v.config)).not.toContain("Missing");
+  });
+
+  it("retains degraded ordinary and linked tables with independent settings and no misleading partial filter", () => {
+    const source = viewFixture.views[3];
+    const linked = viewFixture.views[4];
+    const ordinary = convertNotionView(source, ctx);
+    const local = convertNotionView(linked, ctx);
+    expect(ordinary).toMatchObject({ outcome: "degraded", type: "table", config: {
+      columns: [
+        { propertyId: "local-title", hidden: false, width: 280 },
+        { propertyId: "local-status", hidden: true, width: 140 },
+        { propertyId: "local-score", hidden: false, width: 100 },
+      ], sorts: [{ propertyId: "local-score", direction: "desc" }],
+    } });
+    expect(local).toMatchObject({ outcome: "degraded", type: "table", config: {
+      columns: [
+        { propertyId: "local-title", hidden: false, width: 240 },
+        { propertyId: "local-score", hidden: true, width: 180 },
+        { propertyId: "local-status", hidden: false, width: 200 },
+      ], sorts: [{ propertyId: "local-score", direction: "asc" }],
+    } });
+    if (ordinary.outcome === "omitted" || local.outcome === "omitted") throw new Error("Representable table omitted");
+    for (const v of [ordinary, local]) {
+      expect(v.config.filters).toBeUndefined();
+      expect(v.config.filterMode).toBeUndefined();
+      expect(v.config.simpleFilters).toBeUndefined();
+      expect(v.issues).toEqual([{
+        path: "filter", reason: "unsupported_filter_expression", mayShowMoreRows: true,
+        sourceConfiguration: { kind: "and", conditions: [
+          { kind: "predicate", propertyId: "local-score", operator: "greater_than", operand: 2 },
+          { kind: "or", reason: "mixed_boolean_operators", conditions: [
+            { kind: "predicate", propertyId: "local-status", operator: "equals", operand: { nativeOptionId: "todo" } },
+            { kind: "predicate", propertyId: "local-score", operator: "greater_than", operand: 7 },
+          ] },
+        ] },
+      }]);
+    }
+    // Actual native evaluator, on the already authorized fixture row set.
+    expect(applyView(nativeContext, ordinary.config).map(r => r.title)).toEqual(["D", "A", "B", "C", "E"]);
+    expect(applyView(nativeContext, local.config).map(r => r.title)).toEqual(["C", "B", "A", "D", "E"]);
+    // Existing MCP update settings can represent this particular expression as simple AND advanced OR.
+    const repair: ViewConfig = {
+      simpleFilters: [{ propertyId: "local-score", operator: "gt", value: 2 }],
+      filterMode: "or",
+      filters: [
+        { propertyId: "local-status", operator: "is", value: "todo" },
+        { propertyId: "local-score", operator: "gt", value: 7 },
+      ],
+    };
+    const patched = { ...local.config, ...repair };
+    expect(applyView(nativeContext, patched).map(r => r.title)).toEqual(viewFixture.expectedMixedRows);
+    expect(applyView(nativeContext, { ...ordinary.config, ...repair }).map(r => r.title)).toEqual(["D", "A"]);
+    expect(patched.columns).toEqual(local.config.columns);
+    expect(patched.sorts).toEqual(local.config.sorts);
+  });
+
+  it("redacts private relation operands and unknown property and operator names in diagnostics", () => {
+    const privateValue = "https://example.org/private-reference";
+    const relation: DatabaseProperty = { id: "local-relation", name: "Related", type: "relation", config: { databaseId: "local-target" }, position: 5 };
+    const extended: ViewConversionContext = { ...ctx, properties: [...ctx.properties, {
+      source: { id: "relation", name: "Related", type: "relation" }, local: relation,
+    }] };
+    const v = convertNotionView({ ...viewFixture.views[0], filter: { or: [
+      { property: "relation", relation: { contains: privateValue } },
+      { property: privateValue, rich_text: { [privateValue]: privateValue } },
+    ] } }, extended);
+    expect(v).toMatchObject({ outcome: "degraded", issues: [{
+      path: "filter", mayShowMoreRows: true, sourceConfiguration: { kind: "or", conditions: [
+        { kind: "predicate", propertyId: "local-relation", operator: "contains", operand: "redacted", reason: "unavailable_relation_reference" },
+        { kind: "predicate", operator: "unsupported", operand: "redacted", reason: "unresolved_property" },
+      ] },
+    }] });
+    expect(JSON.stringify(v)).not.toContain(privateValue);
+    if (v.outcome === "omitted") throw new Error("Representable table omitted");
+    expect(v.config.filters).toBeUndefined();
   });
 
   it("maps calendar date and range independently of the gallery", () => {

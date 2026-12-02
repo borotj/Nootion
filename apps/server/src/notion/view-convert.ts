@@ -1,5 +1,5 @@
 import {
-  VIEW_TYPES, canGroupBy, isRelationIdentityValue, viewConfigSchema, type DatabaseProperty, type FilterOperator,
+  VIEW_TYPES, canGroupBy, isActiveFilter, isRelationIdentityValue, viewConfigSchema, type DatabaseProperty, type FilterOperator,
   type ViewConfig, type ViewFilter, type ViewSort, type ViewType,
 } from "@nootion/shared";
 
@@ -15,11 +15,19 @@ export interface ViewConversionContext {
   relationRowId?: (property: DatabaseProperty, sourceRowId: string) => string | null;
 }
 
+/** Bounded, sanitized source evidence for an omitted expression. This is import provenance,
+ * not native view config; the authorized read projection must still enforce access. */
+export type FilterEvidence =
+  | { kind: "and" | "or"; conditions: FilterEvidence[]; reason?: "mixed_boolean_operators" }
+  | { kind: "predicate"; propertyId?: string; operator: string; operand: number | boolean | { nativeOptionId: string } | "redacted"; reason?: string }
+  | { kind: "unavailable" | "truncated" };
+
 /** Paths refer to the source view. Keep raw operands out of native view config and logs. */
 export interface ViewConversionIssue {
   path: string;
   reason: string;
   mayShowMoreRows?: true;
+  sourceConfiguration?: FilterEvidence;
 }
 export type ConvertedView =
   | { outcome: "omitted"; issues: ViewConversionIssue[] }
@@ -113,13 +121,70 @@ function predicate(raw: unknown, ctx: ViewConversionContext): ViewFilter | undef
   return undefined;
 }
 
+/** The native evaluator ignores inactive ordinary predicates. Do not import one as a faithful filter. */
+function activePredicate(raw: unknown, ctx: ViewConversionContext): ViewFilter | undefined {
+  const f = predicate(raw, ctx);
+  return f && isActiveFilter(f, { properties: ctx.properties.map(p => p.local), rows: [] }) ? f : undefined;
+}
+
+const sourceOperators = new Set([
+  ...Object.keys(numberOps), ...Object.keys(dateOps), "is_empty", "is_not_empty", "contains", "does_not_contain",
+  "starts_with", "ends_with", "past_week", "past_month", "past_year", "next_week", "next_month", "next_year",
+  "equals_group", "does_not_equal_group", "this_week",
+]);
+
+/** Keep Boolean structure and known native property identities, never arbitrary source keys, text,
+ * people/relation IDs, URLs or unknown operands. Unknown values are explicitly redacted, not empty. */
+function filterEvidence(raw: unknown, ctx: ViewConversionContext): FilterEvidence {
+  let remaining = 100;
+  const visit = (value: unknown, depth: number, root?: "and" | "or"): FilterEvidence => {
+    if (--remaining < 0 || depth > 16) return { kind: "truncated" };
+    const f = object(value);
+    if (!f) return { kind: "unavailable" };
+    const mode = Object.hasOwn(f, "and") ? "and" : Object.hasOwn(f, "or") ? "or" : null;
+    if (mode) {
+      const conditions = f[mode];
+      if (Object.keys(f).length !== 1 || !Array.isArray(conditions) || !conditions.length) return { kind: "unavailable" };
+      const children = conditions.slice(0, 50).map(child => visit(child, depth + 1, root ?? mode));
+      if (conditions.length > 50) children.push({ kind: "truncated" });
+      return { kind: mode, conditions: children, ...(root && root !== mode ? { reason: "mixed_boolean_operators" as const } : {}) };
+    }
+    const binding = property(ctx, f.property);
+    const keys = Object.keys(f).filter(key => key !== "property");
+    const kind = keys.length === 1 ? keys[0]! : "";
+    const condition = object(f[kind]);
+    const entry = condition && Object.keys(condition).length === 1 ? Object.entries(condition)[0] : undefined;
+    const operator = entry && sourceOperators.has(entry[0]) ? entry[0] : "unsupported";
+    const operand = entry?.[1];
+    const compatible = !!binding && compatibleType(binding) && kind === binding.source.type && operator !== "unsupported";
+    let safeOperand: number | boolean | { nativeOptionId: string } | "redacted" = "redacted";
+    if (compatible && binding) {
+      if ((kind === "number" && typeof operand === "number" && Number.isFinite(operand)) ||
+          ((kind === "checkbox" || operator === "is_empty" || operator === "is_not_empty") && typeof operand === "boolean")) safeOperand = operand;
+      else if (["select", "status", "multi_select"].includes(kind)) {
+        const id = option(binding, operand);
+        if (id) safeOperand = { nativeOptionId: id };
+      }
+    }
+    const reason = activePredicate(value, ctx) ? undefined
+      : !binding ? "unresolved_property"
+      : !compatible ? "unsupported_condition"
+      : kind === "relation" ? "unavailable_relation_reference"
+      : kind === "status" ? "unsupported_status_operand"
+      : "unsupported_predicate";
+    return { kind: "predicate", ...(binding ? { propertyId: binding.local.id } : {}), operator,
+      operand: safeOperand, ...(reason ? { reason } : {}) };
+  };
+  return visit(raw, 0);
+}
+
 /** Flatten only homogeneous Boolean trees; never keep a subset of a failed expression. */
 function expression(raw: unknown, ctx: ViewConversionContext): { mode: "and" | "or"; filters: ViewFilter[] } | undefined {
   const f = object(raw);
   if (!f) return undefined;
   const mode = Object.hasOwn(f, "and") ? "and" : Object.hasOwn(f, "or") ? "or" : null;
   if (!mode) {
-    const converted = predicate(raw, ctx);
+    const converted = activePredicate(raw, ctx);
     return converted ? { mode: "and", filters: [converted] } : undefined;
   }
   const walk = (node: unknown, depth: number): ViewFilter[] | undefined => {
@@ -127,7 +192,7 @@ function expression(raw: unknown, ctx: ViewConversionContext): { mode: "and" | "
     const o = object(node);
     if (!o) return undefined;
     if (!Object.hasOwn(o, "and") && !Object.hasOwn(o, "or")) {
-      const p = predicate(o, ctx);
+      const p = activePredicate(o, ctx);
       return p ? [p] : undefined;
     }
     const children = o[mode];
@@ -168,7 +233,8 @@ export function convertNotionView(raw: unknown, ctx: ViewConversionContext): Con
     if (f) {
       config.filters = f.filters;
       config.filterMode = f.mode;
-    } else note("filter", "unsupported_filter_expression", true);
+    } else issues.push({ path: "filter", reason: "unsupported_filter_expression", mayShowMoreRows: true,
+      sourceConfiguration: filterEvidence(v.filter, ctx) });
   }
   if (v.quick_filters != null) {
     const quick = object(v.quick_filters);
@@ -177,11 +243,19 @@ export function convertNotionView(raw: unknown, ctx: ViewConversionContext): Con
     if (quick) for (const [key, condition] of Object.entries(quick)) {
       const c = object(condition);
       if (c && !Object.keys(c).length) continue; // A chip without criteria does not restrict rows.
-      const converted = c && !Object.hasOwn(c, "property") && predicate({ property: key, ...c }, ctx);
+      const converted = c && !Object.hasOwn(c, "property") && activePredicate({ property: key, ...c }, ctx);
       if (!converted || filters.length >= 50) { failed = true; break; }
       filters.push(converted);
     }
-    if (failed) note("quick_filters", "unsupported_quick_filter_expression", true);
+    if (failed) {
+      const conditions = quick ? Object.entries(quick).filter(([, value]) => !object(value) || Object.keys(object(value)!).length)
+        .map(([key, value]) => {
+          const c = object(value);
+          return c && !Object.hasOwn(c, "property") ? { property: key, ...c } : null;
+        }) : null;
+      issues.push({ path: "quick_filters", reason: "unsupported_quick_filter_expression", mayShowMoreRows: true,
+        sourceConfiguration: filterEvidence(conditions ? { and: conditions } : null, ctx) });
+    }
     else if (filters.length) config.simpleFilters = filters;
   }
   if (v.sorts !== null) {
