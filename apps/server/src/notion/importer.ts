@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import {
   CUSTOM_ICON_PREFIX,
   DESCRIPTION_MAX,
@@ -453,7 +453,7 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
       const next = { ...current, name, config: merged };
       db.transaction(() => {
         if (guard.reason(owner) || propertyFingerprint(propertyFor(dbId, current.id)!) !== state.baseline) throw new ImportWriteConflict("local_edit");
-        db.update(databaseProperties).set({ name, config: merged }).where(eq(databaseProperties.id, current.id)).run();
+        if (propertyFingerprint(next) !== propertyFingerprint(current)) db.update(databaseProperties).set({ name, config: merged }).where(eq(databaseProperties.id, current.id)).run();
         const baseline = propertyFingerprint(propertyFor(dbId, current.id)!);
         db.update(notionPropertyLinks).set({ provenance: dual ? { status: "pending", baseline } : complete(baseline, revision) })
           .where(eq(notionPropertyLinks.propertyId, current.id)).run();
@@ -544,7 +544,7 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
           if (guard.reason(plan.owner) || guard.reason(other, false) || !current || !propertyFor(other.id, theirs.id) ||
               link?.provenance?.status !== "pending" || link.provenance.baseline !== propertyFingerprint(current)) throw new ImportWriteConflict("local_edit");
           const config = { ...current.config, twinPropertyId: theirs.id };
-          db.update(databaseProperties).set({ config }).where(eq(databaseProperties.id, mine.id)).run();
+          if (current.config.twinPropertyId !== theirs.id) db.update(databaseProperties).set({ config }).where(eq(databaseProperties.id, mine.id)).run();
           db.update(notionPropertyLinks).set({ provenance: complete(propertyFingerprint(propertyFor(plan.owner.id, mine.id)!), plan.revision) })
             .where(eq(notionPropertyLinks.propertyId, mine.id)).run();
           mine.config = config;
@@ -649,11 +649,16 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
         const prop = cols.get(schema.id);
         const value = incoming.get(schema.id);
         if (!prop) {
-          // A known but unavailable/edited property is not a reason to erase any cells.
-          if (existingColumns(owner.id).has(schema.id)) finished = false;
+          // A known or supported but unavailable property is not a reason to erase any cells.
+          if (existingColumns(owner.id).has(schema.id) || schema.type === "relation" || schema.type === "rollup" || schema.type === "formula") finished = false;
           continue;
         }
         if (["title", "formula", "rollup", "created_time", "last_edited_time", "created_by", "last_edited_by"].includes(prop.type)) continue;
+        if (prop.type === "unique_id" && (!value || value.unique_id?.number == null)) {
+          // Allocate a native number only for this imported, still-pending row; never number unrelated rows.
+          if (guard.link(row.key)?.provenance?.cells?.status === "pending" && typeof values[prop.id] !== "number") used.set(prop.id, prop);
+          continue;
+        }
         if (!value || value.type !== schema.type || !Object.hasOwn(value, schema.type) || (value.has_more && schema.type !== "relation")) {
           finished = false;
           conflict(id, "cells: " + schema.name, "incomplete_source");
@@ -702,6 +707,16 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
         for (const prop of used.values()) {
           const current = propertyFor(owner.id, prop.id);
           if (!current || propertyFingerprint(current) !== propertyFingerprint(prop)) throw new ImportWriteConflict("local_edit");
+          if (prop.type === "unique_id" && typeof values[prop.id] !== "number") {
+            const local = db.select({ props: pages.props }).from(pages).where(eq(pages.parentId, owner.id)).all();
+            const remote = rowsByDb.get(item.databaseId) ?? [];
+            const max = Math.max(0, ...local.map((r) => Number(r.props?.[prop.id]) || 0), ...remote.flatMap((r) => Object.values(r.properties).filter((v) => cols.get(v.id)?.id === prop.id).map((v) => v.unique_id?.number ?? 0)));
+            values[prop.id] = max + 1;
+          }
+          if (String(prop.type) === "file" || String(prop.type) === "files") {
+            const files = values[prop.id];
+            if (Array.isArray(files)) for (const file of files) assertAttachment(row.id, String(file.id));
+          }
           // References must still point to visible rows of the same authorized database.
           if (prop.type === "relation") {
             const ids = values[prop.id];
@@ -713,7 +728,7 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
             }
           }
         }
-        db.update(pages).set({ props: values }).where(eq(pages.id, row.id)).run();
+        if (importFingerprint(guard.page(row.id)!.props ?? {}) !== importFingerprint(values)) db.update(pages).set({ props: values }).where(eq(pages.id, row.id)).run();
       }, finished);
       if (changed) touched.add(id);
     } catch (error) {
@@ -721,6 +736,11 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
     }
   }
   // Do not run the database-wide unique-ID assignment here: it would mutate unrelated local or trashed rows.
+
+  function assertAttachment(owner: string, id: string) {
+    const attachment = db.select({ pageId: attachments.pageId }).from(attachments).where(eq(attachments.id, id)).get();
+    if (!attachment || attachment.pageId !== owner) throw new ImportWriteConflict("unavailable");
+  }
 
   // --- 5. Page contents --------------------------------------------------------------------------
   async function saveFile(owner: ImportTarget, unit: "metadata" | "cells" | "content", revision: string, sourceSlot: string, url: string, name: string) {
@@ -753,6 +773,7 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
       if (!attachment || attachment.pageId !== owner.id || attachment.filename !== filename || attachment.mimeType !== file.type ||
           attachment.size !== file.data.length || await store.size(id) !== file.data.length) throw new ImportWriteConflict("unavailable");
       guard.ensure(owner, unit, revision);
+      assertAttachment(owner.id, id);
       return { url: "/api/attachments/" + id, name: filename, size: file.data.length, mimeType: file.type };
     }
     db.transaction(() => {
@@ -862,7 +883,12 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
       }
       const description = item.kind === "database" && Array.isArray(item.database.description) ? plainText(item.database.description).slice(0, DESCRIPTION_MAX) : undefined;
       if (guard.commit(page, "metadata", revision, () => {
-        db.update(pages).set({ title, icon, description, cover }).where(eq(pages.id, page.id)).run();
+        if (cover?.startsWith("/api/attachments/")) assertAttachment(page.id, cover.split("/").pop()!);
+        if (icon?.startsWith(CUSTOM_ICON_PREFIX) && !db.select({ id: customIcons.id }).from(customIcons).where(eq(customIcons.id, icon.slice(CUSTOM_ICON_PREFIX.length))).get()) throw new ImportWriteConflict("unavailable");
+        const current = guard.page(page.id)!;
+        if (title !== current.title || (icon !== undefined && icon !== current.icon) || (description !== undefined && description !== current.description) || (cover !== undefined && cover !== current.cover)) {
+          db.update(pages).set({ title, icon, description, cover }).where(eq(pages.id, page.id)).run();
+        }
       }, finished)) touched.add(id);
     } catch (error) {
       onConflict(page, "metadata", error);
@@ -902,10 +928,7 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
     async (originalId: string, original: boolean, load: () => Promise<ProseMirrorNode[]>): Promise<string | false> => {
       const key = "synced:" + normId(originalId);
       const plan = originalHosts.get(key);
-      if (plan === null) {
-        conflict(host.key, "synced content", "incomplete_source");
-        return false;
-      }
+      if (plan === null) throw new ImportWriteConflict("incomplete_source");
       const owner = plan ?? host;
       const ownerRevision = editedAt(items.get(owner.key)!);
       let link = guard.link(key);
@@ -925,10 +948,8 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
       const existing = guard.page(link.pageId);
       const block: ImportTarget = { key, id: link.pageId, title: "", parentId: link.provenance?.parentId ?? existing?.parentId ?? null, kind: "block", isNew: false };
       const reason = guard.reason(block, false);
-      if (reason) {
-        conflict(host.key, "synced content", reason);
-        return false;
-      }
+      if (reason) throw new ImportWriteConflict(reason);
+      targetByNativeId.set(block.id, block);
       // A copy never rewrites the existing original. Its native reference retains the original's permissions.
       const state = link.provenance?.content;
       if (!state) {
@@ -940,18 +961,28 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
         return block.id;
       }
       pendingSynced.set(key, block);
-      if (block.parentId !== owner.id) {
-        conflict(host.key, "synced content", "moved");
-        return false;
-      }
+      if (block.parentId !== owner.id) throw new ImportWriteConflict("moved");
       if (!original && plan && owner.id !== host.id) return block.id;
-      if (!attempt(block, "content", ownerRevision)) return false;
+      if (!attempt(block, "content", ownerRevision)) throw new ImportWriteConflict("interrupted");
       const nested = await load();
       guard.ensure(host, "content", revision);
-      await guard.initializeContent(block, ownerRevision, { type: "doc", content: nested.length ? nested : [{ type: "paragraph" }] });
+      const nestedDoc: ProseMirrorNode = { type: "doc", content: nested.length ? nested : [{ type: "paragraph" }] };
+      await guard.initializeContent(block, ownerRevision, nestedDoc, () => validateContent(nestedDoc, host.id));
       pendingSynced.delete(key);
       return block.id;
     };
+
+  function validateContent(node: ProseMirrorNode, ownerId: string) {
+    if (node.type === "pageLink" || node.type === "databaseBlock" || node.type === "syncedBlock") {
+      const referenced = targetByNativeId.get(String(node.type === "syncedBlock" ? node.attrs?.sourceId : node.attrs?.pageId));
+      if (!referenced || guard.reason(referenced, false)) throw new ImportWriteConflict("unavailable");
+    }
+    for (const attr of ["url", "src"]) {
+      const url = node.attrs?.[attr];
+      if (typeof url === "string" && url.startsWith("/api/attachments/")) assertAttachment(ownerId, url.split("/").pop()!);
+    }
+    for (const child of node.content ?? []) validateContent(child, ownerId);
+  }
 
   for (const [id, item, blocks] of withContent) {
     const page = target.get(id)!;
@@ -966,10 +997,13 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
           return x && it ? { ...x, inline: it.kind === "database" && it.database.is_inline !== false } : null;
         },
         saveFile: (url, name, slot) => saveFile(page, "content", revision, "block:" + slot, url, name),
-        note: (what, detail) => note(what, at(id, { info: detail?.info }, detail?.blockId)),
+        note: (what, detail) => {
+          note(what, at(id, { info: detail?.info }, detail?.blockId));
+          if (what === "fileMissing") throw new ImportWriteConflict("incomplete_source");
+        },
         synced: syncedFor(page, revision),
       });
-      await guard.initializeContent(page, revision, doc);
+      await guard.initializeContent(page, revision, doc, () => validateContent(doc, page.id));
       touched.add(id);
     } catch (error) {
       onConflict(page, "content", error);

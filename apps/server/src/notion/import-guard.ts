@@ -148,13 +148,14 @@ export class ImportGuard {
 
   /** Never replace existing Yjs state, even if its fingerprint matches. A fresh uninitialized document can
    * be populated without deleting any collaborative structures. Recheck inside the actual edit callback. */
-  async initializeContent(target: ImportTarget, revision: string, content: ProseMirrorNode) {
+  async initializeContent(target: ImportTarget, revision: string, content: ProseMirrorNode, validate: () => void = () => {}) {
     this.ensure(target, "content", revision);
     let result: string | undefined;
     await editContent(this.collab, this.db, target.id, (doc) => {
       this.ensure(target, "content", revision);
       const state = encodeContent(doc).state;
       if (state.length !== 2 || state[0] !== 0 || state[1] !== 0) throw new ImportWriteConflict("collaborative_replacement");
+      validate();
       setProsemirrorJSON(doc, content);
       result = importFingerprint(encodeContent(doc).state.toString("base64"));
     });
