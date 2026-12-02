@@ -30,7 +30,8 @@ function redactEvidence(evidence: FilterEvidence, properties: DatabaseProperty[]
     const { propertyId: _id, ...rest } = evidence;
     return { ...rest, operand: "redacted" };
   }
-  if (typeof evidence.operand === "object" && !property.config.options?.some(o => o.id === evidence.operand.nativeOptionId)) {
+  const operand = evidence.operand;
+  if (typeof operand === "object" && !property.config.options?.some(o => o.id === operand.nativeOptionId)) {
     return { ...evidence, operand: "redacted" };
   }
   return evidence;

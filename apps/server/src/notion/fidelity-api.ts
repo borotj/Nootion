@@ -1,6 +1,8 @@
 /** Version candidate for the read-only fidelity path. The existing transport must send this header. */
 export const FIDELITY_NOTION_VERSION = "2026-03-11" as const;
 
+export class FidelityReadError extends Error {}
+
 type Obj = Record<string, unknown>;
 export type FidelityRequest = (method: "GET" | "POST", path: string, body?: Obj) => Promise<unknown>;
 const record = (value: unknown): Obj | undefined =>
@@ -14,7 +16,7 @@ export function notionObjectId(value: unknown): string | null {
 
 function requireId(value: unknown): string {
   const id = notionObjectId(value);
-  if (!id) throw new Error("Invalid Notion object identity.");
+  if (!id) throw new FidelityReadError("Invalid Notion object identity.");
   return id;
 }
 
@@ -27,7 +29,7 @@ function apiId(value: unknown): string {
 function verifyObject(value: unknown, type: string, expectedId: string): Obj {
   const o = record(value);
   if (!o || o.object !== type || notionObjectId(o.id) !== requireId(expectedId)) {
-    throw new Error("Unexpected Notion object identity.");
+    throw new FidelityReadError("Unexpected Notion object identity.");
   }
   return o;
 }
@@ -41,32 +43,32 @@ async function readAll(load: (cursor: string | null) => Promise<unknown>, types:
   do {
     const page = record(await load(cursor));
     if (!page || page.object !== "list" || typeof page.has_more !== "boolean" || !Array.isArray(page.results)) {
-      throw new Error("Invalid Notion list response.");
+      throw new FidelityReadError("Invalid Notion list response.");
     }
     if (page.request_status !== undefined) {
       const status = record(page.request_status);
-      if (!status || status.type !== "complete" || status.incomplete_reason != null) throw new Error("Incomplete Notion list response.");
+      if (!status || status.type !== "complete" || status.incomplete_reason != null) throw new FidelityReadError("Incomplete Notion list response.");
     }
     for (const value of page.results) {
       const o = record(value);
-      if (!o || typeof o.object !== "string" || !types.includes(o.object)) throw new Error("Unexpected Notion list item.");
+      if (!o || typeof o.object !== "string" || !types.includes(o.object)) throw new FidelityReadError("Unexpected Notion list item.");
       const id = requireId(o.id);
       const key = o.object + ":" + id;
-      if (ids.has(key)) throw new Error("Duplicate Notion list identity.");
+      if (ids.has(key)) throw new FidelityReadError("Duplicate Notion list identity.");
       ids.add(key);
       out.push(o);
     }
     if (!page.has_more) {
-      if (page.next_cursor !== null) throw new Error("Inconsistent Notion list cursor.");
+      if (page.next_cursor !== null) throw new FidelityReadError("Inconsistent Notion list cursor.");
       return out;
     }
     if (typeof page.next_cursor !== "string" || !page.next_cursor || cursors.has(page.next_cursor)) {
-      throw new Error("Invalid Notion list continuation.");
+      throw new FidelityReadError("Invalid Notion list continuation.");
     }
     cursor = page.next_cursor;
     cursors.add(cursor);
   } while (cursor);
-  throw new Error("Incomplete Notion traversal.");
+  throw new FidelityReadError("Incomplete Notion traversal.");
 }
 
 /** Candidate endpoints, using the existing request transport, not a parallel HTTP client. */
@@ -112,7 +114,7 @@ export class FidelityReader {
       const parent = record(v.parent);
       if (parent?.type !== "database_id" || !notionObjectId(parent.database_id) ||
           (byDatabase ? notionObjectId(parent.database_id) !== id : notionObjectId(v.data_source_id) !== id)) {
-        throw new Error("Conflicting Notion view ownership.");
+        throw new FidelityReadError("Conflicting Notion view ownership.");
       }
       views.push(v);
     }

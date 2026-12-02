@@ -44,7 +44,7 @@ import {
 import { blocksToDoc, fileName, plainText, type BlockTree } from "./blocks.js";
 import { FormulaTranslationError, translateFormula } from "./formula.js";
 import { persistImportedViews, importedLinkId, type ViewImportScope } from "./view-import.js";
-import { linkedPlacement, notionObjectId } from "./fidelity-api.js";
+import { FidelityReadError, linkedPlacement, notionObjectId } from "./fidelity-api.js";
 import type { ViewConversionContext } from "./view-convert.js";
 
 export type ImportJob = NotionImportJob & { userId: string };
@@ -849,7 +849,7 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
     persistImportedViews(guard, scope, sourceViews, () => viewsContext(scope.database),
       diagnostic => note(diagnostic.outcome, at(scope.host?.key ?? scope.database.key, { item: "view", info: diagnostic.code })));
   const isUnavailableViewRead = (error: unknown) =>
-    error instanceof NotionError && [403, 404].includes(error.status);
+    error instanceof FidelityReadError || (error instanceof NotionError && [403, 404].includes(error.status));
   step("views", databases.length);
   for (const { database } of databases) {
     const owner = target.get(normId(database.id))!;

@@ -1,9 +1,11 @@
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
-import type { DatabaseData, DatabaseProperty } from "@nootion/shared";
+import { applyView, type DatabaseData, type DatabaseProperty } from "@nootion/shared";
+import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { eq } from "drizzle-orm";
-import { attachments, databaseProperties, notionLinks, notionPropertyLinks, pages } from "../src/db/schema.js";
+import { attachments, databaseProperties, notionLinks, notionPropertyLinks, notionViewLinks, pages } from "../src/db/schema.js";
 import { buildApp } from "../src/app.js";
 import { openDb } from "../src/db/index.js";
 import { editContent, setProsemirrorJSON, type ProseMirrorNode } from "../src/collab.js";
@@ -55,6 +57,83 @@ const getDb = async (id: string): Promise<DatabaseData> => (await boris.get(`/ap
 const prop = (d: DatabaseData, name: string) => d.properties.find((p) => p.name === name) as DatabaseProperty;
 
 describe("Notion import", () => {
+  it("imports modern saved views, exposes authorized degradation diagnostics and preserves MCP repairs", async () => {
+    notion.enableViews();
+    const status = await runImport();
+    expect(notion.observedVersions()).toEqual(["2026-03-11"]);
+    expect(status.job.report.notes.degraded).toBeGreaterThan(0);
+    const all = await tree();
+    const source = all.find(p => p.title === "Synthetic view source")!;
+    const home = all.find(p => p.title === "Home")!;
+    expect(source.kind).toBe("database");
+    expect(all.filter(p => p.title === "Synthetic view source")).toHaveLength(1);
+    expect(all.some(p => p.title === "Synthetic linked source")).toBe(false);
+    const database = await getDb(source.id);
+    expect(database.rows).toHaveLength(5);
+    expect(database.views.map(v => v.name)).toEqual(["Imported data (local table)", "Scored tasks", "Mixed ordinary table"]);
+    const score = prop(database, "Score").id;
+    const statusId = prop(database, "Status").id;
+    const images = prop(database, "Images").id;
+    const good = database.views.find(v => v.name === "Scored tasks")!;
+    const bad = database.views.find(v => v.name === "Mixed ordinary table")!;
+    expect(good.importState).toBe("converted");
+    expect(bad.importState).toBe("degraded");
+    expect(bad.config.filters).toBeUndefined();
+    expect(applyView(database, bad.config).map(r => r.title)).toEqual(["D", "A", "B", "C", "E"]);
+    expect(database.rows.find(r => r.title === "A")?.values[images]).toEqual([expect.objectContaining({ id: expect.any(String), name: "fixture.png" })]);
+    expect(database.rows.find(r => r.title === "E")?.values[images] ?? null).toBeNull();
+    expect(status.job.report.notes.externalFile).toBeGreaterThan(0);
+
+    const base = await app.listen({ port: 0, host: "127.0.0.1" });
+    const bearer = (await boris.post("/api/tokens", { name: "Synthetic import repair", workspaceIds: [ws], readOnly: false, expiresInDays: null })).json().token;
+    const client = new McpClient({ name: "fixture", version: "1" });
+    await client.connect(new StreamableHTTPClientTransport(new URL(base + "/mcp"), { requestInit: { headers: { authorization: "Bearer " + bearer } } }));
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const result = await client.callTool({ name, arguments: args }) as { isError?: boolean; content: { text: string }[] };
+      expect(result.isError ?? false, result.content[0]?.text).toBe(false);
+      return JSON.parse(result.content[0]!.text);
+    };
+    try {
+      const ordinary = await call("list_database_views", { databaseId: source.id });
+      const diagnostic = ordinary.find((v: { id: string }) => v.id === bad.id).importDiagnostics;
+      expect(diagnostic).toMatchObject({ databaseId: source.id, viewId: bad.id, mayShowMoreAuthorizedRows: true,
+        effectiveFilter: { filters: [], simpleFilters: [] }, issues: [{ reason: "unsupported_filter_expression", sourceConfiguration: { kind: "and" } }] });
+      expect(JSON.stringify(database.views)).not.toContain("sourceConfiguration");
+      const linked = await call("list_linked_database_views", { pageId: home.id });
+      expect(linked.blocks).toHaveLength(1);
+      const block = linked.blocks[0];
+      expect(block.databaseId).toBe(source.id);
+      expect(block.views.map((v: { name: string }) => v.name)).toEqual(["Mixed conditions", "Schedule", "Mixed linked table"]);
+      const local = block.views.find((v: { name: string }) => v.name === "Mixed linked table");
+      expect(local.importDiagnostics).toMatchObject({ databaseId: source.id, hostPageId: home.id, linkId: block.linkId,
+        viewId: local.id, mayShowMoreAuthorizedRows: true, effectiveFilter: { filters: [], simpleFilters: [] } });
+      expect(local.config.columns[1]).toMatchObject({ propertyId: score, hidden: true, width: 180 });
+      expect(bad.config.columns?.[1]).toMatchObject({ propertyId: statusId, hidden: true, width: 140 });
+      const repair = {
+        simpleFilters: [{ propertyId: score, operator: "gt", value: 2 }], filterMode: "or",
+        filters: [{ propertyId: statusId, operator: "is", value: "todo" }, { propertyId: score, operator: "gt", value: 7 }],
+      };
+      await call("update_database_view", { databaseId: source.id, viewId: bad.id, config: repair });
+      await call("update_linked_database_view", { pageId: home.id, databaseId: source.id, linkId: block.linkId, viewId: local.id, config: repair });
+      const repaired = (await getDb(source.id)).views.find(v => v.id === bad.id)!;
+      expect(repaired.importState).toBe("locally_modified");
+      expect(applyView(database, repaired.config).map(r => r.title)).toEqual(["D", "A"]);
+      const repairedLinked = (await call("list_linked_database_views", { pageId: home.id })).blocks[0].views.find((v: { id: string }) => v.id === local.id);
+      expect(applyView(database, repairedLinked.config).map(r => r.title)).toEqual(["A", "D"]);
+      const before = app.db.select().from(notionViewLinks).all();
+      await runImport({});
+      notion.editViews();
+      await runImport({});
+      await runImport({ refresh: true });
+      expect((await getDb(source.id)).views.find(v => v.id === bad.id)?.config).toEqual(repaired.config);
+      const after = (await call("list_linked_database_views", { pageId: home.id })).blocks[0].views.find((v: { id: string }) => v.id === local.id);
+      expect(after.config).toEqual(repairedLinked.config);
+      expect(app.db.select().from(notionViewLinks).all().map(v => v.viewId).sort()).toEqual(before.map(v => v.viewId).sort());
+    } finally {
+      await client.close();
+    }
+  });
+
   it("imports pages, databases, rows and content", async () => {
     const status = await runImport();
     expect(status.connected).toBe(true);

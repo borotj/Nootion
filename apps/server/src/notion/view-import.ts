@@ -62,6 +62,12 @@ export function persistImportedViews(guard: ImportGuard, scope: ViewImportScope,
       continue;
     }
     ids.add(sourceId);
+    // The documented retrieve response carries explicit nulls for absent filters/sorts/configuration.
+    // An omitted field is incomplete coverage, not permission to certify an empty imported setting.
+    if (!["filter", "sorts", "configuration"].every(key => Object.hasOwn(raw, key) && raw[key] !== undefined)) {
+      emit("unresolved", "incomplete_view_metadata");
+      continue;
+    }
     try {
       const result = db.transaction(() => {
         checkScope(guard, scope);

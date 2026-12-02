@@ -1,5 +1,6 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
+import { viewFixture } from "./notion-view-fixture.js";
 
 /** A small stand-in for Notion's API, serving a fixed workspace. */
 
@@ -35,13 +36,21 @@ export const IDS = {
 
 const titleProp = (text: string) => ({ id: "title", type: "title", title: [rt(text)] });
 
+const fidelityDbId = viewFixture.views[0].parent.database_id;
+const fidelityLinkedId = viewFixture.views[1].parent.database_id;
 const SOURCE_IDS: Record<string, string> = {
+  [fidelityDbId]: viewFixture.views[0].data_source_id,
   [IDS.tasks]: "33333333-3333-4333-8333-333333333331",
   [IDS.projects]: "44444444-4444-4444-8444-444444444441",
   [IDS.wiki]: "88888888-8888-4888-8888-888888888881",
 };
 
 export function fakeNotion() {
+  let withViews = false;
+  let changedViews = false;
+  const versions = new Set<string>();
+  const savedViews = () => viewFixture.views.map(v => changedViews
+    ? { ...v, filter: { property: "score", number: { greater_than: 4 } } } : v);
   let notesEdited = "2024-01-02T10:00:00.000Z";
   let notesText = "First notes.";
   let notesTitle = "Notes";
@@ -244,6 +253,26 @@ export function fakeNotion() {
     database(IDS.wiki, { type: "database_id", database_id: IDS.tasks }, "Glossary", { Term: { id: "title", name: "Term", type: "title", title: {} } }, false);
 
   let base = "";
+  const fidelityDb = () => database(fidelityDbId, { type: "page_id", page_id: IDS.home }, "Synthetic view source", {
+    Name: { id: "title", name: "Name", type: "title", title: {} },
+    Score: { id: "score", name: "Score", type: "number", number: { format: "number" } },
+    Status: { id: "status", name: "Status", type: "status", status: {
+      options: [{ id: "todo", name: "Todo", color: "gray" }, { id: "done", name: "Done", color: "green" }],
+      groups: [{ id: "g1", name: "To-do", option_ids: ["todo"] }, { id: "g2", name: "In progress", option_ids: [] }, { id: "g3", name: "Complete", option_ids: ["done"] }],
+    } },
+    Due: { id: "date", name: "Due", type: "date", date: {} },
+    Images: { id: "files", name: "Images", type: "files", files: {} },
+  }, true);
+  const fidelityRows = () => viewFixture.rows.map((r, i) => row(
+    "50000000-0000-4000-8000-00000000000" + (i + 1), fidelityDbId, {
+      Name: titleProp(r.title),
+      Score: { id: "score", type: "number", number: r.score },
+      Status: { id: "status", type: "status", status: { id: r.status, name: r.status === "todo" ? "Todo" : "Done", color: "gray" } },
+      Due: { id: "date", type: "date", date: null },
+      Images: { id: "files", type: "files", files: i === 0
+        ? [{ name: "fixture.png", type: "file", file: { url: `${base}/files/pic.png?X-Amz=fixture` } }]
+        : i === 4 ? [{ name: "external.png", type: "external", external: { url: "https://example.org/external.png" } }] : [] },
+    }));
   const homeBlocks = () => [
     block("b1", "heading_1", { rich_text: [rt("Welcome")] }),
     block("b2", "paragraph", {
@@ -277,6 +306,11 @@ export function fakeNotion() {
     ]),
     { ...block(IDS.notes, "child_page", { title: "Notes" }), has_children: true },
     { ...block(IDS.tasks, "child_database", { title: "Tasks" }), has_children: true },
+    ...(withViews ? [
+      { ...block(fidelityDbId, "child_database", { title: "Synthetic view source" }), has_children: true },
+      { ...block(fidelityLinkedId, "child_database", { title: "Synthetic linked source" }), has_children: true,
+        parent: { type: "page_id", page_id: IDS.home }, in_trash: false },
+    ] : []),
     block("b13", "column_list", {}, [
       block("c1", "column", { width_ratio: 0.3 }, [block("c1p", "paragraph", { rich_text: [rt("Left")] })]),
       block("c2", "column", { width_ratio: 0.7 }, [block("c2p", "paragraph", { rich_text: [rt("Right")] })]),
@@ -340,6 +374,7 @@ export function fakeNotion() {
     { ...database(IDS.projects, { type: "workspace", workspace: true }, "Projects", projectsSchema, false),
       icon: { type: "file", file: { url: `${base}/files/pic.png?icon=1` } }, description: [rt("Every project, "), rt("by client.")] },
     wiki(),
+    ...(withViews ? [fidelityDb()] : []),
   ];
 
   const server = http.createServer(async (req, res) => {
@@ -365,6 +400,7 @@ export function fakeNotion() {
     const version = req.headers["notion-version"];
     if (version !== "2022-06-28" && version !== "2026-03-11") return send(400, { code: "invalid_version", message: "Unexpected API version" });
     const modern = version === "2026-03-11";
+    versions.add(version);
     const p = url.pathname;
     const cursor = body.start_cursor ?? url.searchParams.get("start_cursor");
     if (p === "/v1/users/me") return send(200, { object: "user", id: "bot", type: "bot", bot: {} });
@@ -394,6 +430,7 @@ export function fakeNotion() {
               description: [rt("Every project, "), rt("by client.")],
             },
             wiki(),
+            ...(withViews ? [fidelityDb(), ...fidelityRows()] : []),
             ...tasksRows(),
             ...(added ? [page("99999999-9999-9999-9999-999999999999", { type: "workspace", workspace: true }, "Incremental page", "2024-02-01T10:00:00.000Z")] : []),
           ].filter((x) => !omitted || x.id !== IDS.notes).map(x => !modern ? x : x.object === "database"
@@ -403,9 +440,11 @@ export function fakeNotion() {
       );
     }
     let m = /^\/v1\/databases\/([^/]+)\/query$/.exec(p);
-    if (m && !modern) return send(200, list(m[1] === IDS.tasks ? [...tasksRows(), wiki()] : m[1] === IDS.wiki ? [] : projectRows(), cursor));
+    if (m && !modern) return send(200, list(m[1] === IDS.tasks ? [...tasksRows(), wiki()] : m[1] === IDS.wiki ? [] : m[1] === fidelityDbId && withViews ? fidelityRows() : projectRows(), cursor));
     m = /^\/v1\/databases\/([^/]+)$/.exec(p);
     if (m && modern) {
+      if (withViews && m[1] === fidelityLinkedId) return send(200, { object: "database", id: fidelityLinkedId,
+        parent: { type: "page_id", page_id: IDS.home }, in_trash: false, data_sources: [] });
       const found = databases().find(d => d.id === m![1]);
       if (found) return send(200, modernContainer(found));
     }
@@ -415,9 +454,20 @@ export function fakeNotion() {
       if (found) {
         if (!m[2]) return send(200, modernSource(found));
         const rows = found.id === IDS.tasks ? [...tasksRows().map(modernPage), modernSource(wiki())]
-          : found.id === IDS.projects ? projectRows().map(modernPage) : [];
+          : found.id === IDS.projects ? projectRows().map(modernPage) : found.id === fidelityDbId ? fidelityRows().map(modernPage) : [];
         return send(200, list(rows, cursor));
       }
+    }
+    if (modern && p === "/v1/views") {
+      const containerId = url.searchParams.get("database_id");
+      const sourceId = url.searchParams.get("data_source_id");
+      const views = withViews ? savedViews().filter(v => containerId ? v.parent.database_id === containerId : v.data_source_id === sourceId) : [];
+      return send(200, list(views.map(v => ({ object: "view", id: v.id, parent: v.parent, type: v.type })), cursor));
+    }
+    m = /^\/v1\/views\/([^/]+)$/.exec(p);
+    if (m && modern && withViews) {
+      const view = savedViews().find(v => v.id === m![1]);
+      if (view) return send(200, view);
     }
     m = /^\/v1\/blocks\/([^/]+)\/children$/.exec(p);
     if (m && breakContent) return send(400, { code: "validation_error", message: "Broken on purpose." });
@@ -448,6 +498,9 @@ export function fakeNotion() {
       fileGate = gate;
       return control;
     },
+    enableViews() { withViews = true; },
+    editViews() { changedViews = true; },
+    observedVersions() { return [...versions]; },
     addPage() { added = true; },
     omitNotes(value: boolean) { omitted = value; },
     breakPagination(value: boolean) { brokenPagination = value; },
