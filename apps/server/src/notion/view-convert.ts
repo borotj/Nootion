@@ -145,8 +145,12 @@ function filterEvidence(raw: unknown, ctx: ViewConversionContext): FilterEvidenc
     if (mode) {
       const conditions = f[mode];
       if (Object.keys(f).length !== 1 || !Array.isArray(conditions) || !conditions.length) return { kind: "unavailable" };
-      const children = conditions.slice(0, 50).map(child => visit(child, depth + 1, root ?? mode));
-      if (conditions.length > 50) children.push({ kind: "truncated" });
+      const children: FilterEvidence[] = [];
+      for (const child of conditions.slice(0, 50)) {
+        if (remaining <= 0) break;
+        children.push(visit(child, depth + 1, root ?? mode));
+      }
+      if (conditions.length > children.length) children.push({ kind: "truncated" });
       return { kind: mode, conditions: children, ...(root && root !== mode ? { reason: "mixed_boolean_operators" as const } : {}) };
     }
     const binding = property(ctx, f.property);
