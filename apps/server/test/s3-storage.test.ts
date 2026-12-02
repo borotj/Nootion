@@ -1,5 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
+import http from "node:http";
+import { once } from "node:events";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FastifyInstance } from "fastify";
 import yauzl from "yauzl";
@@ -136,6 +138,29 @@ describe("private gallery previews", () => {
       await set([bad, image]);
       expect((await admin.get(url(rev))).statusCode).toBe(404);
       expect((await admin.get(url(revision(await snapshot())))).statusCode).toBe(404);
+      // Exact bytes, not ASCII decoding: high-bit aliases must not match either GIF version or either WebP marker.
+      const gif89 = Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64");
+      const gif87 = Buffer.concat([Buffer.from("GIF87a"), gif89.subarray(6)]);
+      const webp = Buffer.from("UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA", "base64");
+      for (const [mime, bytes, offsets] of [
+        ["image/gif", gif87, [0]],
+        ["image/gif", gif89, [5]],
+        ["image/webp", webp, [0, 8]],
+      ] as const) {
+        const goodId = await upload(admin, row.id, "valid-raster", mime, bytes);
+        await set([goodId]);
+        const good = await admin.get(url(revision(await snapshot())));
+        expect(good.statusCode).toBe(200);
+        expect(good.rawPayload).toEqual(bytes);
+        for (const offset of offsets) {
+          const invalidBytes = Buffer.from(bytes);
+          invalidBytes[offset] = invalidBytes[offset]! | 0x80;
+          const badId = await upload(admin, row.id, "invalid-raster", mime, invalidBytes);
+          await set([badId, goodId]);
+          const rejected = await admin.get(url(revision(await snapshot())));
+          expect(rejected.statusCode).toBe(404);
+        }
+      }
       await set([image]);
       const current = revision(await snapshot());
       await app.extractor.drain();
@@ -190,6 +215,94 @@ describe("private gallery previews", () => {
       await store.remove(image);
       expect((await admin.get(url(last))).statusCode).toBe(404);
       await store.putBuffer(image, png, "image/png");
+      if (kind === "s3") {
+        await app.extractor.drain();
+        const address = await app.listen({ port: 0, host: "127.0.0.1" });
+        // Hold the real signed GET before any S3 headers. No mock implements cancellation.
+        let storageResponse: http.ServerResponse | undefined;
+        let reached!: () => void;
+        const requested = new Promise<void>(resolve => { reached = resolve; });
+        let closed!: () => void;
+        const storageClosed = new Promise<void>(resolve => { closed = resolve; });
+        s3.getOverride = (key, res) => {
+          if (key !== image) return false;
+          storageResponse = res;
+          res.once("close", closed);
+          reached();
+          return true;
+        };
+        let openSettled!: () => void;
+        const settled = new Promise<void>(resolve => { openSettled = resolve; });
+        const observedOpen = vi.spyOn(store, "open").mockImplementationOnce(async (...args) => {
+          try { return await open(...args); } finally { openSettled(); }
+        });
+        const transport = http.get(address + url(last), { headers: { cookie: admin.cookie }, agent: false });
+        transport.on("error", () => {});
+        const transportClosed = once(transport, "close", { signal: AbortSignal.timeout(3000) });
+        // Do not wait on the native 30-minute timeout; require the actual upstream socket to close.
+        const deadline = <T>(p: Promise<T>) => new Promise<T>((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error("Delayed gallery operation did not settle")), 3000);
+          p.then(value => { clearTimeout(timer); resolve(value); }, error => { clearTimeout(timer); reject(error); });
+        });
+        try {
+          await deadline(requested);
+          expect(storageResponse!.headersSent).toBe(false);
+          transport.destroy();
+          await Promise.all([deadline(storageClosed), deadline(settled), transportClosed]);
+          expect(storageResponse!.destroyed).toBe(true);
+          expect(storageResponse!.writableEnded).toBe(false);
+        } finally {
+          transport.destroy();
+          storageResponse?.destroy();
+          s3.getOverride = undefined;
+          observedOpen.mockRestore();
+          await deadline(settled);
+        }
+        // The same server/store remains usable after cancellation.
+        expect((await admin.get(url(last))).rawPayload).toEqual(png);
+
+        // Send only four prefix bytes; revoke membership while read(12) is waiting for the remainder.
+        let partial: http.ServerResponse | undefined;
+        let reading!: () => void;
+        const prefixReading = new Promise<void>(resolve => { reading = resolve; });
+        s3.getOverride = (key, res, data, headers) => {
+          if (key !== image) return false;
+          partial = res;
+          res.writeHead(200, headers);
+          res.write(data.subarray(0, 4));
+          return true;
+        };
+        let prefixStream: Awaited<ReturnType<typeof store.open>>;
+        const observedPrefix = vi.spyOn(store, "open").mockImplementationOnce(async (...args) => {
+          prefixStream = await open(...args);
+          const input = prefixStream!.stream;
+          const read = input.read.bind(input);
+          // Observe the actual bounded read without changing its behavior or supplying bytes.
+          vi.spyOn(input, "read").mockImplementation((size?: number) => {
+            const value = read(size);
+            if (size === 12 && value === null && input.readableLength === 4) reading();
+            return value;
+          });
+          return prefixStream;
+        });
+        const prefixRequest = admin.get(url(last));
+        try {
+          await deadline(prefixReading);
+          expect(partial!.writableEnded).toBe(false);
+          await set([]);
+          partial!.end(png.subarray(4));
+          const response = await deadline(prefixRequest);
+          expect(response.statusCode).toBe(404);
+          expect(response.headers["content-type"]).not.toBe("image/png");
+          expect(prefixStream!.stream.destroyed).toBe(true);
+        } finally {
+          partial?.destroy();
+          s3.getOverride = undefined;
+          observedPrefix.mockRestore();
+          await deadline(prefixRequest);
+        }
+        await set([image]);
+      }
       // A session revoked during asynchronous storage open must never receive original bytes.
       let revokeEntered!: () => void;
       let revokeRelease!: () => void;

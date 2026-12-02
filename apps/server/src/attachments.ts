@@ -70,8 +70,8 @@ function rasterSignature(mime: string, prefix: Buffer): boolean {
   switch (mime) {
     case "image/png": return prefix.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
     case "image/jpeg": return prefix[0] === 255 && prefix[1] === 216 && prefix[2] === 255;
-    case "image/gif": return ["GIF87a", "GIF89a"].includes(prefix.subarray(0, 6).toString("ascii"));
-    case "image/webp": return prefix.subarray(0, 4).toString("ascii") === "RIFF" && prefix.subarray(8, 12).toString("ascii") === "WEBP";
+    case "image/gif": return prefix.subarray(0, 6).equals(Buffer.from("GIF87a")) || prefix.subarray(0, 6).equals(Buffer.from("GIF89a"));
+    case "image/webp": return prefix.subarray(0, 4).equals(Buffer.from("RIFF")) && prefix.subarray(8, 12).equals(Buffer.from("WEBP"));
     default: return false;
   }
 }
@@ -104,20 +104,22 @@ function rasterPrefix(stream: Readable): Promise<Buffer | null> {
 export async function sendGalleryPreview(reply: FastifyReply, dataDir: string, a: GalleryAttachment, authorized: () => boolean) {
   reply.header("cache-control", "private, no-store");
   let source: Readable | undefined;
-  let closed = false;
+  const controller = new AbortController();
   let handedOff = false;
-  const cancel = () => { closed = true; source?.destroy(); };
+  const cancel = () => { controller.abort(); source?.destroy(); };
   reply.raw.once("close", cancel);
   try {
     if (!GALLERY_RASTER_TYPES.has(a.mimeType)) throw notFound();
-    const opened = await fileStore(dataDir).open(a.id);
+    if (reply.raw.destroyed) cancel();
+    controller.signal.throwIfAborted();
+    const opened = await fileStore(dataDir).open(a.id, undefined, controller.signal);
     if (!opened) throw notFound();
     source = opened.stream;
     // Keep a storage failure between prefix validation and stream consumption from becoming an unhandled event.
     source.on("error", () => {});
-    if (closed || reply.raw.destroyed || opened.size !== a.size || opened.size < 12) throw notFound();
+    if (controller.signal.aborted || reply.raw.destroyed || opened.size !== a.size || opened.size < 12) throw notFound();
     const prefix = await rasterPrefix(source);
-    if (!prefix || !rasterSignature(a.mimeType, prefix) || closed || source.destroyed || !authorized()) throw notFound();
+    if (!prefix || !rasterSignature(a.mimeType, prefix) || controller.signal.aborted || source.destroyed || !authorized()) throw notFound();
     const stream = source;
     const output = Readable.from((async function* () {
       try {
@@ -137,6 +139,10 @@ export async function sendGalleryPreview(reply: FastifyReply, dataDir: string, a
       .header("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox");
     handedOff = true;
     return reply.send(output);
+  } catch (error) {
+    if (!controller.signal.aborted) throw error;
+    // The transport is already gone; do not try to serialize an error response.
+    reply.hijack();
   } finally {
     if (!handedOff) {
       source?.destroy();
