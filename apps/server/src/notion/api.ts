@@ -218,13 +218,19 @@ export class NotionClient {
   private async all<T>(method: "GET" | "POST", path: string, body: Record<string, unknown> = {}): Promise<T[]> {
     const out: T[] = [];
     let cursor: string | null = null;
+    const seen = new Set<string>();
     do {
       const page: ListResponse<T> =
         method === "GET"
           ? await this.request("GET", `${path}${path.includes("?") ? "&" : "?"}page_size=100${cursor ? `&start_cursor=${encodeURIComponent(cursor)}` : ""}`)
           : await this.request("POST", path, { ...body, page_size: 100, ...(cursor ? { start_cursor: cursor } : {}) });
+      if (!Array.isArray(page.results) || typeof page.has_more !== "boolean" ||
+          (page.has_more ? typeof page.next_cursor !== "string" || !page.next_cursor || seen.has(page.next_cursor) : page.next_cursor !== null)) {
+        throw new NotionError(502, "incomplete_list", "Incomplete or cyclic Notion list");
+      }
       out.push(...page.results);
       cursor = page.has_more ? page.next_cursor : null;
+      if (cursor) seen.add(cursor);
     } while (cursor);
     return out;
   }
