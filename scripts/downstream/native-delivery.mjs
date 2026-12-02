@@ -10,11 +10,14 @@ const need=(v,m)=>{if(!v)throw Error(m);};
 const exec=(cmd,args)=>execFileSync(cmd,args,{encoding:'utf8',timeout:60000,maxBuffer:16*1024*1024}).trim();
 const git=(...args)=>exec('git',args);
 const api=path=>JSON.parse(exec('gh',['api',path]));
- // Only an already-listed historical run/attempt may disappear during retrieval.
- // Never use this adapter for current build evidence or registry/provenance checks.
+// Only an already-listed historical run/attempt may disappear during retrieval.
+// Never use this adapter for current build evidence or registry/provenance checks.
 export function historicalMetadata(path,call=api){
-  try{return call(path);}
-  catch(error){
+  try{
+    const value=call(path);
+    need(value&&typeof value==='object'&&!Array.isArray(value),'Invalid historical metadata response');
+    return value;
+  }catch(error){
     if(error.status!==1||!/^gh: Not Found \(HTTP 404\)\s*$/.test(String(error.stderr||'').trim()))throw error;
     let body;
     try{body=JSON.parse(String(error.stdout||''));}catch{throw error;}

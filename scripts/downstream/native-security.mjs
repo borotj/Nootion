@@ -61,7 +61,8 @@ export function imageFindings(scan) {
     need(vulnerabilities === undefined || Array.isArray(vulnerabilities), 'Invalid image vulnerabilities');
     return (vulnerabilities || []).map(v => {
       need([v.VulnerabilityID,v.PkgName,v.InstalledVersion].every(text), 'Invalid image finding identity');
-      need(v.FixedVersion === undefined || typeof v.FixedVersion === 'string', 'Invalid fix metadata');
+      need((v.FixedVersion === undefined || typeof v.FixedVersion === 'string') &&
+        (v.Status === undefined || typeof v.Status === 'string'), 'Invalid fix metadata');
       // Trivy 0.69.3 emits fixed for a nonempty FixedVersion and affected
       // for an unknown advisory status with no reported fix. Missing Status
       // is not evidence that the finding is known unfixed.

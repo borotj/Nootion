@@ -76,4 +76,6 @@ test('Trivy status and fixed version jointly determine native HIGH disposition',
     assert.equal(run(normalized,[id]),'block');
   }
   assert.throws(()=>imageFindings(scan({Status:'affected',FixedVersion:3})));
+  assert.throws(()=>imageFindings(scan({Status:null})));
+  assert.throws(()=>imageFindings(scan({Status:2})));
 });

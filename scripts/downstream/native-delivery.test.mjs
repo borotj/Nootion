@@ -99,6 +99,8 @@ test('historical attempt or job absence is unavailable, not acceptance or an out
     Object.assign(absent('workflow-runs'),{stdout:'{"message":"Not Found","status":"404"}'}),
     Object.assign(absent('workflow-runs'),{code:'ETIMEDOUT',status:null})
   ])assert.throws(()=>channelAcceptance(prior,()=>{throw error;},list([run])));
+  for(const invalid of [null,[],false,'not an object'])
+    assert.throws(()=>channelAcceptance(prior,()=>invalid,list([run])));
   assert.throws(()=>channelAcceptance(prior,missingJobs,()=>{throw absent('workflow-runs');}));
   assert.equal(historicalMetadata('historical',missingJobs),null);
   // A missing original build is never accepted by the exact-current reuse path.
