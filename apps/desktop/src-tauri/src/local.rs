@@ -125,14 +125,12 @@ fn receipt_launch_state(base: &Path, data: &Path) -> Result<PathBuf, String> {
         || !absent(&base.join("receipt-launch.json.lock"))
         || fs::read_dir(data).map_err(|e| e.to_string())?.next().is_some()
     {
-        return Err("receipt_enrollment_required: existing local data or launch state requires explicit enrollment; see docs/DESKTOP.md".into());
+        return Err(
+            "receipt_enrollment_required: existing local data or launch state requires explicit enrollment; see docs/DESKTOP.md".into()
+        );
     }
     // Exclusive create: a partial write or competing enrollment fails closed; never overwrite.
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&state)
-        .map_err(|e| e.to_string())?;
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&state).map_err(|e| e.to_string())?;
     file.write_all(br#"{"contractVersion":2,"mode":"normal","evidenceRef":"fresh-desktop-install","maintenanceAllowed":false}"#)
         .and_then(|_| file.sync_all())
         .map_err(|e| e.to_string())?;
@@ -291,8 +289,7 @@ mod tests {
         assert!(receipt_launch_state(&base, &data).is_err());
         fs::remove_dir(&lock).unwrap();
         assert_eq!(receipt_launch_state(&base, &data).unwrap(), for_node(&state));
-        let record: serde_json::Value =
-            serde_json::from_slice(&fs::read(&state).unwrap()).unwrap();
+        let record: serde_json::Value = serde_json::from_slice(&fs::read(&state).unwrap()).unwrap();
         assert_eq!(record["contractVersion"], 2);
         assert_eq!(record["mode"], "normal");
         assert_eq!(record["maintenanceAllowed"], false);
