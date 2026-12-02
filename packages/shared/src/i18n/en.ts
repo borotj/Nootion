@@ -1368,7 +1368,7 @@ export const en = {
   "mentions.someone": "Someone",
   "notion.again": "Import again",
   "notion.againHelp":
-    "Pages already imported are updated when they changed in Notion: their content is then replaced, edits made in Nootion included. The others are left as they are.",
+    "New source objects are added. Existing imported data is updated only when local safety is verified. Conflicts and existing collaborative content are preserved.",
   "notion.changeToken": "Use another secret",
   "notion.confirmForget": "Forget the Notion secret of this space? What was imported stays.",
   "notion.connected": "A Notion secret is saved for this space.",

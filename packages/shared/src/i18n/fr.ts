@@ -1375,7 +1375,7 @@ export const fr: Messages = {
   "mentions.someone": "Quelqu'un",
   "notion.again": "Importer à nouveau",
   "notion.againHelp":
-    "Les pages déjà importées sont mises à jour si elles ont changé dans Notion : leur contenu est alors remplacé, modifications faites dans Nootion comprises. Les autres ne bougent pas.",
+    "Les nouveaux objets source sont ajoutés. Les données déjà importées ne sont mises à jour que si leur état local est vérifié. Les conflits et contenus collaboratifs existants sont préservés.",
   "notion.changeToken": "Utiliser un autre secret",
   "notion.confirmForget": "Oublier le secret Notion de cet espace ? Ce qui a été importé reste.",
   "notion.connected": "Un secret Notion est enregistré pour cet espace.",
