@@ -215,6 +215,66 @@ describe("MCP server", () => {
     } finally { await client.close(); }
   });
 
+  it("resizes only complete native groups and refuses malformed, legacy or unauthorized targets before writing", async () => {
+    const pageId = await boris.createPage(personal, "Synthetic resize boundaries");
+    const endpoint = "/api/pages/" + pageId + "/dashboard-layout";
+    const groupId = randomUUID(), columnIds = [randomUUID(), randomUUID(), randomUUID()];
+    const legacyId = randomUUID(), legacyColumn = randomUUID();
+    const ambiguousId = randomUUID(), ambiguousColumn = randomUUID();
+    const unsupportedId = randomUUID(), unsupportedColumns = [randomUUID(), randomUUID()];
+    const column = (blockId?: string) => ({
+      type: "column", ...(blockId === undefined ? {} : { attrs: { blockId } }), content: [{ type: "paragraph" }],
+    });
+    const group = (blockId: string, columns: ReturnType<typeof column>[]) => ({
+      type: "columns", attrs: { blockId }, content: columns,
+    });
+    const nested = group(groupId, columnIds.map(id => column(id)));
+    await writeContent(app.collab, app.db, pageId, { type: "doc", content: [
+      { type: "columns", content: [{ type: "column", content: [nested] }, column()] },
+      group(legacyId, [column(legacyColumn), column()]),
+      group(ambiguousId, [column(ambiguousColumn), column(ambiguousColumn)]),
+      { type: "callout", content: [group(unsupportedId, unsupportedColumns.map(id => column(id)))] },
+    ] });
+    const initial = (await boris.get(endpoint)).json();
+    const input = { blockId: groupId, columnIds, widths: [0.2, 0.3, 0.5], expectedRevision: initial.revision };
+    const state = () => (app.db.$client.prepare("SELECT content_state FROM pages WHERE id = ?").get(pageId) as { content_state: Buffer }).content_state;
+    const before = state();
+    const patch = (body: object) => boris.patch(endpoint, body);
+    for (const body of [
+      { ...input, blockId: legacyId, columnIds: [legacyColumn, randomUUID()], widths: [0.5, 0.5] },
+      { ...input, blockId: ambiguousId, columnIds: [ambiguousColumn, randomUUID()], widths: [0.5, 0.5] },
+      { ...input, blockId: unsupportedId, columnIds: unsupportedColumns, widths: [0.5, 0.5] },
+      { ...input, columnIds: columnIds.slice(0, 2), widths: [0.5, 0.5] },
+      { ...input, columnIds: [columnIds[0], columnIds[1], randomUUID()] },
+    ]) {
+      const res = await patch(body);
+      expect(res.statusCode, res.body).toBe(409);
+    }
+    for (const body of [
+      { ...input, placement: { index: 0 } }, { ...input, attrs: { width: 1 } },
+      { ...input, widths: undefined }, { ...input, widths: [0.4, 0.6] },
+      { ...input, widths: [0.00001, 0.49999, 0.5] },
+    ]) {
+      const res = await patch(body);
+      expect(res.statusCode, res.body).toBe(400);
+    }
+    const outside = await token([team], false);
+    const denied = await app.inject({ method: "PATCH", url: endpoint, headers: { authorization: "Bearer " + outside }, payload: input });
+    expect(denied.statusCode, denied.body).toBe(404);
+    expect((await boris.patch("/api/pages/" + pageId, { locked: true })).statusCode).toBe(200);
+    expect((await patch(input)).statusCode).toBe(423);
+    expect((await boris.patch("/api/pages/" + pageId, { locked: false })).statusCode).toBe(200);
+    expect(state()).toEqual(before);
+    expect((await boris.get(endpoint)).json()).toEqual(initial);
+    const resize = await patch(input);
+    expect(resize.statusCode, resize.body).toBe(200);
+    expect(resize.json()).toMatchObject({ blockId: groupId, path: [0, 0, 0], columns: columnIds.map((blockId, i) => ({ blockId, width: input.widths[i] })) });
+    expect((await patch(input)).statusCode).toBe(409);
+    const reset = await patch({ ...input, widths: null, expectedRevision: resize.json().revision });
+    expect(reset.statusCode, reset.body).toBe(200);
+    expect((await boris.get(endpoint)).json()).toEqual(initial);
+  });
+
   it("advertises portable input schemas for both token scopes", async () => {
     // Some catalog consumers do not support ECMAScript Unicode property escapes.
     // Inspect the actual tools/list payload, including nested schemas.
