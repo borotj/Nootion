@@ -1,0 +1,137 @@
+/** Version candidate for the read-only fidelity path. The existing transport must send this header. */
+export const FIDELITY_NOTION_VERSION = "2026-03-11" as const;
+
+type Obj = Record<string, unknown>;
+export type FidelityRequest = (method: "GET" | "POST", path: string, body?: Obj) => Promise<unknown>;
+const record = (value: unknown): Obj | undefined =>
+  value !== null && typeof value === "object" && !Array.isArray(value) ? value as Obj : undefined;
+
+/** Only full object identities use UUID normalization; property IDs are opaque. */
+export function notionObjectId(value: unknown): string | null {
+  if (typeof value !== "string" || !/^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.test(value)) return null;
+  return value.replace(/-/g, "").toLowerCase();
+}
+
+function requireId(value: unknown): string {
+  const id = notionObjectId(value);
+  if (!id) throw new Error("Invalid Notion object identity.");
+  return id;
+}
+
+function verifyObject(value: unknown, type: string, expectedId: string): Obj {
+  const o = record(value);
+  if (!o || o.object !== type || notionObjectId(o.id) !== requireId(expectedId)) {
+    throw new Error("Unexpected Notion object identity.");
+  }
+  return o;
+}
+
+/** A completed traversal is returned only when every page and continuation is coherent. */
+async function readAll(load: (cursor: string | null) => Promise<unknown>, types: readonly string[]): Promise<Obj[]> {
+  const out: Obj[] = [];
+  const cursors = new Set<string>();
+  const ids = new Set<string>();
+  let cursor: string | null = null;
+  do {
+    const page = record(await load(cursor));
+    if (!page || page.object !== "list" || typeof page.has_more !== "boolean" || !Array.isArray(page.results)) {
+      throw new Error("Invalid Notion list response.");
+    }
+    if (page.request_status !== undefined) {
+      const status = record(page.request_status);
+      if (!status || status.type !== "complete" || status.incomplete_reason != null) throw new Error("Incomplete Notion list response.");
+    }
+    for (const value of page.results) {
+      const o = record(value);
+      if (!o || typeof o.object !== "string" || !types.includes(o.object)) throw new Error("Unexpected Notion list item.");
+      const id = requireId(o.id);
+      const key = o.object + ":" + id;
+      if (ids.has(key)) throw new Error("Duplicate Notion list identity.");
+      ids.add(key);
+      out.push(o);
+    }
+    if (!page.has_more) {
+      if (page.next_cursor !== null) throw new Error("Inconsistent Notion list cursor.");
+      return out;
+    }
+    if (typeof page.next_cursor !== "string" || !page.next_cursor || cursors.has(page.next_cursor)) {
+      throw new Error("Invalid Notion list continuation.");
+    }
+    cursor = page.next_cursor;
+    cursors.add(cursor);
+  } while (cursor);
+  throw new Error("Incomplete Notion traversal.");
+}
+
+/** Candidate endpoints, using the existing request transport, not a parallel HTTP client. */
+export class FidelityReader {
+  constructor(private readonly request: FidelityRequest) {}
+
+  search() {
+    return readAll(cursor => this.request("POST", "/search", { page_size: 100, ...(cursor ? { start_cursor: cursor } : {}) }), ["page", "data_source"]);
+  }
+
+  async database(id: string) {
+    return verifyObject(await this.request("GET", "/databases/" + requireId(id)), "database", id);
+  }
+
+  async dataSource(id: string) {
+    return verifyObject(await this.request("GET", "/data_sources/" + requireId(id)), "data_source", id);
+  }
+
+  queryDataSource(id: string) {
+    const path = "/data_sources/" + requireId(id) + "/query";
+    return readAll(cursor => this.request("POST", path, { page_size: 100, ...(cursor ? { start_cursor: cursor } : {}) }), ["page", "database", "data_source"]);
+  }
+
+  async views(scope: { databaseId: string } | { dataSourceId: string }) {
+    const byDatabase = "databaseId" in scope;
+    const id = requireId(byDatabase ? scope.databaseId : scope.dataSourceId);
+    const refs = await readAll(cursor => this.request("GET", "/views?" + new URLSearchParams({
+      [byDatabase ? "database_id" : "data_source_id"]: id,
+      page_size: "100", ...(cursor ? { start_cursor: cursor } : {}),
+    })), ["view"]);
+    const views: Obj[] = [];
+    for (const ref of refs) {
+      const viewId = requireId(ref.id);
+      const v = verifyObject(await this.request("GET", "/views/" + viewId), "view", viewId);
+      const parent = record(v.parent);
+      if (parent?.type !== "database_id" || !notionObjectId(parent.database_id) ||
+          (byDatabase ? notionObjectId(parent.database_id) !== id : notionObjectId(v.data_source_id) !== id)) {
+        throw new Error("Conflicting Notion view ownership.");
+      }
+      views.push(v);
+    }
+    return views;
+  }
+}
+
+/** Reuse the historical container identity only for a verified single owned source. */
+export function ownedSourcePair(database: unknown, source: unknown): { databaseId: string; dataSourceId: string } | null {
+  const db = record(database);
+  const ds = record(source);
+  if (!db || !ds || db.object !== "database" || ds.object !== "data_source" || db.in_trash !== false || ds.in_trash !== false) return null;
+  const databaseId = notionObjectId(db.id);
+  const dataSourceId = notionObjectId(ds.id);
+  const parent = record(ds.parent);
+  if (!databaseId || !dataSourceId || databaseId === dataSourceId || parent?.type !== "database_id" ||
+      notionObjectId(parent.database_id) !== databaseId || !Array.isArray(db.data_sources) || db.data_sources.length !== 1 ||
+      notionObjectId(record(db.data_sources[0])?.id) !== dataSourceId || !record(ds.properties)) return null;
+  return { databaseId, dataSourceId };
+}
+
+/** Bind a linked container only to a single verified source; physical block placement is checked separately. */
+export function linkedSourceId(containerId: string, views: readonly unknown[]): string | null {
+  const container = notionObjectId(containerId);
+  if (!container || !views.length) return null;
+  const sources = new Set<string>();
+  for (const raw of views) {
+    const v = record(raw);
+    const parent = record(v?.parent);
+    if (!v || v.object !== "view" || !notionObjectId(v.id) || parent?.type !== "database_id" || notionObjectId(parent.database_id) !== container) return null;
+    const id = notionObjectId(v.data_source_id);
+    if (!id) return null; // Mixed-source/dashboard containers are not inferred.
+    sources.add(id);
+  }
+  return sources.size === 1 ? [...sources][0]! : null;
+}

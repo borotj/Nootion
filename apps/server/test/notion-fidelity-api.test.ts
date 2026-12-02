@@ -1,0 +1,53 @@
+import { describe, expect, it } from "vitest";
+import { FidelityReader, notionObjectId, ownedSourcePair, linkedSourceId, FIDELITY_NOTION_VERSION } from "../src/notion/fidelity-api.js";
+import { viewFixture } from "./notion-view-fixture.js";
+
+const [ordinary, gallery, calendar] = viewFixture.views;
+const db = ordinary.parent.database_id;
+const ds = ordinary.data_source_id;
+const linked = gallery.parent.database_id;
+const list = (ids: string[], next: string | null = null) => ({
+  object: "list", results: ids.map(id => ({ object: "view", id })), next_cursor: next, has_more: next !== null,
+});
+
+describe("Notion fidelity discovery contract", () => {
+  it("keeps returned order across paginated view references, retrieving full metadata", async () => {
+    const calls: string[] = [];
+    const reader = new FidelityReader(async (method, path) => {
+      expect(method).toBe("GET");
+      calls.push(path);
+      if (path.startsWith("/views?")) {
+        const query = new URLSearchParams(path.split("?")[1]);
+        expect(query.get("database_id")).toBe(notionObjectId(linked));
+        return query.has("start_cursor") ? list([calendar.id]) : list([gallery.id], "next");
+      }
+      return path.endsWith(notionObjectId(gallery.id)!) ? gallery : calendar;
+    });
+    expect(FIDELITY_NOTION_VERSION).toBe("2026-03-11");
+    expect(await reader.views({ databaseId: linked })).toEqual([gallery, calendar]);
+    expect(calls).toHaveLength(4);
+    expect(linkedSourceId(linked, [gallery, calendar])).toBe(notionObjectId(ds));
+  });
+
+  it("does not accept partial or cyclic pagination or duplicate IDs", async () => {
+    const incomplete = new FidelityReader(async () => ({ ...list([ordinary.id]), request_status: { type: "incomplete" } }));
+    await expect(incomplete.views({ databaseId: db })).rejects.toThrow("Incomplete");
+    const cycle = new FidelityReader(async (_, path) => path.includes("start_cursor") ? list([gallery.id], "next") : list([ordinary.id], "next"));
+    await expect(cycle.views({ databaseId: db })).rejects.toThrow("continuation");
+    const duplicate = new FidelityReader(async () => list([ordinary.id, notionObjectId(ordinary.id)!]));
+    await expect(duplicate.views({ databaseId: db })).rejects.toThrow("Duplicate");
+  });
+
+  it("does not infer ownership or treat mixed or absent sources as a single one", async () => {
+    const reader = new FidelityReader(async (_, path) => path.startsWith("/views?") ? list([gallery.id]) : gallery);
+    await expect(reader.views({ databaseId: db })).rejects.toThrow("ownership");
+    expect(linkedSourceId(linked, [gallery, { ...calendar, data_source_id: db }])).toBeNull();
+    expect(linkedSourceId(linked, [])).toBeNull();
+    const database = { object: "database", id: db, in_trash: false, data_sources: [{ id: ds }] };
+    const source = { object: "data_source", id: ds, in_trash: false, parent: { type: "database_id", database_id: db }, properties: {} };
+    expect(ownedSourcePair(database, source)).toEqual({ databaseId: notionObjectId(db), dataSourceId: notionObjectId(ds) });
+    expect(ownedSourcePair({ ...database, data_sources: [...database.data_sources, { id: linked }] }, source)).toBeNull();
+    expect(ownedSourcePair(database, { ...source, in_trash: true })).toBeNull();
+    expect(ownedSourcePair(database, { ...source, parent: { type: "database_id", database_id: linked } })).toBeNull();
+  });
+});
