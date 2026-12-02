@@ -1,0 +1,288 @@
+import {
+  VIEW_TYPES, canGroupBy, viewConfigSchema, type DatabaseProperty, type FilterOperator,
+  type ViewConfig, type ViewFilter, type ViewSort, type ViewType,
+} from "@nootion/shared";
+
+/** A verified source property and its already resolved native counterpart. */
+export interface ViewPropertyBinding {
+  source: { id: string; name: string; type: string; options?: readonly { id: string; name: string }[] };
+  local: DatabaseProperty;
+}
+
+/** Resolve only an authorized, live row of the particular native relation's target database. */
+export interface ViewConversionContext {
+  properties: readonly ViewPropertyBinding[];
+  relationRowId?: (property: DatabaseProperty, sourceRowId: string) => string | null;
+}
+
+/** Paths refer to the source view. Keep raw operands out of native view config and logs. */
+export interface ViewConversionIssue {
+  path: string;
+  reason: string;
+  mayShowMoreRows?: true;
+}
+export type ConvertedView =
+  | { outcome: "omitted"; issues: ViewConversionIssue[] }
+  | { outcome: "converted" | "degraded"; name: string; type: ViewType; config: ViewConfig; issues: ViewConversionIssue[] };
+
+type Obj = Record<string, unknown>;
+const object = (v: unknown): Obj | undefined =>
+  v !== null && typeof v === "object" && !Array.isArray(v) ? v as Obj : undefined;
+const text = (v: unknown): v is string => typeof v === "string" && v.length > 0;
+const unique = <T>(values: T[]): T | undefined => values.length === 1 ? values[0] : undefined;
+const dateTypes = ["date", "created_time", "last_edited_time"];
+const numberTypes = ["number", "currency", "percent"];
+
+/** Notion resolves IDs before names. A missing or ambiguous source mapping never falls back to a local name. */
+function property(ctx: ViewConversionContext, key: unknown): ViewPropertyBinding | undefined {
+  if (!text(key)) return undefined;
+  const ids = ctx.properties.filter(p => p.source.id === key);
+  return ids.length ? unique(ids) : unique(ctx.properties.filter(p => p.source.name === key));
+}
+
+function option(p: ViewPropertyBinding, value: unknown): string | undefined {
+  if (!text(value)) return undefined;
+  const source = unique((p.source.options ?? []).filter(o => o.name === value));
+  return source && unique((p.local.config.options ?? []).filter(o => o.id === source.id))?.id;
+}
+
+const numberOps: Record<string, FilterOperator> = {
+  equals: "eq", does_not_equal: "neq", greater_than: "gt", less_than: "lt",
+  greater_than_or_equal_to: "gte", less_than_or_equal_to: "lte",
+};
+const dateOps: Record<string, FilterOperator> = {
+  equals: "is", before: "before", after: "after", on_or_before: "on_or_before", on_or_after: "on_or_after",
+};
+const optionOps: Record<string, FilterOperator> = { equals: "is", does_not_equal: "is_not" };
+
+function predicate(raw: unknown, ctx: ViewConversionContext): ViewFilter | undefined {
+  const f = object(raw);
+  if (!f || Object.keys(f).length !== 2) return undefined;
+  const p = property(ctx, f.property);
+  if (!p) return undefined;
+  const kind = Object.keys(f).find(k => k !== "property")!;
+  const condition = object(f[kind]);
+  if (!condition || Object.keys(condition).length !== 1 || kind !== p.source.type) return undefined;
+  const [op, value] = Object.entries(condition)[0]!;
+  const make = (operator: FilterOperator, v?: string | number): ViewFilter =>
+    ({ propertyId: p.local.id, operator, ...(v === undefined ? {} : { value: v }) });
+  const type = p.local.type;
+  if (kind === "number" && numberTypes.includes(type)) {
+    if ((op === "is_empty" || op === "is_not_empty") && value === true) return make(op);
+    if (typeof value !== "number" || !Number.isFinite(value) || !Object.hasOwn(numberOps, op)) return undefined;
+    const number = type === "percent" ? Math.round(value * 100 * 1e6) / 1e6 : value;
+    return Number.isFinite(number) ? make(numberOps[op]!, number) : undefined;
+  }
+  if (kind === "checkbox" && type === "checkbox" && (op === "equals" || op === "does_not_equal") && typeof value === "boolean") {
+    return make((op === "equals" ? value : !value) ? "checked" : "unchecked");
+  }
+  if ((kind === "select" || kind === "status" || kind === "multi_select") && type === kind) {
+    if ((op === "is_empty" || op === "is_not_empty") && value === true) return make(op);
+    const id = option(p, value);
+    if (!id) return undefined;
+    if (kind === "multi_select") return op === "contains" ? make("contains", id) : op === "does_not_contain" ? make("not_contains", id) : undefined;
+    return Object.hasOwn(optionOps, op) ? make(optionOps[op]!, id) : undefined;
+  }
+  if (kind === "relation" && type === "relation" && text(value)) {
+    if (op !== "contains" && op !== "does_not_contain") return undefined;
+    const rowId = ctx.relationRowId?.(p.local, value);
+    return rowId ? make(op === "contains" ? "contains_id" : "not_contains_id", rowId) : undefined;
+  }
+  // Timestamp/time-zone, relative periods and text collation are not assumed equivalent.
+  if (kind === "date" && type === "date" && typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && Object.hasOwn(dateOps, op)) {
+    const d = new Date(value);
+    if (Number.isFinite(d.getTime()) && d.toISOString().slice(0, 10) === value) return make(dateOps[op]!, value);
+  }
+  return undefined;
+}
+
+/** Flatten only homogeneous Boolean trees; never keep a subset of a failed expression. */
+function expression(raw: unknown, ctx: ViewConversionContext): { mode: "and" | "or"; filters: ViewFilter[] } | undefined {
+  const f = object(raw);
+  if (!f) return undefined;
+  const mode = Object.hasOwn(f, "and") ? "and" : Object.hasOwn(f, "or") ? "or" : null;
+  if (!mode) {
+    const converted = predicate(raw, ctx);
+    return converted ? { mode: "and", filters: [converted] } : undefined;
+  }
+  const walk = (node: unknown, depth: number): ViewFilter[] | undefined => {
+    if (depth > 16) return undefined;
+    const o = object(node);
+    if (!o) return undefined;
+    if (!Object.hasOwn(o, "and") && !Object.hasOwn(o, "or")) {
+      const p = predicate(o, ctx);
+      return p ? [p] : undefined;
+    }
+    const children = o[mode];
+    if (Object.keys(o).length !== 1 || !Array.isArray(children) || !children.length || children.length > 50) return undefined;
+    const out: ViewFilter[] = [];
+    for (const child of children) {
+      const part = walk(child, depth + 1);
+      if (!part || out.length + part.length > 50) return undefined;
+      out.push(...part);
+    }
+    return out;
+  };
+  const filters = walk(f, 0);
+  return filters ? { mode, filters } : undefined;
+}
+
+/** Read-only conversion. Identity ownership, permission checks and guarded persistence belong to the importer. */
+export function convertNotionView(raw: unknown, ctx: ViewConversionContext): ConvertedView {
+  const issues: ViewConversionIssue[] = [];
+  const note = (path: string, reason: string, broadens = false) =>
+    issues.push({ path, reason, ...(broadens ? { mayShowMoreRows: true as const } : {}) });
+  const v = object(raw);
+  if (!v || v.object !== "view" || !text(v.id) || !text(v.name) || v.dashboard_view_id != null ||
+      !(VIEW_TYPES as readonly unknown[]).includes(v.type)) {
+    note("type", "unrepresentable_view");
+    return { outcome: "omitted", issues };
+  }
+  const type = v.type as ViewType;
+  const name = v.name.trim().slice(0, 100);
+  if (!name) {
+    note("name", "invalid_view_name");
+    return { outcome: "omitted", issues };
+  }
+  if (name !== v.name) note("name", "native_name_limit");
+  const config: ViewConfig = {};
+  if (v.filter !== null) {
+    const f = expression(v.filter, ctx);
+    if (f) {
+      config.filters = f.filters;
+      config.filterMode = f.mode;
+    } else note("filter", "unsupported_filter_expression", true);
+  }
+  if (v.quick_filters != null) {
+    const quick = object(v.quick_filters);
+    const filters: ViewFilter[] = [];
+    let failed = !quick;
+    if (quick) for (const [key, condition] of Object.entries(quick)) {
+      const c = object(condition);
+      if (c && !Object.keys(c).length) continue; // A chip without criteria does not restrict rows.
+      const converted = c && !Object.hasOwn(c, "property") && predicate({ property: key, ...c }, ctx);
+      if (!converted || filters.length >= 50) { failed = true; break; }
+      filters.push(converted);
+    }
+    if (failed) note("quick_filters", "unsupported_quick_filter_expression", true);
+    else if (filters.length) config.simpleFilters = filters;
+  }
+  if (v.sorts !== null) {
+    const sorts: ViewSort[] = [];
+    if (!Array.isArray(v.sorts)) note("sorts", "invalid_sort_list");
+    else for (const [i, rawSort] of v.sorts.entries()) {
+      const sort = object(rawSort);
+      const p = sort && property(ctx, sort.property);
+      if (!p || !sort || (sort.direction !== "ascending" && sort.direction !== "descending") || sorts.length >= 20 ||
+          ["formula", "rollup", "file", "relation", "person", "button", "plugin"].includes(p.local.type)) {
+        note("sorts." + i, "unsupported_sort");
+        continue;
+      }
+      sorts.push({ propertyId: p.local.id, direction: sort.direction === "ascending" ? "asc" : "desc" });
+      if (!numberTypes.includes(p.local.type) && p.local.type !== "checkbox") note("sorts." + i, "sort_semantics_not_established");
+    }
+    if (sorts.length) config.sorts = sorts;
+  }
+  const c = object(v.configuration);
+  if (v.configuration !== null && (!c || c.type !== type)) note("configuration", "invalid_configuration");
+  if (c && c.type === type) {
+    const known = new Set(["type", "properties"]);
+    if (c.properties != null) {
+      if (!Array.isArray(c.properties)) note("configuration.properties", "invalid_columns");
+      else {
+        const columns: NonNullable<ViewConfig["columns"]> = [];
+        const seen = new Set<string>();
+        for (const [i, rawColumn] of c.properties.entries()) {
+          const path = "configuration.properties." + i;
+          const column = object(rawColumn);
+          const p = column && property(ctx, column.property_id);
+          if (!column || !p || seen.has(p.local.id) || columns.length >= 500) {
+            note(path, "unresolved_or_duplicate_column");
+            continue;
+          }
+          seen.add(p.local.id);
+          const converted: NonNullable<ViewConfig["columns"]>[number] = { propertyId: p.local.id };
+          if (typeof column.visible === "boolean") converted.hidden = !column.visible;
+          else if (column.visible != null) note(path + ".visible", "invalid_visibility");
+          if (column.width != null) {
+            if (type === "table" && typeof column.width === "number" && Number.isInteger(column.width) && column.width >= 0) {
+              converted.width = Math.max(60, Math.min(1200, column.width));
+              if (converted.width !== column.width) note(path + ".width", "native_width_limit");
+            } else note(path + ".width", "unsupported_width");
+          }
+          if (p.local.type === "title" && columns.length) note(path, "native_title_first");
+          for (const key of Object.keys(column)) {
+            if (!["property_id", "visible", "width"].includes(key) && column[key] != null) note(path + "." + key, "unsupported_column_setting");
+          }
+          columns.push(converted);
+        }
+        config.columns = columns;
+        if ((type === "calendar" || type === "timeline") && columns.some(col => col.hidden === false && ctx.properties.some(p => p.local.id === col.propertyId && p.local.type !== "title"))) {
+          note("configuration.properties", "native_card_display_limit");
+        }
+      }
+    }
+    if (type === "table" || type === "board") {
+      known.add("group_by");
+      if (c.group_by != null) {
+        const group = object(c.group_by);
+        const p = group && property(ctx, group.property_id);
+        if (group && p && canGroupBy(p.local.type) && group.type === p.source.type) {
+          config.groupBy = p.local.id;
+          const equivalentMode = group.group_by === undefined ||
+            (p.local.type === "status" && group.group_by === "option") ||
+            (dateTypes.includes(p.local.type) && group.group_by === "month") || group.group_by === "exact";
+          if (!equivalentMode || group.hide_empty_groups === true || object(group.sort)?.type !== "manual" ||
+              Object.keys(group).some(k => !["type", "property_id", "group_by", "sort", "hide_empty_groups"].includes(k))) {
+            note("configuration.group_by", "partial_grouping");
+          }
+        } else note("configuration.group_by", "unsupported_grouping");
+      } else if (type === "board") note("configuration.group_by", "unresolved_board_group");
+    }
+    if (type === "calendar" || type === "timeline") {
+      known.add("date_property_id");
+      const p = property(ctx, c.date_property_id);
+      if (p && dateTypes.includes(p.local.type)) config.dateProperty = p.local.id;
+      else note("configuration.date_property_id", "unresolved_date_property");
+    }
+    if (type === "calendar") {
+      known.add("view_range");
+      if (c.view_range === "week" || c.view_range === "month") config.calendarMode = c.view_range;
+      else if (c.view_range != null) note("configuration.view_range", "unsupported_calendar_range");
+    }
+    if (type === "timeline") {
+      known.add("preference");
+      const preference = object(c.preference);
+      const zoom = preference?.zoom_level;
+      if (zoom === "day" || zoom === "week" || zoom === "month") config.timelineScale = zoom;
+      else if (zoom != null) note("configuration.preference.zoom_level", "unsupported_timeline_scale");
+      if (preference?.center_timestamp != null) note("configuration.preference.center_timestamp", "unsupported_timeline_center");
+    }
+    if (type === "gallery") {
+      known.add("cover"); known.add("cover_size");
+      if (c.cover_size === "small" || c.cover_size === "medium" || c.cover_size === "large") config.cardSize = c.cover_size;
+      else if (c.cover_size != null) note("configuration.cover_size", "unsupported_card_size");
+      if (c.cover === null) config.showPreview = false;
+      else if (c.cover != null) {
+        const cover = object(c.cover);
+        const p = cover && property(ctx, cover.property_id);
+        if (cover?.type === "property" && p?.local.type === "file") {
+          config.showPreview = true;
+          config.previewPropertyId = p.local.id;
+        } else if (cover?.type === "page_cover" || cover?.type === "page_content") {
+          config.showPreview = true;
+          config.previewPropertyId = null;
+          note("configuration.cover", "native_cover_content_fallback");
+        } else note("configuration.cover", "unsupported_preview");
+      }
+    }
+    for (const key of Object.keys(c)) if (!known.has(key) && c[key] != null) note("configuration." + key, "unsupported_setting");
+  }
+  const parsed = viewConfigSchema.safeParse(config);
+  if (!parsed.success) {
+    // This is an internal mapping failure, not an excuse to persist an invalid view or silently drop a filter.
+    note("configuration", "invalid_native_configuration");
+    return { outcome: "omitted", issues };
+  }
+  return { outcome: issues.length ? "degraded" : "converted", name, type, config: parsed.data, issues };
+}
