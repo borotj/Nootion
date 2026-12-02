@@ -2,7 +2,7 @@
 
 # Nootion
 
-> Independent AGPL-3.0 downstream fork of [Nootion](https://github.com/btronquo/Nootion), extending the native MCP server. See [MCP tools](docs/MCP.md), [governance](docs/downstream/GOVERNANCE.md), and the [release and consumer policy](docs/downstream/RELEASE.md). The upstream badges and feature overview below describe the original project. Downstream images are linux/amd64 restricted test candidates only; no stable downstream release or production clearance exists. See [downstream releases](https://github.com/borotj/Nootion/releases) and [security review](docs/downstream/SECURITY-REVIEW.md).
+> Independent AGPL-3.0 downstream fork of [Nootion](https://github.com/btronquo/Nootion), extending the native MCP server. See [MCP tools](docs/MCP.md), [governance](docs/downstream/GOVERNANCE.md), and the [delivery and consumer policy](docs/downstream/RELEASE.md). The upstream badges and feature overview below describe the original project. Downstream images are linux/amd64 restricted test candidates only; no stable downstream release or production clearance exists. See [downstream container package](https://github.com/borotj/Nootion/pkgs/container/nootion) and [security review](docs/downstream/SECURITY-REVIEW.md).
 
 **Your pages, wikis and real databases, on your own server.**<br>
 An open-source, self-hosted workspace that fits in a single Docker container.
@@ -106,7 +106,7 @@ in a new tab, pin tabs on the left and drag them to reorder.
 
 ## Getting started (upstream)
 
-These instructions use the original upstream image, not the downstream fork. Integrators of this fork must follow the [digest and provenance contract](docs/downstream/RELEASE.md#consumer-contract).
+These instructions use the original upstream image, not the downstream fork. Integrators of this fork must follow the [digest and provenance contract](docs/downstream/RELEASE.md#consumer-verification).
 
 ```bash
 mkdir nootion && cd nootion
@@ -368,10 +368,10 @@ site/            Website and documentation site (GitHub Pages), built from docs/
 
 ## Contributing
 
-For this fork, follow [downstream governance](docs/downstream/GOVERNANCE.md) and open an issue before a change. The following contribution and signing policies describe upstream only.
+For this fork, follow [downstream governance](docs/downstream/GOVERNANCE.md) and open an issue before a change. The [fork contribution guide](CONTRIBUTING.md) applies here. The following contribution and signing policies describe upstream only.
 
 Bug reports and ideas are welcome in the issues. Nootion doesn't accept code contributions (pull requests):
-see [CONTRIBUTING.md](CONTRIBUTING.md).
+see [upstream CONTRIBUTING.md](https://github.com/btronquo/Nootion/blob/7776d1127c10c9c2c2d2de1b9f5a5eddba251fa2/CONTRIBUTING.md).
 For a security issue: [SECURITY.md](SECURITY.md).
 
 ## Upstream code signing policy
@@ -381,7 +381,7 @@ Free code signing on Windows provided by [SignPath.io](https://about.signpath.io
 notarized by Apple.
 
 - Committers and approvers: [Boris](https://github.com/btronquo), the only person who writes code in this
-  repository (see [CONTRIBUTING.md](CONTRIBUTING.md)) and approves each signing of a release.
+  repository (see [upstream CONTRIBUTING.md](https://github.com/btronquo/Nootion/blob/7776d1127c10c9c2c2d2de1b9f5a5eddba251fa2/CONTRIBUTING.md)) and approves each signing of a release.
 - Only installers built by the [Desktop workflow](.github/workflows/desktop.yml) on GitHub Actions, from this
   repository, are signed.
 - Privacy: the desktop app sends nothing to anyone but the Nootion servers its user connects it to. See

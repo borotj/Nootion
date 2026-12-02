@@ -62,7 +62,7 @@ export function ciDisposition(runs, revision) {
 
 export function nextReview(review, tag) {
   const blocker = "Review runtime security and advisory coverage for upstream " + tag;
-  return { ...review, status: "open", blockers: [...new Set([...(Array.isArray(review.blockers) ? review.blockers : []), blocker])], evidence_run: null };
+  return { ...review, status: "open", blockers: [...new Set([...(Array.isArray(review.blockers) ? review.blockers : []), blocker])] };
 }
 
 const command = (program, ...args) => execFileSync(program, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 16 * 1024 * 1024 }).trim();
@@ -160,7 +160,7 @@ function synchronize() {
     } else if (state === "failed") {
       throw new SyncError("Exact candidate CI failed; inspect the linked PR and correct the branch before revalidation.");
     } else {
-      report("Exact candidate CI: " + state + ". Owner merge review and the restricted candidate publication gate remain separate.");
+      report("Exact candidate CI: " + state + ". Owner review and exact merge remain required; native delivery applies the reviewed security policy.");
     }
   } catch (err) {
     const message = err instanceof SyncError ? err.message : "Git or GitHub operation failed; inspect the workflow step and check repository permissions.";

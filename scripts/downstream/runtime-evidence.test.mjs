@@ -42,3 +42,10 @@ test('rejects source, platform, APK mismatch, missing evidence and findings', ()
     const i = fixture(); change(i); assert.throws(() => normalizeRuntimeEvidence(i));
   }
 });
+
+test('native evidence normalization permits findings only after separate policy evaluation', () => {
+  const input = fixture();
+  input.scan.Results[0].Vulnerabilities = [{Severity:'LOW'}];
+  assert.throws(() => normalizeRuntimeEvidence(input));
+  assert.equal(normalizeRuntimeEvidence({...input,allowFindings:true}).runtime.apk_count,1);
+});

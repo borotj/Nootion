@@ -1,7 +1,15 @@
 // Compare security advisories for the *installed* Alpine source packages only.
 // This is an additional drift signal, not exhaustive advisory clearance or a scanner waiver.
-import { canonicalHash } from './candidate-v2-gate.mjs';
-import { need } from './direct-gate.mjs';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+const need = (condition,message) => { if (!condition) throw Error(message); };
+function canonical(v) {
+  if (v === null || typeof v !== 'object') return JSON.stringify(v);
+  if (Array.isArray(v)) return '['+v.map(canonical).join(',')+']';
+  return '{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canonical(v[k])).join(',')+'}';
+}
+const canonicalHash = v => createHash('sha256').update(canonical(v)).digest('hex');
 const names=['main','community'],validName=/^[A-Za-z0-9][A-Za-z0-9+_.-]*$/;
 const max=8*1024*1024;
 function installedOrigins(scan){
@@ -41,7 +49,7 @@ export function alpineSecuritySnapshot(scan,databases){
   return {branch,origins:result,sha256:canonicalHash({branch,origins:result})};
 }
 async function get(url){
-  const res=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(20000),headers:{Accept:'application/json','User-Agent':'nootion-direct-security-review'}});
+  const res=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(20000),headers:{Accept:'application/json','User-Agent':'nootion-native-security-review'}});
   need(res.ok&&res.body,'Alpine security database unavailable');
   const reader=res.body.getReader(),chunks=[];let size=0;
   try{
@@ -55,4 +63,9 @@ async function get(url){
 export async function collectAlpineSecurity(scan){
   const {branch}=installedOrigins(scan);
   return alpineSecuritySnapshot(scan,await Promise.all(names.map(repo=>get('https://secdb.alpinelinux.org/'+branch+'/'+repo+'.json'))));
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try { console.log(JSON.stringify(await collectAlpineSecurity(JSON.parse(readFileSync(process.argv[2],'utf8'))),null,2)); }
+  catch(e) { console.error(e.message); process.exitCode = 1; }
 }
