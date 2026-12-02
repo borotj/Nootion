@@ -121,8 +121,7 @@ function main() {
   need(['audit','image'].includes(kind) && ['strict','native'].includes(mode) && /^\d+$/.test(exitText), 'Invalid policy invocation');
   const read = p => JSON.parse(readFileSync(p,'utf8'));
   const report = read(reportPath), policy = read(policyPath), kev = knownExploited(read(feedPath));
-  // Transition expiry is checked from the immutable develop base by the required PR job.
-  // Stable branch checks remain strict but cannot depend on historical restricted-test approval.
+  // Strict mode admits no exceptions; native mode uses the reviewed scoped policy.
   if (mode === 'native') need(policy.native_policy && Array.isArray(policy.native_policy.exceptions), 'Native risk policy missing');
   const findings = kind === 'audit' ? auditFindings(report, Number(exitText)) :
     (need(exitText === '0','Image scanner failed'), imageFindings(report));
