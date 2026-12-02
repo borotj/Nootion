@@ -1,4 +1,31 @@
-# Container security review — 2026-11-30
+# Container security review
+
+## Native restricted candidate policy (#67)
+
+Owner: #2. The [approved design and owner decision](https://github.com/borotj/Nootion/issues/67#issuecomment-7342068588) are effective only after the exact independently reviewed and separately owner-authorized transition merge. Until then the immutable old-base strict policy and 2026-12-14T00:00:00Z expiry govern. The active native policy in security-review.json is limited to restricted test candidates; no general/stable clearance.
+
+| Finding | Disposition |
+| --- | --- |
+| Invalid/missing/failed scanner or required feed | Block |
+| CRITICAL (including unresolved applicability) or known exploited at any severity/fix state | Block until fixed or exact explicitly accepted exception |
+| Fixable HIGH or HIGH with unknown fix state | Block until fixed or exact explicitly accepted exception |
+| Unfixed HIGH, noncritical, not known exploited | Report, assess and monitor if no other blocker |
+| LOW/MEDIUM/INFO not known exploited | Report and monitor |
+| Unknown severity | Block pending reviewed disposition |
+
+Both pnpm production audit and full Trivy image reports use the same policy. Keep all findings, no scanner-level vulnerability ignore or ignore-unfixed filter. CISA KEV and GitHub advisory aliases supplement scanner findings; installed Alpine source security database and watched vendor recipes/releases supplement native coverage. No exhaustive exploit intelligence or reachability claim. Exact exceptions bind scanner/advisory/component/installed version/severity/fix state/exploitation state, evidence, unchanged restrictions and explicit owner approval; changed finding no longer matches. No blanket future acceptance or wildcard. Current exception list empty. The three historical residual-risk dispositions are separate bounded native review conditions, not suppressions of reported CVEs.
+
+- Tesseract 5.5.2-r0: trusted documents and uploaders only; packaged language models only.
+- System SQLite 3.53.4-r0: no untrusted database imports, SQL or database recovery; trusted inputs only.
+- Incomplete native-library advisory coverage: authenticated and network-restricted trusted testing only; no new known risk preapproved.
+
+The [latest bounded #64 review](https://github.com/borotj/Nootion/issues/6#issuecomment-7340247249) records the current runtime and installed-origin vendor snapshots. Preserve complete reports, compare reviewed risk assumptions and runtime/vendor evidence at publication, and monitor drift. Relevant vendor/advisory/KEV, package/base/runtime, exposure/restriction or coverage changes and failed monitors trigger reviewed reassessment, not global calendar renewal. The old expires_at and prior inventory/approval fields remain historical evidence, not the native gate. Retain the current approved risk scope and no new risk without exact review. Prefer supported vendor/upstream fixes; no speculative custom library build. If the transition expires before approval, stop and obtain explicit reconciliation.
+
+---
+
+## Historical security evidence (unchanged prior decisions)
+
+The following original record is preserved as historical context. Its references to then-active v1/v2/Schema 3 controls and expiry describe those historical decisions; they are not the active native contract after approved #67 activation.
 
 Owner: issue #2. Status: **owner-approved restricted test renewal, subject to exact-source CI and publication gates; not general security clearance**.
 

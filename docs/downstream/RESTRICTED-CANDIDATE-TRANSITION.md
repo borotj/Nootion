@@ -1,5 +1,7 @@
 # Restricted candidate delivery — staged implementation
 
+> Historical contract. The immutable [pre-transition source](https://github.com/borotj/Nootion/tree/937e6fcdd929817df98fcabbe89d6ee3d4de013e) remains authoritative for the #67 transition merge itself. After that explicitly authorized merge, use [RELEASE.md](RELEASE.md); this document is retained only as historical evidence, not an executable publication or recovery route.
+
 Refs #6/#2; [approved design](https://github.com/borotj/Nootion/issues/6#issuecomment-7286551568), [preparation authorization](https://github.com/borotj/Nootion/issues/6#issuecomment-7286615388).
 
 ## Historical status: v2 activation

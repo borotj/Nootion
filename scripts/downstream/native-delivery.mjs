@@ -85,10 +85,23 @@ export async function verifyProvenance(identity){
   verifyBuildJobs({run:metadata,jobs:jobList.jobs,artifacts:artifactList.artifacts,source:identity.source,runId:run,attempt});
   return {run,attempt};
 }
+function verifyChannelAcceptance(source){
+  const list=api('repos/'+repo+'/actions/workflows/ci.yml/runs?head_sha='+source+'&branch=develop&status=success&per_page=100');
+  need(Array.isArray(list.workflow_runs)&&list.total_count===list.workflow_runs.length,'Incomplete channel acceptance history');
+  for(const run of list.workflow_runs){
+    if(run.head_sha!==source||run.head_branch!=='develop'||run.path!==workflow||run.repository?.full_name!==repo||
+      run.conclusion!=='success'||!['push','workflow_dispatch'].includes(run.event))continue;
+    const jobs=api('repos/'+repo+'/actions/runs/'+run.id+'/attempts/'+run.run_attempt+'/jobs?per_page=100');
+    need(jobs.total_count===jobs.jobs?.length,'Incomplete channel job history');
+    if(['verify','channel'].every(name=>jobs.jobs.filter(j=>j.name===name&&j.conclusion==='success').length===1))return;
+  }
+  throw Error('Channel has no independently verified successful native advance; explicit reconciliation required');
+}
 async function channelState(source){
   const channel=await inspectManifest('develop');
   if(channel){
     await verifyProvenance(channel);
+    verifyChannelAcceptance(channel.source);
     git('merge-base','--is-ancestor',channel.source,source);
     const exact=await inspectManifest('develop-'+channel.source);
     need(exact?.digest===channel.digest,'Channel is not bound to its immutable tag');

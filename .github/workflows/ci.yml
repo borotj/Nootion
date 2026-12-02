@@ -55,7 +55,7 @@ jobs:
           if jq -e '.native_policy != null' docs/downstream/security-review.json >/dev/null; then
             echo "mode=native" >> "$GITHUB_OUTPUT"
           else
-            jq -e '.mode == "direct"' docs/downstream/candidate-delivery.json >/dev/null
+            if [ "$BRANCH" = develop ]; then jq -e '.mode == "direct"' docs/downstream/candidate-delivery.json >/dev/null; fi
             jq -e --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '.status == "approved" and (.blockers | length == 0) and .expires_at > $now' docs/downstream/security-review.json >/dev/null
             echo "mode=strict" >> "$GITHUB_OUTPUT"
           fi
@@ -136,6 +136,10 @@ jobs:
         run: |
           set -eu
           mkdir -p audit-evidence
+          jq -e '.pnpm.auditConfig == null and .auditConfig == null' package.json >/dev/null
+          if grep -Eq '^[[:space:]]*(audit|auditConfig|ignoreCves|ignoreGhsas):' pnpm-workspace.yaml; then
+            echo "Scanner-level audit exclusions are not permitted"; exit 1
+          fi
           curl --fail --silent --show-error --retry 2 --max-time 40 https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json -o audit-evidence/kev.json
           code=0
           pnpm audit --prod --json --audit-level low > audit-evidence/pnpm-audit.json || code=$?
@@ -496,6 +500,7 @@ jobs:
           node-version: 26
       - name: Require full exact native validation
         env:
+          GH_TOKEN: ${{ github.token }}
           TEST_SHA: ${{ needs.test.outputs.revision }}
           MODE: ${{ steps.revision.outputs.mode }}
         run: |
@@ -540,27 +545,35 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Push only the exact tested image
+        id: push
         if: needs.delivery-plan.outputs.mode == 'build'
         env:
           EXPECTED_ID: ${{ steps.checks.outputs.image-id }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -eu
+          set -euo pipefail
           test "$(gh api repos/borotj/Nootion/branches/develop --jq .commit.sha)" = "$GITHUB_SHA"
           test "$(docker image inspect --format '{{.Id}}' nootion-candidate:tested)" = "$EXPECTED_ID"
           tag="ghcr.io/borotj/nootion:develop-$GITHUB_SHA"
           docker tag nootion-candidate:tested "$tag"
-          docker push "$tag"
+          docker push "$tag" | tee "$RUNNER_TEMP/native-push.txt"
+          pushed="$(sed -nE 's/^.*digest: (sha256:[a-f0-9]{64}) size: [0-9]+$/\1/p' "$RUNNER_TEMP/native-push.txt")"
+          [[ "$pushed" =~ ^sha256:[a-f0-9]{64}$ ]]
+          echo "digest=$pushed" >> "$GITHUB_OUTPUT"
       - name: Verify actual registry root and tested configuration
         id: published
         env:
+          PUSH_DIGEST: ${{ steps.push.outputs.digest }}
           EXPECTED_ID: ${{ steps.checks.outputs.image-id }}
           EXISTING_DIGEST: ${{ needs.delivery-plan.outputs.digest }}
         run: |
           set -eu
           node scripts/downstream/registry-manifest.mjs "develop-$GITHUB_SHA" --require > security-evidence/registry.json
           test "$(jq -er .config security-evidence/registry.json)" = "$EXPECTED_ID"
-          if [ -n "$EXISTING_DIGEST" ]; then test "$(jq -er .digest security-evidence/registry.json)" = "$EXISTING_DIGEST"; fi
+          expected="$EXISTING_DIGEST"
+          if [ -z "$expected" ]; then expected="$PUSH_DIGEST"; fi
+          [[ "$expected" =~ ^sha256:[a-f0-9]{64}$ ]]
+          test "$(jq -er .digest security-evidence/registry.json)" = "$expected"
       - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
         if: needs.delivery-plan.outputs.mode == 'build'
         with:
@@ -615,7 +628,9 @@ jobs:
           test "$(jq -er .digest security-evidence/registry.json)" = "$DIGEST"
           test "$(jq -er .config security-evidence/registry.json)" = "$CONFIG"
           test "$(jq -er .Metadata.ImageID security-evidence/trivy.json)" = "$CONFIG"
-          jq -e 'all(.[]; .disposition != "block")' security-evidence/disposition.json audit-evidence/disposition.json >/dev/null
+          for report in security-evidence/disposition.json audit-evidence/disposition.json; do
+            jq -e 'type == "array" and all(.[]; .disposition == "monitor" or .disposition == "accepted-exception")' "$report" >/dev/null
+          done
           node scripts/downstream/native-delivery.mjs verify "$GITHUB_SHA" "$DIGEST" "$CONFIG"
   channel:
     needs: [delivery-plan, delivery, verify]

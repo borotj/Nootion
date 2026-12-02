@@ -1,5 +1,7 @@
 # Direct restricted candidate delivery (schema 3)
 
+> Historical contract. The immutable [pre-transition source](https://github.com/borotj/Nootion/tree/937e6fcdd929817df98fcabbe89d6ee3d4de013e) remains authoritative for the #67 transition merge itself. After that explicitly authorized merge, use [RELEASE.md](RELEASE.md); this document is retained only as historical evidence, not an executable publication or recovery route.
+
 Refs #6, #2, #41 and #53. [Approved design](https://github.com/borotj/Nootion/issues/6#issuecomment-7307794529). This contract applies only when candidate-delivery.json selects direct. Scope remains restricted-test-candidate-only, expiry remains 2026-12-14T00:00:00Z, and the existing three residual-risk dispositions are unchanged. No general clearance, stable release, automatic merge, deployment, backup or rollback authority.
 
 ## Lifecycle
