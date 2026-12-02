@@ -7,6 +7,10 @@ import { fileStore } from "./files.js";
 import { purgeOrphanViews } from "./databases.js";
 import { loadConfig } from "./config.js";
 import { openDb } from "./db/index.js";
+
+// Retired or unsupported commands must not start a writable server.
+if (process.argv.length > 2) throw new Error("Unsupported server command");
+
 const config = loadConfig();
 const db = openDb(path.join(config.dataDir, "nootion.db"));
 const app = await buildApp({ db, config, logger: true });
