@@ -139,6 +139,7 @@ const READS = [/^\/api\/databases\/[^/]+\/query$/];
 export function tokenRefusal(scope: TokenScope, method: string, url: string): "not_allowed" | "read_only" | null {
   const path = url.split("?")[0]!;
   const m = method === "HEAD" ? "GET" : method;
+  if (/^\/api\/databases\/[^/]+\/views\/[^/]+\/rows\/[^/]+\/preview\/?$/.test(path)) return "not_allowed";
   if (path === "/api/admin/bulk-receipts" || path.startsWith("/api/admin/bulk-receipts/")) return "not_allowed";
   if (/^\/api\/databases\/[^/]+\/bulk-operation-ids\/?$/.test(path) && m !== "POST") return "not_allowed";
   if (/^\/api\/databases\/[^/]+\/bulk-receipt-capacity\/?$/.test(path) && m !== "GET") return "not_allowed";

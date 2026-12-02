@@ -307,6 +307,8 @@ export interface DatabaseData {
   properties: DatabaseProperty[];
   views: DatabaseViewInfo[];
   rows: DatabaseRow[];
+  /** Fresh private session evidence, never persisted or included in public responses. */
+  galleryPreviews?: { accountId: string; sessionEpoch: string; views: Record<string, Record<string, string>> };
   /** Live, authorized targets of saved relation identity predicates, scoped to their property. */
   relationIdentityTargets?: Record<string, readonly string[]>;
   /** Names of the people referenced by person / created_by cells. */
