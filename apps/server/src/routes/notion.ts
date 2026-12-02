@@ -2,9 +2,9 @@ import { randomUUID } from "node:crypto";
 import type { FastifyPluginAsync } from "fastify";
 import { eq } from "drizzle-orm";
 import { notionImportInput, t, type NotionImportStatus } from "@nootion/shared";
-import { notionConnections } from "../db/schema.js";
+import { notionConnections, users } from "../db/schema.js";
 import { HttpError, notFound, parseBody, requireUser } from "../http.js";
-import { CAN_CREATE_ROOT_PAGES, requirePageRole, requireWorkspaceRole } from "../permissions.js";
+import { CAN_CREATE_ROOT_PAGES, getWorkspaceRole, requirePageRole, requireWorkspaceRole } from "../permissions.js";
 import { decryptSecret, encryptSecret, secretKey } from "../secrets.js";
 import { requestLocale, withLocale } from "../i18n.js";
 import { NotionClient, NotionError } from "../notion/api.js";
@@ -63,6 +63,7 @@ export const notionRoutes: FastifyPluginAsync = async (app) => {
       throw new HttpError(502, "notion_unreachable", t("error.notionUnreachable"));
     }
     // Authentication is asynchronous: another request can start an import or permissions can change meanwhile.
+    if (db.select({ disabled: users.disabled }).from(users).where(eq(users.id, user.id)).get()?.disabled !== false) throw notFound();
     requireWorkspaceRole(db, user.id, input.workspaceId, CAN_CREATE_ROOT_PAGES);
     if (input.parentId) {
       const { page } = requirePageRole(db, user.id, input.parentId, "editor");
@@ -107,7 +108,10 @@ export const notionRoutes: FastifyPluginAsync = async (app) => {
       .then(() => {
         job.status = "done";
         req.log.info({ workspaceId: input.workspaceId, report: job.report }, "Notion import done");
-        db.update(notionConnections).set({ lastImportAt: new Date() }).where(eq(notionConnections.workspaceId, input.workspaceId)).run();
+        const role = getWorkspaceRole(db, user.id, input.workspaceId);
+        if (role && CAN_CREATE_ROOT_PAGES.includes(role) && db.select({ disabled: users.disabled }).from(users).where(eq(users.id, user.id)).get()?.disabled === false) {
+          db.update(notionConnections).set({ lastImportAt: new Date() }).where(eq(notionConnections.workspaceId, input.workspaceId)).run();
+        }
       })
       .catch((e) => {
         req.log.error(e, "Notion import failed");

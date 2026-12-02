@@ -27,6 +27,10 @@ afterEach(async () => {
 async function runImport(body: Record<string, unknown> = { token: "secret_good_token" }, expected = "done", who = boris) {
   const res = await who.post("/api/import/notion", { workspaceId: ws, ...body });
   expect(res.statusCode, res.body).toBe(200);
+  return waitImport(expected, who);
+}
+
+async function waitImport(expected = "done", who = boris) {
   for (let i = 0; i < 200; i++) {
     const status = (await who.get(`/api/import/notion?workspaceId=${ws}`)).json();
     if (status.job.status !== "running") {
@@ -395,6 +399,26 @@ describe("Notion import", () => {
     expect(JSON.stringify(content(notes.id))).toContain("First notes.");
     expect((await tree()).length).toBe(count - 1);
     expect((await boris.get(`/api/pages/${notes.id}`)).json().page.workspaceId).toBe(personal);
+  });
+
+  it("rechecks workspace authorization after asynchronous discovery", async () => {
+    ws = (await boris.post("/api/workspaces", { name: "Synthetic" })).json().workspace.id;
+    const editor = await inviteUser(app, boris, { name: "Editor", email: "editor@example.org", password: "editor-password" });
+    await boris.put(`/api/workspaces/${ws}/members`, { userId: await editor.id(), role: "editor" });
+    await runImport();
+    const before = await tree();
+    notion.addPage();
+    const gate = notion.pauseSearch();
+    try {
+      expect((await editor.post("/api/import/notion", { workspaceId: ws })).statusCode).toBe(200);
+      await gate.entered;
+      await boris.put(`/api/workspaces/${ws}/members`, { userId: await editor.id(), role: "viewer" });
+    } finally {
+      gate.release();
+    }
+    const result = await waitImport();
+    expect(result.job.report.notes.conflict).toBeGreaterThan(0);
+    expect((await tree()).map((p) => p.id).sort()).toEqual(before.map((p) => p.id).sort());
   });
 
   it("refuses bad tokens and people outside the space", async () => {

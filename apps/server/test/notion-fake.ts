@@ -45,6 +45,7 @@ export function fakeNotion() {
   let omitted = false;
   let brokenPagination = false;
   let brokenFile = false;
+  let searchGate: { enter: () => void; released: Promise<void> } | undefined;
   let breakContent = false;
   const page = (id: string, parent: unknown, title: string, edited: string, icon: unknown = null, cover: unknown = null) => ({
     object: "page",
@@ -299,6 +300,9 @@ export function fakeNotion() {
     if (p === "/v1/users")
       return send(200, list([{ object: "user", id: IDS.ada, name: "Ada", type: "person", person: { email: "boris@example.com" } }], cursor));
     if (p === "/v1/search") {
+      const gate = searchGate;
+      searchGate = undefined;
+      if (gate) { gate.enter(); await gate.released; }
       if (brokenPagination) return send(200, { object: "list", results: [], has_more: true, next_cursor: null });
       return send(
         200,
@@ -343,6 +347,14 @@ export function fakeNotion() {
     /** Page contents fail to load, which stops an import halfway. */
     breakContent(broken: boolean) {
       breakContent = broken;
+    },
+    pauseSearch() {
+      let enter!: () => void;
+      let release!: () => void;
+      const entered = new Promise<void>((resolve) => { enter = resolve; });
+      const released = new Promise<void>((resolve) => { release = resolve; });
+      searchGate = { enter, released };
+      return { entered, release };
     },
     addPage() { added = true; },
     omitNotes(value: boolean) { omitted = value; },

@@ -270,15 +270,28 @@ export class NotionClient {
   }
 
   /** Downloads a file (Notion's own file addresses expire after an hour). */
-  async download(url: string, maxBytes: number): Promise<{ data: Buffer; type: string } | null> {
+  async download(url: string, maxBytes: number, allowed: (url: URL) => boolean): Promise<{ data: Buffer; type: string } | null> {
     try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(120_000) });
-      if (!res.ok || !res.body) return null;
-      const length = Number(res.headers.get("content-length"));
-      if (length > maxBytes) return null;
-      const data = Buffer.from(await res.arrayBuffer());
-      if (data.length > maxBytes) return null;
-      return { data, type: (res.headers.get("content-type") ?? "application/octet-stream").split(";")[0]!.trim() };
+      let target = new URL(url);
+      const signal = AbortSignal.timeout(120_000);
+      for (let redirects = 0; redirects <= 5; redirects++) {
+        if (!allowed(target)) return null;
+        const res = await fetch(target, { signal, redirect: "manual" });
+        if ([301, 302, 303, 307, 308].includes(res.status)) {
+          const location = res.headers.get("location");
+          await res.body?.cancel();
+          if (!location) return null;
+          target = new URL(location, target);
+          continue;
+        }
+        if (!res.ok || !res.body) return null;
+        const length = Number(res.headers.get("content-length"));
+        if (length > maxBytes) return null;
+        const data = Buffer.from(await res.arrayBuffer());
+        if (data.length > maxBytes) return null;
+        return { data, type: (res.headers.get("content-type") ?? "application/octet-stream").split(";")[0]!.trim() };
+      }
+      return null;
     } catch {
       return null;
     }

@@ -239,7 +239,7 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
 
   // Parent of each item among the imported ones. Pages inside a block (a column, a toggle) belong to that block's page.
   const blockParents = new Map<string, Parent>();
-  const parentOf = async (parent: Parent): Promise<string | null> => {
+  const parentOf = async (parent: Parent): Promise<string | null | undefined> => {
     for (let p = parent, hops = 0; hops < 50; hops++) {
       if (p.type === "page_id") return items.has(normId(p.page_id)) ? normId(p.page_id) : null;
       if (p.type === "database_id") return items.has(normId(p.database_id)) ? normId(p.database_id) : null;
@@ -251,13 +251,13 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
         try {
           next = (await client.block(p.block_id)).parent;
         } catch {
-          return null;
+          return undefined;
         }
         blockParents.set(id, next);
       }
       p = next;
     }
-    return null;
+    return undefined;
   };
 
   // --- 2. Pages, databases and rows: created, or found from a previous import ----------------
@@ -280,14 +280,14 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
   };
 
   // Parents first, so children can be placed under them.
-  const parents = new Map<string, string | null>();
+  const parents = new Map<string, string | null | undefined>();
   for (const [id, item] of items)
     parents.set(id, item.kind === "row" ? item.databaseId : await parentOf(item.kind === "database" ? item.database.parent : item.page.parent));
   // Only rows live inside a database: a page or database placed in one (a wiki) goes next to it.
   for (const [id, item] of items) {
     if (item.kind === "row") continue;
-    let p = parents.get(id) ?? null;
-    for (let hops = 0; p && items.get(p)?.kind === "database" && hops < 100; hops++) p = parents.get(p) ?? null;
+    let p = parents.get(id);
+    for (let hops = 0; p && items.get(p)?.kind === "database" && hops < 100; hops++) p = parents.get(p);
     parents.set(id, p);
   }
   const depth = (id: string): number => {
@@ -312,6 +312,10 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
     const icon = emojiOf(item.kind === "database" ? item.database.icon : item.page.icon);
     const description = item.kind === "database" ? plainText(item.database.description).slice(0, DESCRIPTION_MAX) : undefined;
     const parentNotion = parents.get(id);
+    if (parentNotion === undefined) {
+      conflict(id, "metadata", "incomplete_source");
+      continue;
+    }
     const parent = parentNotion ? target.get(parentNotion) : undefined;
     if (parentNotion && (!parent || guard.reason(parent, false))) {
       conflict(id, "metadata", "unavailable");
@@ -707,11 +711,16 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
         for (const prop of used.values()) {
           const current = propertyFor(owner.id, prop.id);
           if (!current || propertyFingerprint(current) !== propertyFingerprint(prop)) throw new ImportWriteConflict("local_edit");
-          if (prop.type === "unique_id" && typeof values[prop.id] !== "number") {
-            const local = db.select({ props: pages.props }).from(pages).where(eq(pages.parentId, owner.id)).all();
+          if (prop.type === "unique_id") {
+            const local = db.select({ id: pages.id, props: pages.props }).from(pages).where(eq(pages.parentId, owner.id)).all();
+            const supplied = values[prop.id];
+            if (typeof supplied === "number") {
+              if (local.some((r) => r.id !== row.id && r.props?.[prop.id] === supplied)) throw new ImportWriteConflict("local_edit");
+            } else {
             const remote = rowsByDb.get(item.databaseId) ?? [];
             const max = Math.max(0, ...local.map((r) => Number(r.props?.[prop.id]) || 0), ...remote.flatMap((r) => Object.values(r.properties).filter((v) => cols.get(v.id)?.id === prop.id).map((v) => v.unique_id?.number ?? 0)));
-            values[prop.id] = max + 1;
+              values[prop.id] = max + 1;
+            }
           }
           if (String(prop.type) === "file" || String(prop.type) === "files") {
             const files = values[prop.id];
@@ -752,7 +761,7 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
       return null;
     }
     if (!o.fileHosts(parsed)) return null;
-    const file = await client.download(url, o.maxFileBytes);
+    const file = await client.download(url, o.maxFileBytes, o.fileHosts);
     guard.ensure(owner, unit, revision);
     if (!file) return null;
     const filename = name.replace(/[\\/\r\n]/g, "_").slice(0, 255) || "file";
@@ -831,7 +840,9 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
     }
     // Only from Notion's storage, like the other files.
     if (!o.fileHosts(url)) return null;
-    const file = await client.download(url.href, ICON_MAX_BYTES);
+    const oldIcon = guard.page(owner.id)?.icon;
+    if (oldIcon?.startsWith(CUSTOM_ICON_PREFIX) && !db.select({ id: customIcons.id }).from(customIcons).where(eq(customIcons.id, oldIcon.slice(CUSTOM_ICON_PREFIX.length))).get()) throw new ImportWriteConflict("unavailable");
+    const file = await client.download(url.href, ICON_MAX_BYTES, o.fileHosts);
     guard.ensure(owner, "metadata", revision);
     const ext = file && imageExtension(file.data);
     if (!file || !ext) return null;

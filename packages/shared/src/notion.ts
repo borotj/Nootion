@@ -19,7 +19,7 @@ export interface NotionImportReport {
   files: number;
   /** Previously imported pages with successfully applied changes. */
   updated: number;
-  /** Pages imported before and unchanged in Notion. */
+  /** Previously imported pages without applied changes, including preserved conflicts. */
   unchanged: number;
   /** What couldn't be imported as it was, by kind (messages "notion.note.<kind>"). */
   notes: Record<string, number>;
