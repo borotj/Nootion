@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import type { DatabaseData, DatabaseProperty } from "@nootion/shared";
 import { eq } from "drizzle-orm";
-import { databaseProperties, pages } from "../src/db/schema.js";
-import type { ProseMirrorNode } from "../src/collab.js";
+import { attachments, databaseProperties, notionLinks, notionPropertyLinks, pages } from "../src/db/schema.js";
+import { editContent, setProsemirrorJSON, type ProseMirrorNode } from "../src/collab.js";
 import { Client, inviteUser, makeApp, setupAdmin } from "./helpers.js";
 import { fakeNotion } from "./notion-fake.js";
 
@@ -200,20 +200,25 @@ describe("Notion import", () => {
     expect(JSON.stringify(content(paint.id))).toContain("Two coats.");
   });
 
-  it("imports again without duplicates, updating what changed", async () => {
+  it("imports incrementally without duplicates and preserves existing Yjs content", async () => {
     await runImport();
     const before = await tree();
-    notion.editNotes("Second notes.");
+    notion.editNotes("Second notes.", "Renamed remotely");
+    notion.addPage();
+    notion.editPrice(140);
     // The saved token is used.
     const status = await runImport({});
-    expect(status.job.report).toMatchObject({ updated: 1 });
+    expect(status.job.report.notes.conflict).toBeGreaterThan(0);
     const after = await tree();
-    expect(after.map((p) => p.id).sort()).toEqual(before.map((p) => p.id).sort());
-    const notes = after.find((p) => p.title === "Notes")!;
-    expect(JSON.stringify(content(notes.id))).toContain("Second notes.");
+    expect(after.map((p) => p.id)).toEqual(expect.arrayContaining(before.map((p) => p.id)));
+    expect(after).toHaveLength(before.length + 1);
+    const notes = after.find((p) => p.title === "Renamed remotely")!;
+    expect(JSON.stringify(content(notes.id))).toContain("First notes.");
+    expect(after.some((p) => p.title === "Incremental page")).toBe(true);
     const tasks = await getDb(after.find((p) => p.title === "Tasks")!.id);
     expect(tasks.rows).toHaveLength(2);
     expect(tasks.properties.filter((p) => p.name === "Price")).toHaveLength(1);
+    expect(tasks.rows.find((r) => r.title === "Buy paint")!.values[prop(tasks, "Price").id]).toBe(140);
   });
 
   it("keeps synced blocks synced: the original and its copies show the same block", async () => {
@@ -244,12 +249,14 @@ describe("Notion import", () => {
     expect(app.db.select().from(pages).where(eq(pages.kind, "block")).all()).toHaveLength(2);
   });
 
-  it("turns status columns imported as selects by older versions into status columns", async () => {
+  it("preserves historical identities and never adopts or upgrades unknown baselines", async () => {
     await runImport();
     let tasks = await getDb((await tree()).find((p) => p.title === "Tasks")!.id);
     const status = prop(tasks, "Status");
     const doing = tasks.rows.find((r) => r.values[status.id] === "s2")!;
-    // As an older version left it: a select, without categories; phones and IDs as texts.
+    // As an older version left it: no reliable baseline and different property types.
+    app.db.update(notionLinks).set({ provenance: null }).run();
+    app.db.update(notionPropertyLinks).set({ provenance: null }).run();
     app.db
       .update(databaseProperties)
       .set({ type: "select", config: { options: status.config.options!.map(({ group: _g, ...o }) => o) } })
@@ -262,34 +269,89 @@ describe("Notion import", () => {
       props[ref.id] = `TASK-${r.values[ref.id]}`;
       app.db.update(pages).set({ props }).where(eq(pages.id, r.id)).run();
     }
-    await runImport({});
+    const result = await runImport({ refresh: true });
+    expect(result.job.report.notes.conflict).toBeGreaterThan(0);
     tasks = await getDb(tasks.id);
-    expect(prop(tasks, "Status")).toMatchObject({ id: status.id, type: "status" });
-    expect(prop(tasks, "Status").config.options!.map((o) => o.group)).toEqual(["todo", "in_progress", "done"]);
+    expect(prop(tasks, "Status")).toMatchObject({ id: status.id, type: "select" });
+    expect(app.db.select().from(notionLinks).all().every((x) => x.provenance === null)).toBe(true);
+    expect(app.db.select().from(notionPropertyLinks).all().every((x) => x.provenance === null)).toBe(true);
     expect(tasks.rows.find((r) => r.id === doing.id)!.values[status.id]).toBe("s2");
-    expect(prop(tasks, "Phone").type).toBe("phone");
-    expect(prop(tasks, "Ref")).toMatchObject({ type: "unique_id", config: { prefix: "TASK" } });
-    expect(tasks.rows.map((r) => r.values[ref.id]).sort()).toEqual([7, 8]);
+    expect(prop(tasks, "Phone").type).toBe("text");
+    expect(prop(tasks, "Ref")).toMatchObject({ type: "text" });
+    expect(tasks.rows.map((r) => r.values[ref.id]).sort()).toEqual(["TASK-7", "TASK-8"]);
   });
 
-  it("imports unchanged pages again when asked, reusing their icons", async () => {
+  it("refresh preserves local Yjs, metadata, schema and cells and reuses attachments", async () => {
     await runImport();
     const home = (await tree()).find((p) => p.title === "Home")!;
-    // Content flattened by an older version of the import.
-    app.db
-      .update(pages)
-      .set({ contentJson: { type: "doc", content: [{ type: "paragraph" }] } })
-      .where(eq(pages.id, home.id))
-      .run();
-    const again = await runImport({});
-    expect(again.job.report).toMatchObject({ updated: 0 });
+    const tasks = await getDb((await tree()).find((p) => p.title === "Tasks")!.id);
+    const paint = tasks.rows.find((r) => r.title === "Buy paint")!;
+    const price = prop(tasks, "Price");
+    await editContent(app.collab, app.db, home.id, (doc) =>
+      setProsemirrorJSON(doc, { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Local edit" }] }] }));
+    const before = app.db.select().from(pages).where(eq(pages.id, home.id)).get()!;
+    app.db.update(pages).set({ title: "Local title" }).where(eq(pages.id, home.id)).run();
+    app.db.update(databaseProperties).set({ name: "Local price" }).where(eq(databaseProperties.id, price.id)).run();
+    const row = app.db.select().from(pages).where(eq(pages.id, paint.id)).get()!;
+    app.db.update(pages).set({ props: { ...row.props, [price.id]: 999 } }).where(eq(pages.id, paint.id)).run();
+    const files = app.db.select().from(attachments).all().map((a) => a.id).sort();
+    notion.editPrice(140);
     const refreshed = await runImport({ refresh: true });
-    expect(refreshed.job.report.unchanged).toBe(0);
-    expect(refreshed.job.report.updated).toBeGreaterThan(0);
-    expect(types(content(home.id))).toContain("columns");
-    // The same image isn't stored twice.
-    const icons = (await boris.get("/api/icons")).json().icons;
-    expect(icons).toHaveLength(1);
+    expect(refreshed.job.report.notes.conflict).toBeGreaterThan(0);
+    const after = app.db.select().from(pages).where(eq(pages.id, home.id)).get()!;
+    expect(after.title).toBe("Local title");
+    expect(after.contentState).toEqual(before.contentState);
+    expect(JSON.stringify(after.contentJson)).toContain("Local edit");
+    expect(app.db.select().from(databaseProperties).where(eq(databaseProperties.id, price.id)).get()!.name).toBe("Local price");
+    expect(app.db.select().from(pages).where(eq(pages.id, paint.id)).get()!.props?.[price.id]).toBe(999);
+    expect(app.db.select().from(attachments).all().map((a) => a.id).sort()).toEqual(files);
+    expect((await boris.get("/api/icons")).json().icons).toHaveLength(1);
+  });
+
+  it("retains tombstones after local page and property deletion", async () => {
+    await runImport();
+    const all = await tree();
+    const notes = all.find((p) => p.title === "Notes")!;
+    const tasks = await getDb(all.find((p) => p.title === "Tasks")!.id);
+    const price = prop(tasks, "Price");
+    app.db.delete(databaseProperties).where(eq(databaseProperties.id, price.id)).run();
+    app.db.delete(pages).where(eq(pages.id, notes.id)).run();
+    const result = await runImport({ refresh: true });
+    expect(result.job.report.notes.conflict).toBeGreaterThan(0);
+    expect((await tree()).some((p) => p.title === "Notes")).toBe(false);
+    expect((await getDb(tasks.id)).properties.some((p) => p.name === "Price")).toBe(false);
+    expect(app.db.select().from(notionLinks).where(eq(notionLinks.pageId, notes.id)).get()).toBeDefined();
+    expect(app.db.select().from(notionPropertyLinks).where(eq(notionPropertyLinks.propertyId, price.id)).get()).toBeDefined();
+  });
+
+  it("does not certify incomplete pagination or infer deletion from absence", async () => {
+    await runImport();
+    const before = await tree();
+    notion.omitNotes(true);
+    await runImport({});
+    expect((await tree()).map((p) => p.id).sort()).toEqual(before.map((p) => p.id).sort());
+    notion.breakPagination(true);
+    await runImport({}, "failed");
+    expect((await tree()).map((p) => p.id).sort()).toEqual(before.map((p) => p.id).sort());
+  });
+
+  it("preserves locked metadata and resumes an incomplete file import without duplicates", async () => {
+    notion.breakFile(true);
+    const first = await runImport();
+    expect(first.job.report.notes.fileMissing).toBeGreaterThan(0);
+    const home = (await tree()).find((p) => p.title === "Home")!;
+    expect(app.db.select().from(notionLinks).where(eq(notionLinks.pageId, home.id)).get()!.provenance!.content!.status).toBe("pending");
+    expect(content(home.id)).toBeNull();
+    notion.breakFile(false);
+    await runImport({});
+    expect(JSON.stringify(content(home.id))).toContain("Welcome");
+    expect(app.db.select().from(attachments).all()).toHaveLength(2);
+    const notes = (await tree()).find((p) => p.title === "Notes")!;
+    app.db.update(pages).set({ locked: true }).where(eq(pages.id, notes.id)).run();
+    notion.editNotes("Remote body", "Remote title");
+    const result = await runImport({ refresh: true });
+    expect(result.job.report.notes.conflict).toBeGreaterThan(0);
+    expect(app.db.select().from(pages).where(eq(pages.id, notes.id)).get()!.title).toBe("Notes");
   });
 
   it("finishes an import that stopped halfway, without duplicates", async () => {
@@ -309,7 +371,7 @@ describe("Notion import", () => {
     expect(JSON.stringify(content(after.find((p) => p.title === "Home")!.id))).toContain("Welcome");
   });
 
-  it("keeps updating pages moved to another space, unless whoever imports can't edit them there", async () => {
+  it("preserves moved pages without rebinding or duplicating them", async () => {
     ws = (await boris.post("/api/workspaces", { name: "Startup" })).json().workspace.id;
     const alice = await inviteUser(app, boris, { name: "Alice", email: "alice@example.com", password: "alice-password" });
     await boris.put(`/api/workspaces/${ws}/members`, { userId: await alice.id(), role: "editor" });
@@ -318,19 +380,19 @@ describe("Notion import", () => {
     const notes = (await tree()).find((p) => p.title === "Notes")!;
     const count = (await tree()).length;
 
-    // Moved to Boris's private space: the next import updates it there, without a copy in the shared space.
+    // A move changes the local binding; neither importer may rewrite or duplicate it.
     expect((await boris.post(`/api/pages/${notes.id}/move`, { workspaceId: personal, parentId: null })).statusCode).toBe(200);
     notion.editNotes("Second notes.");
-    expect((await runImport({})).job.report).toMatchObject({ updated: 1 });
-    expect(JSON.stringify(content(notes.id))).toContain("Second notes.");
+    expect((await runImport({})).job.report.notes.conflict).toBeGreaterThan(0);
+    expect(JSON.stringify(content(notes.id))).toContain("First notes.");
     expect((await tree()).length).toBe(count - 1);
     expect((await tree()).some((p) => p.title === "Notes")).toBe(false);
 
     // Alice imports too, but can't see Boris's private space: the page is left alone, and not imported again.
     notion.editNotes("Third notes.");
     const status = await runImport({ refresh: true }, "done", alice);
-    expect(status.job.report.updated).toBeGreaterThan(0);
-    expect(JSON.stringify(content(notes.id))).toContain("Second notes.");
+    expect(status.job.report.notes.conflict).toBeGreaterThan(0);
+    expect(JSON.stringify(content(notes.id))).toContain("First notes.");
     expect((await tree()).length).toBe(count - 1);
     expect((await boris.get(`/api/pages/${notes.id}`)).json().page.workspaceId).toBe(personal);
   });

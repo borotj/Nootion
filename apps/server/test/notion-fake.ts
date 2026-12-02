@@ -38,6 +38,13 @@ const titleProp = (text: string) => ({ id: "title", type: "title", title: [rt(te
 export function fakeNotion() {
   let notesEdited = "2024-01-02T10:00:00.000Z";
   let notesText = "First notes.";
+  let notesTitle = "Notes";
+  let price = 120;
+  let priceEdited = "2024-01-03T10:00:00.000Z";
+  let added = false;
+  let omitted = false;
+  let brokenPagination = false;
+  let brokenFile = false;
   let breakContent = false;
   const page = (id: string, parent: unknown, title: string, edited: string, icon: unknown = null, cover: unknown = null) => ({
     object: "page",
@@ -149,7 +156,7 @@ export function fakeNotion() {
     id,
     parent: { type: "database_id", database_id: dbId },
     created_time: "2024-01-03T09:00:00.000Z",
-    last_edited_time: "2024-01-03T10:00:00.000Z",
+    last_edited_time: id === IDS.task1 ? priceEdited : "2024-01-03T10:00:00.000Z",
     created_by: { id: IDS.ada },
     last_edited_by: { id: IDS.ada },
     icon: null,
@@ -171,7 +178,7 @@ export function fakeNotion() {
       },
       Due: { id: "du", type: "date", date: { start: "2024-02-01", end: null } },
       Done: { id: "dn", type: "checkbox", checkbox: false },
-      Price: { id: "pr", type: "number", number: 120 },
+      Price: { id: "pr", type: "number", number: price },
       Progress: { id: "pg", type: "number", number: 0.5 },
       Assignee: { id: "as", type: "people", people: [{ object: "user", id: IDS.ada, name: "Ada", person: { email: "boris@example.com" } }] },
       Project: { id: "pj", type: "relation", relation: [{ id: IDS.house }], has_more: false },
@@ -281,6 +288,7 @@ export function fakeNotion() {
       res.end(JSON.stringify(data));
     };
     if (url.pathname === "/files/pic.png") {
+      if (brokenFile && url.searchParams.has("X-Amz")) return send(404, { message: "Unavailable" });
       res.writeHead(200, { "content-type": "image/png" });
       return res.end(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]));
     }
@@ -291,12 +299,13 @@ export function fakeNotion() {
     if (p === "/v1/users")
       return send(200, list([{ object: "user", id: IDS.ada, name: "Ada", type: "person", person: { email: "boris@example.com" } }], cursor));
     if (p === "/v1/search") {
+      if (brokenPagination) return send(200, { object: "list", results: [], has_more: true, next_cursor: null });
       return send(
         200,
         list(
           [
             page(IDS.home, { type: "workspace", workspace: true }, "Home", "2024-01-02T09:00:00.000Z", { type: "emoji", emoji: "🏠" }, { type: "file", file: { url: `${base}/files/pic.png?cover=1` } }),
-            page(IDS.notes, { type: "page_id", page_id: IDS.home }, "Notes", notesEdited, { type: "external", external: { url: "https://x/i.png" } }, {
+            page(IDS.notes, { type: "page_id", page_id: IDS.home }, notesTitle, notesEdited, { type: "external", external: { url: "https://x/i.png" } }, {
               type: "external",
               external: { url: "/images/page-cover/gradients_8.png" },
             }),
@@ -308,7 +317,8 @@ export function fakeNotion() {
             },
             wiki(),
             ...tasksRows(),
-          ],
+            ...(added ? [page("99999999-9999-9999-9999-999999999999", { type: "workspace", workspace: true }, "Incremental page", "2024-02-01T10:00:00.000Z")] : []),
+          ].filter((x) => !omitted || x.id !== IDS.notes),
           cursor,
         ),
       );
@@ -334,8 +344,14 @@ export function fakeNotion() {
     breakContent(broken: boolean) {
       breakContent = broken;
     },
-    editNotes(text: string) {
+    addPage() { added = true; },
+    omitNotes(value: boolean) { omitted = value; },
+    breakPagination(value: boolean) { brokenPagination = value; },
+    breakFile(value: boolean) { brokenFile = value; },
+    editPrice(value: number) { price = value; priceEdited = "2024-02-01T10:00:00.000Z"; },
+    editNotes(text: string, title = notesTitle) {
       notesText = text;
+      notesTitle = title;
       notesEdited = "2024-02-01T10:00:00.000Z";
     },
   };
