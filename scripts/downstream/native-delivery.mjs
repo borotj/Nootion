@@ -108,11 +108,11 @@ function transition(source){
   const previous=JSON.parse(git('show',parents[1]+':docs/downstream/security-review.json'));
   return !previous.native_policy&&Boolean(JSON.parse(readFileSync('docs/downstream/security-review.json','utf8')).native_policy);
 }
-function ownerIntegration(source,owner){
-  const prs=api('repos/'+repo+'/commits/'+source+'/pulls');
+export function ownerIntegration(source,owner,read=api){
+  const prs=read('repos/'+repo+'/commits/'+source+'/pulls');
   const merged=prs.filter(p=>p.merge_commit_sha===source&&p.base?.ref==='develop'&&p.merged_at);
   need(merged.length===1,'Source is not a unique protected PR merge');
-  const p=api('repos/'+repo+'/pulls/'+merged[0].number);
+  const p=read('repos/'+repo+'/pulls/'+merged[0].number);
   need(p.merged===true&&p.merged_by?.login===owner&&p.merge_commit_sha===source,'Integration was not merged by owner');
 }
 export async function verifyProvenance(identity, requireBuild=false){

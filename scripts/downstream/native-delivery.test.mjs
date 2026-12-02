@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {planDelivery,invocationId,verifyBuildJobs,acceptanceStatus,channelAcceptance,historicalMetadata,requireChannelIdentity,requirePreviousChannel,verifyCopyPreview} from './native-delivery.mjs';
+import {ownerIntegration,planDelivery,invocationId,verifyBuildJobs,acceptanceStatus,channelAcceptance,historicalMetadata,requireChannelIdentity,requirePreviousChannel,verifyCopyPreview} from './native-delivery.mjs';
 const source='a'.repeat(40), base={source,current:source,actor:'owner',trigger:'owner',owner:'owner',protectedRef:true,event:'push',transition:false,channel:{},exact:null};
 test('bootstrap, retry and ordinary delivery distinguish absent and incomplete channels',()=>{
   const exact={source,digest:'sha256:'+'1'.repeat(64),platform_digest:'sha256:'+'2'.repeat(64),config:'sha256:'+'3'.repeat(64)};
@@ -105,4 +105,73 @@ test('historical attempt or job absence is unavailable, not acceptance or an out
   assert.equal(historicalMetadata('historical',missingJobs),null);
   // A missing original build is never accepted by the exact-current reuse path.
   assert.throws(()=>verifyBuildJobs({run:null,jobs:[],source,runId:'10',attempt:'1'}));
+});
+
+const integrationRepo='borotj/Nootion', integrationPath='repos/'+integrationRepo;
+const mergedAt='2026-01-01T12:00:00Z';
+const pr=(number=7,changes={})=>({number,state:'closed',base:{ref:'develop',repo:{full_name:integrationRepo}},
+  merge_commit_sha:source,merged_at:mergedAt,...changes});
+const detail=(p=pr(),changes={})=>({...p,merged:true,merged_by:{login:'owner'},...changes});
+const associated=integrationPath+'/commits/'+source+'/pulls?per_page=100';
+const closed=integrationPath+'/pulls?state=closed&base=develop&sort=created&direction=desc&per_page=100';
+function integrationFixture({association=[[]],fallback=[[pr()]],individual=detail(),error}={}){
+  const calls=[];
+  const list=path=>{
+    calls.push(path);
+    if(path===associated){if(error)throw error;return association;}
+    if(path===closed)return fallback;
+    throw Error('Unexpected list '+path);
+  };
+  const read=path=>{
+    calls.push(path);
+    // Reproduce the original direct association lookup, which returns an empty list.
+    if(path===associated.split('?')[0])return association.flat();
+    if(path===integrationPath+'/pulls/7')return individual;
+    throw Error('Unexpected read '+path);
+  };
+  return {calls,run:()=>ownerIntegration(source,'owner',read,list)};
+}
+test('missing commit association recovers only from unique complete native closed PR evidence',()=>{
+  const f=integrationFixture();
+  f.run();
+  assert.deepEqual(f.calls,[associated,closed,integrationPath+'/pulls/7']);
+});
+test('existing native association remains the primary path',()=>{
+  const f=integrationFixture({association:[[pr()]]});
+  f.run();
+  assert.deepEqual(f.calls,[associated,integrationPath+'/pulls/7']);
+});
+test('checks every page before accepting an exact merged PR',()=>{
+  const other=number=>pr(number,{merge_commit_sha:'b'.repeat(40)});
+  const full=Array.from({length:100},(_,i)=>other(100+i));
+  for(const pages of [[full,[pr()]],[ [pr(),...full.slice(1)],[other(300)] ]]){
+    integrationFixture({fallback:pages}).run();
+    integrationFixture({association:pages}).run();
+  }
+  for(const pages of [[[pr(),...full.slice(1)],[pr(8)]],[full,[pr(),pr()]],[[pr()],[]],[full,null]]){
+    assert.throws(()=>integrationFixture({fallback:pages}).run());
+  }
+});
+test('absence, malformed lists, conflicts and API errors cannot authorize fallback',()=>{
+  for(const response of [null,{},[],[null],[{}],[[null]],[[{number:7}]],[[pr(7,{merged_at:null})]],[[pr(7,{state:'open'})]],[[pr(7,{base:{ref:'main',repo:{full_name:integrationRepo}}})]]]){
+    assert.throws(()=>integrationFixture({fallback:response}).run());
+  }
+  for(const response of [null,{},[],[null],[{}],[[null]],[[{number:7}]],[[pr(7,{merge_commit_sha:'b'.repeat(40)})]],[[pr(),pr(8)]],[[pr(7,{merged_at:null})]]]){
+    const f=integrationFixture({association:response});
+    assert.throws(()=>f.run());
+    assert(!f.calls.includes(closed));
+  }
+  for(const error of [Error('HTTP 403'),Error('HTTP 404'),Error('HTTP 500'),Error('timeout'),SyntaxError('invalid JSON')]){
+    const f=integrationFixture({error});
+    assert.throws(()=>f.run(),e=>e===error);
+    assert.deepEqual(f.calls,[associated]);
+  }
+});
+test('the individual PR must independently confirm owner and exact list identity',()=>{
+  for(const changes of [{number:8},{state:'open'},{merged:false},{merged:undefined},{merged_by:{login:'other'}},{merged_by:null},
+    {merge_commit_sha:'b'.repeat(40)},{merged_at:null},{merged_at:'2026-01-02T12:00:00Z'},
+    {base:{ref:'main',repo:{full_name:integrationRepo}}},{base:{ref:'develop',repo:{full_name:'other/repo'}}}]){
+    for(const association of [[[]],[[pr()]]])
+      assert.throws(()=>integrationFixture({association,individual:detail(pr(),changes)}).run());
+  }
 });
