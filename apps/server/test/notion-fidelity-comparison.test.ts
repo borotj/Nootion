@@ -58,6 +58,21 @@ it.skipIf(!hasBaseline && process.env.CI !== "true")("compares the original impo
     expect(candidate.duplicateLinkedDatabases).toBe(0);
     expect(original.rows).toHaveLength(5);
     expect(candidate.rows).toEqual(original.rows);
+    expect(candidate.structure).toEqual(original.structure);
+    expect(candidate.schemas).toEqual(original.schemas);
+    expect(candidate.values).toEqual(original.values);
+    expect(candidate.fileEvidence).toEqual(original.fileEvidence);
+    // A real linked block is the intended addition; callouts, mention labels/marks/destinations
+    // and all other existing native node types must remain stable.
+    expect(candidate.contentEvidence.map(({ blocks: _blocks, ...entry }: Record<string, unknown>) => entry))
+      .toEqual(original.contentEvidence.map(({ blocks: _blocks, ...entry }: Record<string, unknown>) => entry));
+    const priorHome = original.contentEvidence.find((entry: { page: string }) => entry.page === "Home");
+    const nextHome = candidate.contentEvidence.find((entry: { page: string }) => entry.page === "Home");
+    expect(nextHome.blocks).toEqual({ ...priorHome.blocks, databaseBlock: priorHome.blocks.databaseBlock + 1 });
+    expect(candidate.contentEvidence.filter((entry: { page: string }) => entry.page !== "Home"))
+      .toEqual(original.contentEvidence.filter((entry: { page: string }) => entry.page !== "Home"));
+    expect(candidate.fileEvidence.some((entry: { name: string }) => entry.name === "fixture.png")).toBe(true);
+    expect(candidate.fileEvidence.some((entry: { name: string }) => entry.name === "external.png")).toBe(false);
     expect(original.ordinary).toHaveLength(1);
     expect(original.linked).toEqual([]);
     expect(candidate.ordinary).toEqual([
