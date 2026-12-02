@@ -218,11 +218,10 @@ export class BulkLifecycle {
       const { watermark } = this.clock(tx, true);
       try { this.checkReceipts(tx, watermark); } catch { this.faulted = true; throw closed(); }
       const eligible = this.eligible(watermark);
-      const rows = tx.select({ userId: bulkRowReceipts.userId, databaseId: bulkRowReceipts.databaseId, operationId: bulkRowReceipts.operationId })
-        .from(bulkRowReceipts).where(eligible).orderBy(bulkRowReceipts.deadline, bulkRowReceipts.userId, bulkRowReceipts.databaseId, bulkRowReceipts.operationId)
-        .limit(MAINTENANCE_BATCH).all();
-      let removed = 0;
-      for (const key of rows) removed += tx.delete(bulkRowReceipts).where(and(keyWhere(key), eligible)).run().changes;
+      const removed = tx.run(sql`delete from bulk_row_receipts where rowid in (
+        select rowid from bulk_row_receipts where ${eligible}
+        order by deadline, user_id, database_id, operation_id limit ${MAINTENANCE_BATCH}
+      )`).changes;
       this.audit(tx, actorId, { operation: "receipt_compaction", removed, watermark, policyVersion: this.policyVersion });
       return { removed, watermark };
     }, { behavior: "immediate" });

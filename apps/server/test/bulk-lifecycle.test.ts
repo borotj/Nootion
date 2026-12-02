@@ -96,3 +96,24 @@ it("keeps normal application routes available when bulk receipt initialization f
     expect(discovery.json().bulkContract.admissionMode).toBe("closed");
   } finally { await app.close(); app.db.$client.close(); }
 });
+
+it("preserves legacy prepared deadlines and pending receipts across native boots", () => {
+  const db = openDb(":memory:");
+  try {
+    const insert = db.$client.prepare("insert into bulk_row_receipts (user_id,database_id,operation_id,kind,row_id,digest,phase,historical_revision,deadline) values (?,?,?,?,?,?,?,?,?)");
+    const first = { ...scope, operationId: randomUUID() };
+    const pending = { ...scope, operationId: randomUUID() };
+    const floor = 120 * ADMISSION_MS;
+    insert.run(scope.userId, scope.databaseId, first.operationId, "create", randomUUID(), "synthetic", "committed", "a".repeat(64), floor);
+    insert.run(scope.userId, scope.databaseId, pending.operationId, "create", randomUUID(), "synthetic", "reserved", null, null);
+    const life = new BulkLifecycle(db, 1, false, () => 0);
+    expect(findReceipt(db, first)).toMatchObject({ deadline: floor, resolvedAt: 0, policyVersion: 1 });
+    expect(findReceipt(db, pending)).toMatchObject({ phase: "reserved", deadline: null, resolvedAt: null });
+    life.close();
+    const next = new BulkLifecycle(db, 2, false, () => 1000);
+    expect(findReceipt(db, first)?.deadline).toBe(floor);
+    expect(findReceipt(db, pending)?.deadline).toBeNull();
+    expect(next.contract().admissionMode).toBe("v2_only");
+    next.close();
+  } finally { db.$client.close(); }
+});
