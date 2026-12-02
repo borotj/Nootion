@@ -50,7 +50,7 @@ During normal startup the DB migration/clock/authority is validated before appli
 stops the process and may retain the lock; no automatic retry/release. Graceful shutdown closes fresh
 admission, drains the app, closes DB and releases the lock. Remote effects can remain uncertain even after
 the local process has stopped. All deployment modes that invoke the server entrypoint need explicit
-enrollment (including local/desktop use). Test helpers that instantiate isolated apps are not a production
+enrollment (including local/desktop use, see [native launcher](../DESKTOP.md#how-it-works)). Test helpers that instantiate isolated apps are not a production
 launch mechanism.
 
 ## Supported restore (offline)
@@ -66,8 +66,10 @@ launch mechanism.
    Both acquire the same lock, never construct the app, and accept no arbitrary SQL. Example
    `node dist/index.js --receipt-recovery-check` with the normal config plus the held external record.
    The optional external `retentionFloorMs` is an independently evidenced longer remaining duration; prepare
-   honors it and current retention, never shortens a deadline. Pre-V2 data receives full initial retention
-   at normal boot; if a longer floor is evidenced, first-boot retention must honor it. Do not enable maintenance
+   honors it and current retention, never shortens a deadline. For pre-V2 data, prepare durably records the
+   terminal deadline floor while leaving resolution provenance pending. First normal boot takes the maximum of
+   that stored floor, its configured interval and any launch-record floor, then initializes terminal provenance.
+   Retain the external recovery evidence through release. Subsequent policy changes remain prospective. Do not enable maintenance
    if policy/extension continuity is uncertain. Verify attachments and external effects separately.
 4. Reconcile or quarantine post-snapshot operations using authorized native/external evidence and the consumer
    journal. A retained receipt is historical only; absent is not proof of no effect. Never recreate blindly.

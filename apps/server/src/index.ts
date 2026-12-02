@@ -26,7 +26,7 @@ if (command !== undefined) {
 const launch = acquireReceiptLaunch(config.dataDir, process.env.NOOTION_RECEIPT_LAUNCH_STATE, "normal");
 if (config.bulkMaintenance && !launch.record.maintenanceAllowed) throw new Error("Receipt maintenance is not authorized by the external launch record");
 const db = openDb(filename);
-const lifecycle = new BulkLifecycle(db, config.bulkRetentionDays, config.bulkMaintenance === true && launch.record.maintenanceAllowed);
+const lifecycle = new BulkLifecycle(db, config.bulkRetentionDays, config.bulkMaintenance === true && launch.record.maintenanceAllowed, undefined, launch.record.retentionFloorMs);
 const app = await buildApp({ db, config, logger: true, bulkLifecycle: lifecycle });
 
 // A bucket that can't be reached is said at once, rather than at the first upload.

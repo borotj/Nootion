@@ -40,8 +40,9 @@ export class BulkLifecycle {
   private draining = false;
 
   constructor(private readonly db: Db, readonly retentionDays = 90, readonly maintenanceEnabled = false,
-    private readonly monotonic: () => number = () => performance.now()) {
+    private readonly monotonic: () => number = () => performance.now(), initialRetentionFloorMs = 0) {
     if (!Number.isInteger(retentionDays) || retentionDays < 1 || retentionDays > 3650) throw new Error("Invalid receipt retention policy");
+    if (!safe(initialRetentionFloorMs)) throw new Error("Invalid initial receipt retention floor");
     this.duration = retentionDays * ADMISSION_MS;
     this.origin = this.lastSample = this.generationStart = monotonic();
     if (!Number.isFinite(this.origin) || this.origin < 0) throw new Error("Invalid receipt clock");
@@ -55,7 +56,14 @@ export class BulkLifecycle {
       if (!safe(policyVersion) || !safe(row.watermark + this.duration)) throw new Error("Receipt clock overflow");
       // The additive migration cannot know when legacy terminal receipts resolved.
       if (row.policyVersion === 0) {
-        tx.update(bulkRowReceipts).set({ resolvedAt: row.watermark, deadline: row.watermark + this.duration, policyVersion })
+        const floor = row.watermark + Math.max(this.duration, initialRetentionFloorMs);
+        if (!safe(floor)) throw new Error("Initial receipt retention overflow");
+        const bad = tx.get<{ n: number }>(sql`select count(*) as n from bulk_row_receipts where phase in ('committed','conflict','closed_unknown') and
+          (identity_version!=1 or resolved_at is not null or policy_version is not null
+           or (deadline is not null and (typeof(deadline)!='integer' or deadline<0 or deadline>9007199254740991)))`);
+        if (bad?.n) throw new Error("Invalid legacy receipt retention");
+        tx.update(bulkRowReceipts).set({ resolvedAt: row.watermark,
+          deadline: sql`max(coalesce(${bulkRowReceipts.deadline}, 0), ${floor})`, policyVersion })
           .where(and(terminal, eq(bulkRowReceipts.identityVersion, 1))).run();
       }
       this.checkReceipts(tx, row.watermark);

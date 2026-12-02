@@ -86,8 +86,12 @@ export function prepareReceiptRecovery(filename: string, retentionDays: number, 
       const floor = row.watermark + Math.max(retentionDays * ADMISSION_MS, retentionFloorMs);
       if (!Number.isSafeInteger(floor)) throw new Error("Recovery deadline overflow");
       if (row.policy_version === 0) {
-        if (retentionFloorMs > retentionDays * ADMISSION_MS) throw new Error("First-boot retention must honor the independently evidenced floor");
-        return { extended: 0, legacyInitializationPending: true };
+        // Preserve the approved floor in the receipts themselves before release. Resolution and
+        // policy provenance are still initialized at the first normal V2 boot.
+        const invalid = sqlite.prepare("select count(*) as n from bulk_row_receipts where phase in ('committed','conflict') and (identity_version!=1 or resolved_at is not null or policy_version is not null or (deadline is not null and (typeof(deadline)!='integer' or deadline<0 or deadline>9007199254740991)))").get() as { n: number };
+        if (invalid.n || row.watermark !== 0) throw new Error("Invalid legacy receipt retention");
+        const changed = sqlite.prepare("update bulk_row_receipts set deadline=? where identity_version=1 and phase in ('committed','conflict') and (deadline is null or deadline<?)").run(floor, floor).changes;
+        return { extended: changed, legacyInitializationPending: true };
       }
       const invalid = sqlite.prepare("select count(*) as n from bulk_row_receipts where phase in ('committed','conflict','closed_unknown') and (typeof(deadline)!='integer' or deadline<0 or deadline>9007199254740991)").get() as { n: number };
       if (invalid.n) throw new Error("Invalid restored receipt deadlines");
