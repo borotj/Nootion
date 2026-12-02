@@ -227,6 +227,12 @@ describe("Notion import", () => {
     expect(tasks.rows).toHaveLength(2);
     expect(tasks.properties.filter((p) => p.name === "Price")).toHaveLength(1);
     expect(tasks.rows.find((r) => r.title === "Buy paint")!.values[prop(tasks, "Price").id]).toBe(140);
+    notion.editPrice("incomplete");
+    const incomplete = await runImport({});
+    expect(incomplete.job.report.notes.conflict).toBeGreaterThan(0);
+    expect((await getDb(tasks.id)).rows.find((r) => r.title === "Buy paint")!.values[prop(tasks, "Price").id]).toBe(140);
+    const row = tasks.rows.find((r) => r.title === "Buy paint")!;
+    expect(app.db.select().from(notionLinks).where(eq(notionLinks.pageId, row.id)).get()!.provenance!.cells!.status).toBe("pending");
   });
 
   it("keeps synced blocks synced: the original and its copies show the same block", async () => {

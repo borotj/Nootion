@@ -161,6 +161,47 @@ const toStatusOptions = (status: NotionPropertySchema["status"]): SelectOption[]
 
 const emojiOf = (icon: NotionIcon) => (icon?.type === "emoji" ? icon.emoji : null);
 
+const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
+const nonempty = (value: unknown): value is string => typeof value === "string" && value.length > 0;
+const idObject = (value: unknown) => record(value) && nonempty(value.id);
+const validText = (value: unknown) => Array.isArray(value) && value.every((part: unknown) => record(part) && typeof part.plain_text === "string");
+const validOption = (value: unknown) => record(value) && nonempty(value.id) && value.id.length <= 64 && typeof value.name === "string" && typeof value.color === "string";
+const validOptions = (value: unknown) => Array.isArray(value) && value.every(validOption) && new Set(value.map((o) => o.id)).size === value.length;
+const validDate = (value: unknown) => value === null || (record(value) && nonempty(value.start) && (value.end === null || typeof value.end === "string"));
+
+/** A malformed or omitted field is not an explicit remote empty value. */
+function sourceCellComplete(value: NotionPropertyValue, type: string): boolean {
+  if (value.type !== type || !Object.hasOwn(value, type) || (value.has_more && type !== "relation")) return false;
+  const raw = (value as unknown as Record<string, unknown>)[type];
+  switch (type) {
+    case "rich_text": return validText(raw);
+    case "number": return raw === null || (typeof raw === "number" && Number.isFinite(raw));
+    case "select":
+    case "status": return raw === null || validOption(raw);
+    case "multi_select": return validOptions(raw);
+    case "date": return validDate(raw);
+    case "checkbox": return typeof raw === "boolean";
+    case "url":
+    case "email":
+    case "phone_number": return raw === null || typeof raw === "string";
+    case "relation":
+    case "people": return Array.isArray(raw) && raw.every(idObject);
+    case "files": return Array.isArray(raw) && raw.every((entry: unknown) => record(entry) &&
+      (entry.type === "file" || entry.type === "external") && record(entry[entry.type]) && nonempty(entry[entry.type].url));
+    case "unique_id": return record(raw) && (raw.number === null || typeof raw.number === "number");
+    case "formula":
+      if (!record(raw)) return false;
+      switch (raw.type) {
+        case "string": return raw.string === null || typeof raw.string === "string";
+        case "number": return raw.number === null || typeof raw.number === "number";
+        case "boolean": return raw.boolean === null || typeof raw.boolean === "boolean";
+        case "date": return validDate(raw.date);
+        default: return false;
+      }
+    default: return false;
+  }
+}
+
 /**
  * Imports every page and database shared with a Notion integration into a space.
  * Reimports preserve historical identities and only apply mutations with a trustworthy local precondition.
@@ -205,6 +246,8 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
   const databases = [...items.values()].filter((i): i is Extract<Item, { kind: "database" }> => i.kind === "database");
   step("databases", databases.length);
   for (const { database } of databases) {
+    const sourceProperties = Object.values(database.properties ?? {});
+    if (!record(database.properties) || sourceProperties.some((prop) => !nonempty(prop.id) || !nonempty(prop.name) || !nonempty(prop.type)) || new Set(sourceProperties.map((prop) => prop.id)).size !== sourceProperties.length) throw new Error("Ambiguous Notion property identity");
     // Wikis and nested databases can list databases among their entries: those come from the search.
     const rows = (await client.queryDatabase(database.id)).filter((r) => r.object === "page" && !r.archived && !r.in_trash);
     rowsByDb.set(normId(database.id), rows);
@@ -304,13 +347,13 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
     const item = items.get(id)!;
     job.done++;
     const sourceTitle = item.kind === "database" ? item.database.title : Object.values(item.page.properties ?? {}).find((p) => p.type === "title")?.title;
-    if (!Array.isArray(sourceTitle) || !editedAt(item)) {
+    if (!validText(sourceTitle) || !editedAt(item)) {
       conflict(id, "metadata", "incomplete_source");
       continue;
     }
     const title = titleOf(item).slice(0, 500);
     const icon = emojiOf(item.kind === "database" ? item.database.icon : item.page.icon);
-    const description = item.kind === "database" ? plainText(item.database.description).slice(0, DESCRIPTION_MAX) : undefined;
+    const description = item.kind === "database" && validText(item.database.description) ? plainText(item.database.description).slice(0, DESCRIPTION_MAX) : undefined;
     const parentNotion = parents.get(id);
     if (parentNotion === undefined) {
       conflict(id, "metadata", "incomplete_source");
@@ -510,6 +553,10 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
     columns.set(normId(database.id), cols);
     snapshots.set(normId(database.id), new Map());
     for (const p of schemaOf(database)) {
+      if ((p.type === "select" && !validOptions(p.select?.options)) || (p.type === "multi_select" && !validOptions(p.multi_select?.options)) || (p.type === "status" && !validOptions(p.status?.options))) {
+        conflict(normId(database.id), "schema: " + p.name, "incomplete_source");
+        continue;
+      }
       const plain = plainColumn(p, (what, info) => note(what, at(normId(database.id), { item: p.name, info })));
       if (!plain) continue;
       putColumn(cols, dbId, p, plain.type, plain.config);
@@ -654,7 +701,7 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
         const value = incoming.get(schema.id);
         if (!prop) {
           // A known or supported but unavailable property is not a reason to erase any cells.
-          if (existingColumns(owner.id).has(schema.id) || schema.type === "relation" || schema.type === "rollup" || schema.type === "formula") finished = false;
+          if (existingColumns(owner.id).has(schema.id) || ["relation", "rollup", "formula", "select", "multi_select", "status"].includes(schema.type)) finished = false;
           continue;
         }
         if (["title", "formula", "rollup", "created_time", "last_edited_time", "created_by", "last_edited_by"].includes(prop.type)) continue;
@@ -663,7 +710,7 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
           if (guard.link(row.key)?.provenance?.cells?.status === "pending" && typeof values[prop.id] !== "number") used.set(prop.id, prop);
           continue;
         }
-        if (!value || value.type !== schema.type || !Object.hasOwn(value, schema.type) || (value.has_more && schema.type !== "relation")) {
+        if (!value || !sourceCellComplete(value, schema.type)) {
           finished = false;
           conflict(id, "cells: " + schema.name, "incomplete_source");
           continue;
@@ -892,7 +939,8 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
         finished = false;
         note("cover", at(id));
       }
-      const description = item.kind === "database" && Array.isArray(item.database.description) ? plainText(item.database.description).slice(0, DESCRIPTION_MAX) : undefined;
+      const description = item.kind === "database" && validText(item.database.description) ? plainText(item.database.description).slice(0, DESCRIPTION_MAX) : undefined;
+      if (item.kind === "database" && item.database.description !== undefined && description === undefined) finished = false;
       if (guard.commit(page, "metadata", revision, () => {
         if (cover?.startsWith("/api/attachments/")) assertAttachment(page.id, cover.split("/").pop()!);
         if (icon?.startsWith(CUSTOM_ICON_PREFIX) && !db.select({ id: customIcons.id }).from(customIcons).where(eq(customIcons.id, icon.slice(CUSTOM_ICON_PREFIX.length))).get()) throw new ImportWriteConflict("unavailable");

@@ -39,7 +39,7 @@ export function fakeNotion() {
   let notesEdited = "2024-01-02T10:00:00.000Z";
   let notesText = "First notes.";
   let notesTitle = "Notes";
-  let price = 120;
+  let price: unknown = 120;
   let priceEdited = "2024-01-03T10:00:00.000Z";
   let added = false;
   let omitted = false;
@@ -376,7 +376,7 @@ export function fakeNotion() {
     omitNotes(value: boolean) { omitted = value; },
     breakPagination(value: boolean) { brokenPagination = value; },
     breakFile(value: boolean) { brokenFile = value; },
-    editPrice(value: number) { price = value; priceEdited = "2024-02-01T10:00:00.000Z"; },
+    editPrice(value: number | string) { price = value; priceEdited = new Date(Date.parse(priceEdited) + 86_400_000).toISOString(); },
     editNotes(text: string, title = notesTitle) {
       notesText = text;
       notesTitle = title;
