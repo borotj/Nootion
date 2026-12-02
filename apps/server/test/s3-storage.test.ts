@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
 import http from "node:http";
-import { once } from "node:events";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FastifyInstance } from "fastify";
 import yauzl from "yauzl";
@@ -238,7 +237,7 @@ describe("private gallery previews", () => {
         });
         const transport = http.get(address + url(last), { headers: { cookie: admin.cookie }, agent: false });
         transport.on("error", () => {});
-        const transportClosed = once(transport, "close", { signal: AbortSignal.timeout(3000) });
+        const transportClosed = new Promise<void>(resolve => transport.once("close", resolve));
         // Do not wait on the native 30-minute timeout; require the actual upstream socket to close.
         const deadline = <T>(p: Promise<T>) => new Promise<T>((resolve, reject) => {
           const timer = setTimeout(() => reject(new Error("Delayed gallery operation did not settle")), 3000);
@@ -248,7 +247,7 @@ describe("private gallery previews", () => {
           await deadline(requested);
           expect(storageResponse!.headersSent).toBe(false);
           transport.destroy();
-          await Promise.all([deadline(storageClosed), deadline(settled), transportClosed]);
+          await Promise.all([deadline(storageClosed), deadline(settled), deadline(transportClosed)]);
           expect(storageResponse!.destroyed).toBe(true);
           expect(storageResponse!.writableEnded).toBe(false);
         } finally {
