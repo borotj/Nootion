@@ -1,8 +1,11 @@
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import type { DatabaseData, DatabaseProperty } from "@nootion/shared";
 import { eq } from "drizzle-orm";
 import { attachments, databaseProperties, notionLinks, notionPropertyLinks, pages } from "../src/db/schema.js";
+import { buildApp } from "../src/app.js";
+import { openDb } from "../src/db/index.js";
 import { editContent, setProsemirrorJSON, type ProseMirrorNode } from "../src/collab.js";
 import { Client, inviteUser, makeApp, setupAdmin } from "./helpers.js";
 import { fakeNotion } from "./notion-fake.js";
@@ -21,6 +24,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await app.close();
+  app.db.$client.close();
   await notion.stop();
 });
 
@@ -347,6 +351,18 @@ describe("Notion import", () => {
     expect(app.db.select().from(notionLinks).where(eq(notionLinks.pageId, home.id)).get()!.provenance!.content!.status).toBe("pending");
     expect(content(home.id)).toBeNull();
     notion.breakFile(false);
+    const gate = notion.pauseFile();
+    try {
+      expect((await boris.post("/api/import/notion", { workspaceId: ws })).statusCode).toBe(200);
+      await gate.entered;
+      app.db.update(pages).set({ locked: true }).where(eq(pages.id, home.id)).run();
+    } finally {
+      gate.release();
+    }
+    expect((await waitImport()).job.report.notes.conflict).toBeGreaterThan(0);
+    expect(content(home.id)).toBeNull();
+    expect(app.db.select().from(attachments).all()).toHaveLength(1);
+    app.db.update(pages).set({ locked: false }).where(eq(pages.id, home.id)).run();
     await runImport({});
     expect(JSON.stringify(content(home.id))).toContain("Welcome");
     expect(app.db.select().from(attachments).all()).toHaveLength(2);
@@ -358,11 +374,26 @@ describe("Notion import", () => {
     expect(app.db.select().from(pages).where(eq(pages.id, notes.id)).get()!.title).toBe("Notes");
   });
 
-  it("finishes an import that stopped halfway, without duplicates", async () => {
+  it("finishes an import after interruption and reopening persistent storage, without duplicates", async () => {
+    const config = app.config;
+    const file = path.join(config.dataDir, "import-restart.sqlite");
+    await app.close();
+    app.db.$client.close();
+    app = await buildApp({ db: openDb(file), config });
+    boris = await setupAdmin(app);
+    ws = await boris.personalWorkspace();
     notion.breakContent(true);
     const failed = await runImport(undefined, "failed");
     expect(failed.job.error).toContain("Broken on purpose");
     const before = await tree();
+    const bindings = app.db.select().from(notionLinks).all();
+    const cookie = boris.cookie;
+    await app.close();
+    app.db.$client.close();
+    app = await buildApp({ db: openDb(file), config });
+    boris = new Client(app);
+    boris.cookie = cookie;
+    expect(app.db.select().from(notionLinks).all()).toEqual(bindings);
     notion.breakContent(false);
     await runImport({});
     const after = await tree();

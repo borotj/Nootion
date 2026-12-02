@@ -45,7 +45,16 @@ export function fakeNotion() {
   let omitted = false;
   let brokenPagination = false;
   let brokenFile = false;
-  let searchGate: { enter: () => void; released: Promise<void> } | undefined;
+  type Gate = { enter: () => void; released: Promise<void> };
+  let searchGate: Gate | undefined;
+  let fileGate: Gate | undefined;
+  function pause() {
+    let enter!: () => void;
+    let release!: () => void;
+    const entered = new Promise<void>((resolve) => { enter = resolve; });
+    const released = new Promise<void>((resolve) => { release = resolve; });
+    return { gate: { enter, released }, entered, release };
+  }
   let breakContent = false;
   const page = (id: string, parent: unknown, title: string, edited: string, icon: unknown = null, cover: unknown = null) => ({
     object: "page",
@@ -289,7 +298,12 @@ export function fakeNotion() {
       res.end(JSON.stringify(data));
     };
     if (url.pathname === "/files/pic.png") {
-      if (brokenFile && url.searchParams.has("X-Amz")) return send(404, { message: "Unavailable" });
+      if (url.searchParams.has("X-Amz")) {
+        const gate = fileGate;
+        fileGate = undefined;
+        if (gate) { gate.enter(); await gate.released; }
+        if (brokenFile) return send(404, { message: "Unavailable" });
+      }
       res.writeHead(200, { "content-type": "image/png" });
       return res.end(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]));
     }
@@ -349,12 +363,14 @@ export function fakeNotion() {
       breakContent = broken;
     },
     pauseSearch() {
-      let enter!: () => void;
-      let release!: () => void;
-      const entered = new Promise<void>((resolve) => { enter = resolve; });
-      const released = new Promise<void>((resolve) => { release = resolve; });
-      searchGate = { enter, released };
-      return { entered, release };
+      const { gate, ...control } = pause();
+      searchGate = gate;
+      return control;
+    },
+    pauseFile() {
+      const { gate, ...control } = pause();
+      fileGate = gate;
+      return control;
     },
     addPage() { added = true; },
     omitNotes(value: boolean) { omitted = value; },
