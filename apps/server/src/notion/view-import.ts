@@ -114,7 +114,7 @@ export function persistImportedViews(guard: ImportGuard, scope: ViewImportScope,
         const saved = db.select().from(databaseViews).where(eq(databaseViews.id, id)).get()!;
         const record = { provenance: complete(viewFingerprint(saved), revision), diagnostics: converted.issues };
         if (link) db.update(notionViewLinks).set(record).where(key).run();
-        else db.insert(notionViewLinks).values({ ...identity, scopeId, viewId: id, databaseId: saved.databaseId,
+        else db.insert(notionViewLinks).values({ workspaceId: identity.workspaceId, kind, sourceId, scopeId, viewId: id, databaseId: saved.databaseId,
           ownerPageId: saved.ownerPageId, ownerBlockId: saved.ownerBlockId, ...record }).run();
         return { outcome: converted.outcome, code: converted.issues[0]?.reason ?? "native_view" };
       });
