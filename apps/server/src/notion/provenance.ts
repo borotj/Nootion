@@ -15,6 +15,24 @@ export type ImportUnitState =
   | { status: "pending"; baseline: string }
   | { status: "complete"; baseline: string; sourceRevision: string };
 
+/** Internal durable page binding. Its location is the one actually created by the importer.
+ * Files are reserved before writing storage and marked complete with the attachment row. */
+export interface ImportFileState {
+  slot: string;
+  id: string;
+  status: "pending" | "complete";
+}
+
+export interface ImportPageProvenance {
+  version: 1;
+  parentId: string | null;
+  kind: "page" | "database" | "row" | "block";
+  metadata: ImportUnitState;
+  cells?: ImportUnitState;
+  content?: ImportUnitState;
+  files?: Record<string, ImportFileState>;
+}
+
 export type ImportUnit = "metadata" | "schema" | "cells" | "content" | "attachment" | "view";
 export type ImportConflictReason =
   | "unavailable"
@@ -81,7 +99,9 @@ export function decideImportMutation(input: {
       ? { action: "skip", reason: "unchanged" }
       : { action: "conflict", reason: "legacy" };
   }
-  if (!validFingerprint(state.baseline) || !validFingerprint(current)) return { action: "conflict", reason: "interrupted" };
+  if ((state.status !== "pending" && state.status !== "complete") || !validFingerprint(state.baseline) || !validFingerprint(current)) {
+    return { action: "conflict", reason: "interrupted" };
+  }
   if (state.status === "complete" && !refresh && state.sourceRevision === sourceRevision) return { action: "skip", reason: "unchanged" };
   if (state.baseline !== current) return { action: "conflict", reason: "local_edit" };
   if (mode === "collaborative" && (state.status !== "pending" || !input.canInitializeContent)) {
