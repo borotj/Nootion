@@ -52,10 +52,12 @@ jobs:
           git fetch --no-tags origin "refs/pull/$PR/head"
           test "$(git rev-parse FETCH_HEAD)" = "$HEAD"
           git merge-base --is-ancestor "$BASE" "$HEAD"
-          if jq -e '.native_policy != null' docs/downstream/security-review.json >/dev/null; then
+          if [ "$BRANCH" = main ]; then
+            echo "mode=strict" >> "$GITHUB_OUTPUT"
+          elif jq -e '.native_policy != null' docs/downstream/security-review.json >/dev/null; then
             echo "mode=native" >> "$GITHUB_OUTPUT"
           else
-            if [ "$BRANCH" = develop ]; then jq -e '.mode == "direct"' docs/downstream/candidate-delivery.json >/dev/null; fi
+            jq -e '.mode == "direct"' docs/downstream/candidate-delivery.json >/dev/null
             jq -e --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '.status == "approved" and (.blockers | length == 0) and .expires_at > $now' docs/downstream/security-review.json >/dev/null
             echo "mode=strict" >> "$GITHUB_OUTPUT"
           fi
@@ -115,7 +117,7 @@ jobs:
             fi
           else
             cp docs/downstream/security-review.json "$policy"
-            if jq -e '.native_policy != null' "$policy" >/dev/null; then mode=native; else mode=strict; fi
+            if [ "$GITHUB_REF" != refs/heads/main ] && jq -e '.native_policy != null' "$policy" >/dev/null; then mode=native; else mode=strict; fi
           fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
@@ -238,7 +240,7 @@ jobs:
             fi
           else
             cp docs/downstream/security-review.json "$policy"
-            if jq -e '.native_policy != null' "$policy" >/dev/null; then mode=native; else mode=strict; fi
+            if [ "$GITHUB_REF" != refs/heads/main ] && jq -e '.native_policy != null' "$policy" >/dev/null; then mode=native; else mode=strict; fi
           fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
@@ -355,7 +357,7 @@ jobs:
             fi
           else
             cp docs/downstream/security-review.json "$policy"
-            if jq -e '.native_policy != null' "$policy" >/dev/null; then mode=native; else mode=strict; fi
+            if [ "$GITHUB_REF" != refs/heads/main ] && jq -e '.native_policy != null' "$policy" >/dev/null; then mode=native; else mode=strict; fi
           fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
@@ -371,7 +373,7 @@ jobs:
           mode: ${{ steps.revision.outputs.mode }}
           policy: ${{ steps.revision.outputs.policy }}
       - name: Retain strict old-base archive qualification for the transition PR
-        if: github.event_name == 'pull_request' && steps.revision.outputs.mode == 'strict'
+        if: github.event_name == 'pull_request' && github.base_ref == 'develop' && steps.revision.outputs.mode == 'strict'
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           EXPECTED_ID: ${{ steps.checks.outputs.image-id }}
@@ -489,7 +491,7 @@ jobs:
             fi
           else
             cp docs/downstream/security-review.json "$policy"
-            if jq -e '.native_policy != null' "$policy" >/dev/null; then mode=native; else mode=strict; fi
+            if [ "$GITHUB_REF" != refs/heads/main ] && jq -e '.native_policy != null' "$policy" >/dev/null; then mode=native; else mode=strict; fi
           fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "mode=$mode" >> "$GITHUB_OUTPUT"

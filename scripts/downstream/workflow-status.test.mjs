@@ -43,3 +43,11 @@ test('full reports and required functional checks remain; build is shared, push 
   assert.match(job('delivery'),/docker push "\$tag"/);
   assert.match(job('pr-classify'),/github.event.pull_request.base.sha/);
 });
+
+test('main remains strict and the historical archive qualification is develop-transition-only',()=>{
+  assert.match(job('pr-classify'),/if \[ "\$BRANCH" = main \]; then[\s\S]*echo "mode=strict"/);
+  assert.match(job('pr-classify'),/\.expires_at > \$now/);
+  assert.match(job('container'),/github\.base_ref == 'develop' && steps\.revision\.outputs\.mode == 'strict'/);
+  assert.match(job('container'),/git show "\$BASE:scripts\/downstream\/direct-archive.py"/);
+  assert.match(job('delivery'),/test "\$MODE" = native/);
+});

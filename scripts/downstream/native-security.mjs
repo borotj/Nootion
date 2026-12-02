@@ -31,6 +31,11 @@ export function auditFindings(report, exit) {
   const entries = Object.values(report.advisories);
   need((entries.length > 0) === levels.some(s => counts[s] > 0) &&
     (exit === 0 || entries.length > 0), 'Inconsistent audit exit or summary');
+  for (const level of levels) {
+    const normalized = severity(level);
+    need((counts[level] > 0) === entries.some(a => severity(a.severity) === normalized),
+      'Inconsistent audit severity summary');
+  }
   return entries.flatMap(a => {
     const id = a.github_advisory_id || a.url?.match(/GHSA-[a-z0-9-]+/i)?.[0] || String(a.id ?? '');
     need(text(id) && text(a.module_name) && Array.isArray(a.findings) && a.findings.length > 0 &&
@@ -109,8 +114,9 @@ function main() {
   need(['audit','image'].includes(kind) && ['strict','native'].includes(mode) && /^\d+$/.test(exitText), 'Invalid policy invocation');
   const read = p => JSON.parse(readFileSync(p,'utf8'));
   const report = read(reportPath), policy = read(policyPath), kev = knownExploited(read(feedPath));
-  if (mode === 'strict') need(Date.parse(policy.expires_at) > Date.now(), 'Existing restricted security approval expired');
-  else need(policy.native_policy && Array.isArray(policy.native_policy.exceptions), 'Native risk policy missing');
+  // Transition expiry is checked from the immutable develop base by the required PR job.
+  // Stable branch checks remain strict but cannot depend on historical restricted-test approval.
+  if (mode === 'native') need(policy.native_policy && Array.isArray(policy.native_policy.exceptions), 'Native risk policy missing');
   const findings = kind === 'audit' ? auditFindings(report, Number(exitText)) :
     (need(exitText === '0','Image scanner failed'), imageFindings(report));
   const dispositions = evaluate(findings,kev,mode === 'strict' ? [] : policy.native_policy.exceptions,

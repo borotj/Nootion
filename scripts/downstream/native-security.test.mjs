@@ -37,6 +37,7 @@ test('invalid or inconsistent audit and KEV data fail closed',()=>{
   const r = {...report,advisories:{123:advisory},metadata:{vulnerabilities:{...report.metadata.vulnerabilities,high:1}}};
   assert.equal(auditFindings(r,1)[0].fixed,false);
   assert.throws(()=>auditFindings({...r,advisories:{}},1));
+  assert.throws(()=>auditFindings({...r,metadata:{vulnerabilities:{...report.metadata.vulnerabilities,low:1}}},1));
 });
 test('image report requires both inventories and preserves every severity',()=>{
   const s = {ArtifactType:'container_image',Metadata:{ImageID:'sha256:'+'a'.repeat(64)},Results:[

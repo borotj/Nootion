@@ -30,6 +30,18 @@ export function planDelivery({event,purpose,current,source,actor,trigger,owner,p
   }
   return exact?'reuse':'build';
 }
+export function requireChannelIdentity(actual,expected){
+  need(actual&&expected&&['digest','platform_digest','config','source'].every(k=>actual[k]===expected[k]),
+    'Channel root/platform/config/source identity differs');
+}
+export function requirePreviousChannel(before,previousDigest){
+  need((before?.digest||'')===previousDigest,'Channel changed during delivery');
+}
+export function verifyCopyPreview(preview,expectedDigest){
+  const hash=bytes=>'sha256:'+createHash('sha256').update(bytes).digest('hex');
+  need(hash(preview)===expectedDigest||(preview.at(-1)===10&&hash(preview.subarray(0,-1))===expectedDigest),
+    'Native manifest copy would change root bytes');
+}
 export function invocationId(verified,sourceDigest){
   need(Array.isArray(verified)&&verified.length>0&&digest.test(sourceDigest),'Missing verified provenance');
   const ids=new Set();
@@ -148,20 +160,18 @@ async function main(){
     const exact=await inspectManifest('develop-'+source);
     need(exact?.digest===expectedDigest&&exact.config===expectedConfig,'Exact image changed before channel update');
     const before=await channelState(source);
-    need((before?.digest||'')===process.env.PREVIOUS_CHANNEL,'Channel changed during delivery');
+    requirePreviousChannel(before,process.env.PREVIOUS_CHANNEL);
     await verifyProvenance(exact);
     checkHead(source);
     if(before?.digest!==exact.digest){
       const args=['buildx','imagetools','create','--prefer-index=false','--tag',image+':develop',image+'@'+exact.digest];
       const preview=execFileSync('docker',[...args,'--dry-run'],{timeout:60000});
-      const hash=bytes=>'sha256:'+createHash('sha256').update(bytes).digest('hex');
-      need(hash(preview)===exact.digest||(preview.at(-1)===10&&hash(preview.subarray(0,-1))===exact.digest),'Native manifest copy would change root bytes');
+      verifyCopyPreview(preview,exact.digest);
       checkHead(source);
       exec('docker',args);
     }
     const after=await inspectManifest('develop');
-    need(after?.digest===exact.digest&&after.platform_digest===exact.platform_digest&&after.config===exact.config&&after.source===source,
-      'Channel root/platform/config identity differs after update');
+    requireChannelIdentity(after,exact);
     checkHead(source);
     console.log('Accepted '+image+'@'+exact.digest+' from '+source);
   }else throw Error('Unknown native delivery operation');
