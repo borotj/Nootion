@@ -1,9 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import {
-  atLeast,
   CUSTOM_ICON_PREFIX,
   DESCRIPTION_MAX,
   ICON_MAX_BYTES,
@@ -26,11 +25,12 @@ import type { Db } from "../db/index.js";
 import { attachments, customIcons, databaseProperties, databaseViews, notionLinks, notionPropertyLinks, pages, users } from "../db/schema.js";
 import { imageExtension } from "../images.js";
 import { iconsDir } from "../routes/icons.js";
-import { fileStore } from "../files.js";
-import { writeContent, type Collab, type ProseMirrorNode } from "../collab.js";
-import { assignUniqueIds, checkFormula, listProperties } from "../databases.js";
+import { fileStore, holdFiles } from "../files.js";
+import type { Collab, ProseMirrorNode } from "../collab.js";
+import { checkFormula, listProperties } from "../databases.js";
 import { nextPosition } from "../pages.js";
-import { getPageRole } from "../permissions.js";
+import { ImportGuard, ImportWriteConflict, complete, type ImportTarget } from "./import-guard.js";
+import { decideImportMutation, importFingerprint, type ImportConflictReason } from "./provenance.js";
 import {
   NotionClient,
   type NotionDatabase,
@@ -58,7 +58,7 @@ export interface ImportOptions {
   parentId: string | null;
   userId: string;
   job: ImportJob;
-  /** Pages imported before are imported again even when they didn't change in Notion. */
+  /** Reconsider source units without replacing local edits or existing collaborative content. */
   refresh?: boolean;
   /** Progress lines for the server's log. */
   log?: (message: string, data?: Record<string, unknown>) => void;
@@ -161,13 +161,60 @@ const toStatusOptions = (status: NotionPropertySchema["status"]): SelectOption[]
 
 const emojiOf = (icon: NotionIcon) => (icon?.type === "emoji" ? icon.emoji : null);
 
+const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
+const nonempty = (value: unknown): value is string => typeof value === "string" && value.length > 0;
+const idObject = (value: unknown) => record(value) && nonempty(value.id);
+const validText = (value: unknown) => Array.isArray(value) && value.every((part: unknown) => record(part) && typeof part.plain_text === "string");
+const validOption = (value: unknown) => record(value) && nonempty(value.id) && value.id.length <= 64 && typeof value.name === "string" && typeof value.color === "string";
+const validOptions = (value: unknown) => Array.isArray(value) && value.every(validOption) && new Set(value.map((o) => o.id)).size === value.length;
+const validDate = (value: unknown) => value === null || (record(value) && nonempty(value.start) && (value.end === null || typeof value.end === "string"));
+
+/** A malformed or omitted field is not an explicit remote empty value. */
+function sourceCellComplete(value: NotionPropertyValue, type: string): boolean {
+  if (value.type !== type || !Object.hasOwn(value, type) || (value.has_more && type !== "relation")) return false;
+  const raw = (value as unknown as Record<string, unknown>)[type];
+  switch (type) {
+    case "rich_text": return validText(raw);
+    case "number": return raw === null || (typeof raw === "number" && Number.isFinite(raw));
+    case "select":
+    case "status": return raw === null || validOption(raw);
+    case "multi_select": return validOptions(raw);
+    case "date": return validDate(raw);
+    case "checkbox": return typeof raw === "boolean";
+    case "url":
+    case "email":
+    case "phone_number": return raw === null || typeof raw === "string";
+    case "relation":
+    case "people": return Array.isArray(raw) && raw.every(idObject);
+    case "files": return Array.isArray(raw) && raw.every((entry: unknown) => {
+      if (!record(entry) || (entry.type !== "file" && entry.type !== "external")) return false;
+      const file = entry[entry.type];
+      return record(file) && nonempty(file.url);
+    });
+    case "unique_id": return record(raw) && (raw.prefix === null || typeof raw.prefix === "string") &&
+      (raw.number === null || (typeof raw.number === "number" && Number.isSafeInteger(raw.number) && raw.number > 0));
+    case "formula":
+      if (!record(raw)) return false;
+      switch (raw.type) {
+        case "string": return raw.string === null || typeof raw.string === "string";
+        case "number": return raw.number === null || (typeof raw.number === "number" && Number.isFinite(raw.number));
+        case "boolean": return raw.boolean === null || typeof raw.boolean === "boolean";
+        case "date": return validDate(raw.date);
+        default: return false;
+      }
+    default: return false;
+  }
+}
+
 /**
  * Imports every page and database shared with a Notion integration into a space.
- * Run again, it updates what was imported before (pages changed in Notion get their new content) and adds the rest.
+ * Reimports preserve historical identities and only apply mutations with a trustworthy local precondition.
  */
 export async function runNotionImport(o: ImportOptions): Promise<void> {
   const { db, client, job } = o;
   const report = job.report;
+  const guard = new ImportGuard(db, o.collab, o.workspaceId, o.userId, !!o.refresh);
+  const touched = new Set<string>();
   report.details ??= {};
   // What was imported differently: counted once per page, column, block or file, and listed for the report.
   const noted = new Set<string>();
@@ -192,8 +239,10 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
   const found = (await client.search()).filter((x) => !x.archived && !x.in_trash);
   const items = new Map<string, Item>();
   for (const x of found) {
-    if (x.object === "database") items.set(normId(x.id), { kind: "database", database: x });
-    else if (x.parent.type !== "database_id") items.set(normId(x.id), { kind: "page", page: x });
+    const id = normId(x.id);
+    if (items.has(id)) throw new Error("Ambiguous Notion source identity");
+    if (x.object === "database") items.set(id, { kind: "database", database: x });
+    else if (x.parent.type !== "database_id") items.set(id, { kind: "page", page: x });
   }
   log("Notion import: shared with the integration", { found: found.length, items: items.size });
   // Rows come from their database, in its order (search doesn't return rows of databases it can't see anyway).
@@ -201,10 +250,18 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
   const databases = [...items.values()].filter((i): i is Extract<Item, { kind: "database" }> => i.kind === "database");
   step("databases", databases.length);
   for (const { database } of databases) {
+    const sourceProperties = Object.values(database.properties ?? {});
+    if (!record(database.properties) || sourceProperties.some((prop) => !nonempty(prop.id) || !nonempty(prop.name) || !nonempty(prop.type)) || new Set(sourceProperties.map((prop) => prop.id)).size !== sourceProperties.length) throw new Error("Ambiguous Notion property identity");
     // Wikis and nested databases can list databases among their entries: those come from the search.
     const rows = (await client.queryDatabase(database.id)).filter((r) => r.object === "page" && !r.archived && !r.in_trash);
     rowsByDb.set(normId(database.id), rows);
-    for (const row of rows) items.set(normId(row.id), { kind: "row", page: row, databaseId: normId(database.id) });
+    for (const row of rows) {
+      const id = normId(row.id);
+      if (items.has(id) || row.parent.type !== "database_id" || normId(row.parent.database_id) !== normId(database.id)) {
+        throw new Error("Ambiguous Notion row identity");
+      }
+      items.set(id, { kind: "row", page: row, databaseId: normId(database.id) });
+    }
     job.done++;
   }
 
@@ -229,7 +286,7 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
 
   // Parent of each item among the imported ones. Pages inside a block (a column, a toggle) belong to that block's page.
   const blockParents = new Map<string, Parent>();
-  const parentOf = async (parent: Parent): Promise<string | null> => {
+  const parentOf = async (parent: Parent): Promise<string | null | undefined> => {
     for (let p = parent, hops = 0; hops < 50; hops++) {
       if (p.type === "page_id") return items.has(normId(p.page_id)) ? normId(p.page_id) : null;
       if (p.type === "database_id") return items.has(normId(p.database_id)) ? normId(p.database_id) : null;
@@ -241,64 +298,43 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
         try {
           next = (await client.block(p.block_id)).parent;
         } catch {
-          return null;
+          return undefined;
         }
         blockParents.set(id, next);
       }
       p = next;
     }
-    return null;
+    return undefined;
   };
 
   // --- 2. Pages, databases and rows: created, or found from a previous import ----------------
-  const links = new Map(
-    db
-      .select({
-        notionId: notionLinks.notionId,
-        pageId: notionLinks.pageId,
-        editedAt: notionLinks.notionEditedAt,
-        deletedAt: pages.deletedAt,
-        workspaceId: pages.workspaceId,
-        title: pages.title,
-      })
-      .from(notionLinks)
-      .innerJoin(pages, eq(pages.id, notionLinks.pageId))
-      .where(eq(notionLinks.workspaceId, o.workspaceId))
-      .all()
-      .filter((l) => !l.deletedAt)
-      .map((l) => [l.notionId, l]),
-  );
-  const target = new Map<string, { id: string; title: string; isNew: boolean; changed: boolean }>();
-  // Pages moved since to another space: imported again there, unless the person importing can't edit them any more
-  // (someone's private space). Those are left as they are, still linked to; new Notion pages under them come at the
-  // top of the import.
-  for (const [id, link] of links) {
-    if (link.workspaceId === o.workspaceId || !items.has(id) || atLeast(getPageRole(db, o.userId, link.pageId), "editor")) continue;
-    items.delete(id);
-    links.delete(id);
-    target.set(id, { id: link.pageId, title: link.title, isNew: false, changed: false });
-    report.unchanged++;
-  }
-  for (const [id, item] of items) if (item.kind === "row" && !items.has(item.databaseId)) items.delete(id);
-  for (let i = databases.length - 1; i >= 0; i--) {
-    if (items.has(normId(databases[i].database.id))) continue;
-    rowsByDb.delete(normId(databases[i].database.id));
-    databases.splice(i, 1);
-  }
+  // Do not filter trash or join away missing targets: historical links are tombstones.
+  const target = new Map<string, ImportTarget>();
   const titleOf = (item: Item) => (item.kind === "database" ? plainText(item.database.title) : pageTitle(item.page));
   // Who last edited a page in Notion, when they have an account here.
   const lastEditor = (item: Item) => (item.kind !== "database" && personId(item.page.last_edited_by)) || null;
   const editedAt = (item: Item) => (item.kind === "database" ? item.database.last_edited_time : item.page.last_edited_time);
+  const conflict = (id: string, unit: string, reason: ImportConflictReason) =>
+    note("conflict", { where: items.has(id) ? titleOf(items.get(id)!) || t("common.untitled") : t("common.untitled"), item: unit, info: reason });
+  const attempt = (p: ImportTarget, unit: "metadata" | "cells" | "content", revision: string, sourceComplete = true) => {
+    const decision = guard.decision(p, unit, revision, sourceComplete);
+    if (decision.action === "conflict") conflict(p.key, unit, decision.reason);
+    return decision.action === "apply";
+  };
+  const onConflict = (p: ImportTarget, unit: string, error: unknown) => {
+    if (!(error instanceof ImportWriteConflict)) throw error;
+    conflict(p.key, unit, error.reason);
+  };
 
   // Parents first, so children can be placed under them.
-  const parents = new Map<string, string | null>();
+  const parents = new Map<string, string | null | undefined>();
   for (const [id, item] of items)
     parents.set(id, item.kind === "row" ? item.databaseId : await parentOf(item.kind === "database" ? item.database.parent : item.page.parent));
   // Only rows live inside a database: a page or database placed in one (a wiki) goes next to it.
   for (const [id, item] of items) {
     if (item.kind === "row") continue;
-    let p = parents.get(id) ?? null;
-    for (let hops = 0; p && items.get(p)?.kind === "database" && hops < 100; hops++) p = parents.get(p) ?? null;
+    let p = parents.get(id);
+    for (let hops = 0; p && items.get(p)?.kind === "database" && hops < 100; hops++) p = parents.get(p);
     parents.set(id, p);
   }
   const depth = (id: string): number => {
@@ -313,68 +349,77 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
 
   for (const id of ordered) {
     const item = items.get(id)!;
+    job.done++;
+    const sourceTitle = item.kind === "database" ? item.database.title : Object.values(item.page.properties ?? {}).find((p) => p.type === "title")?.title;
+    if (!validText(sourceTitle) || !editedAt(item)) {
+      conflict(id, "metadata", "incomplete_source");
+      continue;
+    }
     const title = titleOf(item).slice(0, 500);
-    // Image icons are copied with the files, further down.
     const icon = emojiOf(item.kind === "database" ? item.database.icon : item.page.icon);
-    // A database's description, shown under its title (only databases have one).
-    const description = item.kind === "database" ? plainText(item.database.description).slice(0, DESCRIPTION_MAX) : undefined;
-    const link = links.get(id);
+    const description = item.kind === "database" && validText(item.database.description) ? plainText(item.database.description).slice(0, DESCRIPTION_MAX) : undefined;
+    const parentNotion = parents.get(id);
+    if (parentNotion === undefined) {
+      conflict(id, "metadata", "incomplete_source");
+      continue;
+    }
+    const parent = parentNotion ? target.get(parentNotion) : undefined;
+    if (parentNotion && (!parent || guard.reason(parent, false))) {
+      conflict(id, "metadata", "unavailable");
+      continue;
+    }
+    const parentId = parent?.id ?? o.parentId;
+    const link = guard.link(id);
     if (link) {
-      const changed = !!o.refresh || link.editedAt !== editedAt(item);
-      if (changed)
-        db.update(pages)
-          .set({ title, icon, description, updatedAt: new Date(), updatedBy: lastEditor(item) })
-          .where(eq(pages.id, link.pageId))
-          .run();
-      target.set(id, { id: link.pageId, title, isNew: false, changed });
-      report[changed ? "updated" : "unchanged"]++;
+      const existing = guard.page(link.pageId);
+      const p: ImportTarget = { key: id, id: link.pageId, title: existing?.title ?? title, parentId, kind: item.kind, isNew: false };
+      const reason = guard.reason(p, false);
+      if (reason) {
+        conflict(id, "metadata", reason);
+        continue;
+      }
+      target.set(id, p);
     } else {
-      const parentNotion = parents.get(id);
-      const parentId = parentNotion ? target.get(parentNotion)!.id : o.parentId;
-      // Under a page moved to another space since the last import: in that space.
-      const space = (parentId && db.select({ ws: pages.workspaceId }).from(pages).where(eq(pages.id, parentId)).get()?.ws) || o.workspaceId;
+      if (!guard.canCreate(parentId, item.kind)) {
+        conflict(id, "metadata", "unavailable");
+        continue;
+      }
       const pageId = randomUUID();
       const created = item.kind === "database" ? item.database.created_time : item.page.created_time;
-      db.insert(pages)
-        .values({
-          id: pageId,
-          workspaceId: space,
-          parentId,
-          kind: item.kind,
-          title,
-          icon,
-          description,
-          position: item.kind === "row" ? rowIndex.get(id)! : nextPosition(db, space, parentId),
+      db.transaction(() => {
+        if (!guard.canCreate(parentId, item.kind) || guard.link(id)) throw new ImportWriteConflict("unavailable");
+        db.insert(pages).values({
+          id: pageId, workspaceId: o.workspaceId, parentId, kind: item.kind, title, icon, description,
+          position: item.kind === "row" ? rowIndex.get(id)! : nextPosition(db, o.workspaceId, parentId),
           createdBy: (item.kind !== "database" && personId(item.page.created_by)) || o.userId,
-          createdAt: new Date(created),
-          updatedAt: new Date(editedAt(item)),
-          updatedBy: lastEditor(item),
+          createdAt: new Date(created), updatedAt: new Date(editedAt(item)), updatedBy: lastEditor(item),
           props: item.kind === "row" ? {} : null,
-        })
-        .run();
-      if (item.kind === "database") {
-        db.insert(databaseViews)
-          .values({ id: randomUUID(), databaseId: pageId, name: t("view.defaultTable"), type: "table", position: 0 })
-          .run();
-      }
-      // Linked at once, as not finished: an import that stops halfway picks these pages up again instead of duplicating them.
-      db.insert(notionLinks)
-        .values({ workspaceId: o.workspaceId, notionId: id, pageId, notionEditedAt: null })
-        .onConflictDoUpdate({ target: [notionLinks.workspaceId, notionLinks.notionId], set: { pageId, notionEditedAt: null } })
-        .run();
-      target.set(id, { id: pageId, title, isNew: true, changed: true });
+        }).run();
+        if (item.kind === "database") {
+          db.insert(databaseViews).values({ id: randomUUID(), databaseId: pageId, name: t("view.defaultTable"), type: "table", position: 0 }).run();
+        }
+        db.insert(notionLinks).values({ workspaceId: o.workspaceId, notionId: id, pageId, provenance: guard.initial(guard.page(pageId)!) }).run();
+      });
+      target.set(id, { key: id, id: pageId, title, parentId, kind: item.kind, isNew: true });
       report[item.kind === "database" ? "databases" : item.kind === "row" ? "rows" : "pages"]++;
     }
-    job.done++;
   }
+  for (let i = databases.length - 1; i >= 0; i--) {
+    const key = normId(databases[i].database.id);
+    if (!target.has(key)) {
+      rowsByDb.delete(key);
+      databases.splice(i, 1);
+    }
+  }
+  const targetByNativeId = new Map([...target.values()].map((p) => [p.id, p]));
   const pageFor = (notionId: string) => {
     const x = target.get(normId(notionId));
-    return x ? { id: x.id, title: x.title } : null;
+    return x && !guard.reason(x, false) ? { id: x.id, title: guard.page(x.id)!.title } : null;
   };
   // For the report: what a page is called ("Database › Row" for a row) and where it is in Notion.
   const nameFor = (id: string): string => {
     const item = items.get(id);
-    const title = target.get(id)?.title || t("common.untitled");
+    const title = (item ? titleOf(item) : undefined) || t("common.untitled");
     return item?.kind === "row" ? `${nameFor(item.databaseId)} › ${title}` : title;
   };
   const urlFor = (id: string): string => {
@@ -394,55 +439,113 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
   // Formulas kept as values: Notion column id → type of the values.
   const snapshots = new Map<string, Map<string, PropertyType>>();
   const existingColumns = (dbId: string) =>
-    new Map(
-      db
-        .select({ notionId: notionPropertyLinks.notionPropertyId, propertyId: notionPropertyLinks.propertyId })
-        .from(notionPropertyLinks)
-        .where(eq(notionPropertyLinks.databaseId, dbId))
-        .all()
-        .map((l) => [l.notionId, l.propertyId]),
-    );
-
-  const saveColumn = (dbId: string, notionPropId: string, name: string, type: PropertyType, config: PropertyConfig, position: number): DatabaseProperty => {
-    const known = existingColumns(dbId).get(notionPropId);
-    const current = known ? listProperties(db, dbId).find((p) => p.id === known) : undefined;
-    if (current) {
-      // Imported before: renamed, and new options added; the type stays the one chosen in Nootion,
-      // except for the types earlier versions didn't have: status (imported as selects), phone and ID (as texts).
-      const upgrade = (type === "status" && current.type === "select") || ((type === "phone" || type === "unique_id") && current.type === "text");
-      const nextType = upgrade ? type : current.type;
-      const merged: PropertyConfig = { ...current.config, ...(upgrade ? config : {}) };
+    new Map(db.select().from(notionPropertyLinks).where(eq(notionPropertyLinks.databaseId, dbId)).all().map((l) => [l.notionPropertyId, l]));
+  const propertyFingerprint = (p: DatabaseProperty) =>
+    importFingerprint({ name: p.name, type: p.type, config: p.config, position: p.position });
+  const pendingTwins = new Map<string, { owner: ImportTarget; revision: string }>();
+  const propertyFor = (dbId: string, id: string) => listProperties(db, dbId).find((p) => p.id === id);
+  const saveColumn = (dbId: string, source: NotionPropertySchema, name: string, type: PropertyType, config: PropertyConfig, position: number): DatabaseProperty | undefined => {
+    const owner = targetByNativeId.get(dbId)!;
+    const dbItem = items.get(owner.key)!;
+    const label = "schema: " + source.name;
+    const known = existingColumns(dbId).get(source.id);
+    const current = known ? propertyFor(dbId, known.propertyId) : undefined;
+    const reason = guard.reason(owner);
+    const revision = importFingerprint({ source, type, config });
+    const dual = type === "relation" && !!source.relation?.dual_property?.synced_property_id;
+    const sourceComplete = !!source.id && !!source.name && !!source.type &&
+      (source.type !== "select" || Array.isArray(source.select?.options)) &&
+      (source.type !== "multi_select" || Array.isArray(source.multi_select?.options)) &&
+      (source.type !== "status" || Array.isArray(source.status?.options));
+    if (!sourceComplete) {
+      conflict(owner.key, label, "incomplete_source");
+      return;
+    }
+    if (known && !current) {
+      conflict(owner.key, label, "unavailable");
+      return;
+    }
+    if (known && current) {
+      // Never convert a local property type or rebind a relation to a different database.
+      if (current.type !== type || (type === "relation" && current.config.databaseId !== config.databaseId)) {
+        conflict(owner.key, label, "local_edit");
+        return;
+      }
+      const state = known.provenance;
+      if (!state) {
+        // Historical links remain usable as identities for new rows, not as permission to modify schema.
+        if (o.refresh || guard.link(owner.key)?.notionEditedAt !== editedAt(dbItem)) conflict(owner.key, label, "legacy");
+        return current;
+      }
+      const decision = decideImportMutation({
+        target: reason ? { status: "blocked", reason } : { status: "existing", state, current: propertyFingerprint(current) },
+        sourceRevision: revision, sourceComplete, refresh: !!o.refresh, mode: "transactional",
+      });
+      if (decision.action === "skip") {
+        if (state.baseline === propertyFingerprint(current)) return current;
+        conflict(owner.key, label, "local_edit");
+        return;
+      }
+      if (decision.action !== "apply") {
+        if (decision.action === "conflict") conflict(owner.key, label, decision.reason);
+        return;
+      }
+      if (type === "relation" && current.config.twinPropertyId && !dual) {
+        conflict(owner.key, label, "incomplete_source");
+        return;
+      }
+      const merged: PropertyConfig = { ...current.config, ...config };
       if (config.options) {
+        // Do not delete options still used by local rows.
         const incoming = new Map(config.options.map((x) => [x.id, x]));
-        const kept = (current.config.options ?? []).map((x) => (upgrade ? { ...x, group: incoming.get(x.id)?.group } : x));
-        const ids = new Set(kept.map((x) => x.id));
-        merged.options = normalizeOptions(nextType, [...kept, ...config.options.filter((x) => !ids.has(x.id))]);
+        const ids = new Set((current.config.options ?? []).map((x) => x.id));
+        merged.options = normalizeOptions(type, [...(current.config.options ?? []).map((x) => incoming.get(x.id) ?? x), ...config.options.filter((x) => !ids.has(x.id))]);
       }
-      db.update(databaseProperties).set({ name, type: nextType, config: merged }).where(eq(databaseProperties.id, current.id)).run();
-      if (upgrade && nextType === "unique_id") {
-        // Rows Notion doesn't send again keep their number: TASK-12, imported as a text, becomes 12.
-        for (const r of db.select({ id: pages.id, props: pages.props }).from(pages).where(eq(pages.parentId, dbId)).all()) {
-          const v = r.props?.[current.id];
-          if (v === undefined) continue;
-          const props = { ...r.props };
-          const n = typeof v === "string" ? /(\d+)$/.exec(v)?.[1] : undefined;
-          if (n) props[current.id] = Number(n);
-          else delete props[current.id];
-          db.update(pages).set({ props }).where(eq(pages.id, r.id)).run();
-        }
-      }
-      return { ...current, name, type: nextType, config: merged };
+      const next = { ...current, name, config: merged };
+      db.transaction(() => {
+        if (guard.reason(owner) || propertyFingerprint(propertyFor(dbId, current.id)!) !== state.baseline) throw new ImportWriteConflict("local_edit");
+        if (propertyFingerprint(next) !== propertyFingerprint(current)) db.update(databaseProperties).set({ name, config: merged }).where(eq(databaseProperties.id, current.id)).run();
+        const baseline = propertyFingerprint(propertyFor(dbId, current.id)!);
+        db.update(notionPropertyLinks).set({ provenance: dual ? { status: "pending", baseline } : complete(baseline, revision) })
+          .where(eq(notionPropertyLinks.propertyId, current.id)).run();
+      });
+      if (dual) pendingTwins.set(current.id, { owner, revision });
+      if (propertyFingerprint(next) !== propertyFingerprint(current)) touched.add(owner.key);
+      return next;
+    }
+    if (reason || !guard.link(owner.key)?.provenance) {
+      conflict(owner.key, label, reason ?? "legacy");
+      return;
+    }
+    if (type === "title" && listProperties(db, dbId).some((p) => p.type === "title")) {
+      conflict(owner.key, label, "local_edit");
+      return;
     }
     const id = randomUUID();
-    db.insert(databaseProperties).values({ id, databaseId: dbId, name, type, config, position }).run();
-    db.insert(notionPropertyLinks).values({ propertyId: id, databaseId: dbId, notionPropertyId: notionPropId }).onConflictDoNothing().run();
-    return { id, name, type, config, position };
+    const next: DatabaseProperty = { id, name, type, config, position };
+    db.transaction(() => {
+      if (guard.reason(owner) || existingColumns(dbId).has(source.id)) throw new ImportWriteConflict("unavailable");
+      db.insert(databaseProperties).values({ id, databaseId: dbId, name, type, config, position }).run();
+      const baseline = propertyFingerprint(propertyFor(dbId, id)!);
+      db.insert(notionPropertyLinks).values({ propertyId: id, databaseId: dbId, notionPropertyId: source.id, provenance: dual ? { status: "pending", baseline } : complete(baseline, revision) }).run();
+    });
+    if (dual) pendingTwins.set(id, { owner, revision });
+    touched.add(owner.key);
+    return next;
+  };
+  const putColumn = (cols: Map<string, DatabaseProperty>, dbId: string, p: NotionPropertySchema, type: PropertyType, config: PropertyConfig) => {
+    try {
+      const saved = saveColumn(dbId, p, p.name.slice(0, 100), type, config, nextColumn(dbId));
+      if (saved) cols.set(p.id, saved);
+    } catch (error) {
+      onConflict(targetByNativeId.get(dbId)!, "schema: " + p.name, error);
+    }
   };
 
   const schemaOf = (d: NotionDatabase) => Object.values(d.properties).sort((a, b) => Number(b.type === "title") - Number(a.type === "title"));
   const position = new Map<string, number>();
   const nextColumn = (dbId: string) => {
-    const n = position.get(dbId) ?? listProperties(db, dbId).length;
+    const n = position.get(dbId) ?? Math.max(-1, ...listProperties(db, dbId).map((p) => p.position)) + 1;
     position.set(dbId, n + 1);
     return n;
   };
@@ -454,9 +557,13 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
     columns.set(normId(database.id), cols);
     snapshots.set(normId(database.id), new Map());
     for (const p of schemaOf(database)) {
+      if ((p.type === "select" && !validOptions(p.select?.options)) || (p.type === "multi_select" && !validOptions(p.multi_select?.options)) || (p.type === "status" && !validOptions(p.status?.options))) {
+        conflict(normId(database.id), "schema: " + p.name, "incomplete_source");
+        continue;
+      }
       const plain = plainColumn(p, (what, info) => note(what, at(normId(database.id), { item: p.name, info })));
       if (!plain) continue;
-      cols.set(p.id, saveColumn(dbId, p.id, p.name.slice(0, 100), plain.type, plain.config, nextColumn(dbId)));
+      putColumn(cols, dbId, p, plain.type, plain.config);
     }
   }
   for (const { database } of databases) {
@@ -468,7 +575,7 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
         note("relationNotShared", at(normId(database.id), { item: p.name }));
         continue;
       }
-      columns.get(normId(database.id))!.set(p.id, saveColumn(dbId, p.id, p.name.slice(0, 100), "relation", { databaseId: other.id }, nextColumn(dbId)));
+      if (!guard.reason(other, false)) putColumn(columns.get(normId(database.id))!, dbId, p, "relation", { databaseId: other.id });
     }
   }
   // Two-way relations: each side points to the other.
@@ -477,11 +584,29 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
       const twin = p.relation?.dual_property?.synced_property_id;
       const mine = columns.get(normId(database.id))!.get(p.id);
       if (!twin || !mine) continue;
+      const plan = pendingTwins.get(mine.id);
+      if (!plan) continue;
       const theirs = columns.get(normId(p.relation!.database_id))?.get(twin) ?? columns.get(normId(p.relation!.database_id))?.get(decodeURIComponent(twin));
-      if (!theirs) continue;
-      const config = { ...mine.config, twinPropertyId: theirs.id };
-      db.update(databaseProperties).set({ config }).where(eq(databaseProperties.id, mine.id)).run();
-      mine.config = config;
+      const other = target.get(normId(p.relation!.database_id));
+      if (!theirs || !other || guard.reason(other, false)) {
+        conflict(plan.owner.key, "schema: " + p.name, "incomplete_source");
+        continue;
+      }
+      try {
+        db.transaction(() => {
+          const current = propertyFor(plan.owner.id, mine.id);
+          const link = existingColumns(plan.owner.id).get(p.id);
+          if (guard.reason(plan.owner) || guard.reason(other, false) || !current || !propertyFor(other.id, theirs.id) ||
+              link?.provenance?.status !== "pending" || link.provenance.baseline !== propertyFingerprint(current)) throw new ImportWriteConflict("local_edit");
+          const config = { ...current.config, twinPropertyId: theirs.id };
+          if (current.config.twinPropertyId !== theirs.id) db.update(databaseProperties).set({ config }).where(eq(databaseProperties.id, mine.id)).run();
+          db.update(notionPropertyLinks).set({ provenance: complete(propertyFingerprint(propertyFor(plan.owner.id, mine.id)!), plan.revision) })
+            .where(eq(notionPropertyLinks.propertyId, mine.id)).run();
+          mine.config = config;
+        });
+      } catch (error) {
+        onConflict(plan.owner, "schema: " + p.name, error);
+      }
     }
   }
   const propsOf = (dbNotionId: string) => {
@@ -515,17 +640,7 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
           continue;
         }
         if (!fn) note("rollupFunction", at(key, { item: p.name, info: `${source} (${p.rollup.function})` }));
-        cols.set(
-          p.id,
-          saveColumn(
-            dbId,
-            p.id,
-            p.name.slice(0, 100),
-            "rollup",
-            { relationPropertyId: relation.id, targetPropertyId: targetProp.id, rollupFunction: fn ?? "show_original" },
-            nextColumn(dbId),
-          ),
-        );
+        putColumn(cols, dbId, p, "rollup", { relationPropertyId: relation.id, targetPropertyId: targetProp.id, rollupFunction: fn ?? "show_original" });
       }
     }
     // Formulas may use each other: added in rounds, each one once the columns it uses exist.
@@ -537,7 +652,7 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
         try {
           const expression = translateFormula(p.formula?.expression ?? "", nameOf(key));
           checkFormula(listProperties(db, dbId), null, expression);
-          cols.set(p.id, saveColumn(dbId, p.id, p.name.slice(0, 100), "formula", { expression }, nextColumn(dbId)));
+          putColumn(cols, dbId, p, "formula", { expression });
           pending = pending.filter((x) => x !== p);
           progress = true;
         } catch (e) {
@@ -561,52 +676,136 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
       const type: PropertyType = sample?.type === "number" ? "number" : sample?.type === "boolean" ? "checkbox" : sample?.type === "date" ? "date" : "text";
       report.formulas.push({ database: nameFor(key), name: p.name, reason: reasons.get(p.id) ?? "", url: urlFor(key) });
       snapshots.get(key)!.set(p.id, type);
-      cols.set(p.id, saveColumn(dbId, p.id, p.name.slice(0, 100), type, {}, nextColumn(dbId)));
+      putColumn(cols, dbId, p, type, {});
     }
   }
 
   // --- 4. Row values -----------------------------------------------------------------------------
-  const allRows = [...items.entries()].filter((e): e is [string, Extract<Item, { kind: "row" }>] => e[1].kind === "row");
+  const allRows = [...items.entries()].filter((e): e is [string, Extract<Item, { kind: "row" }>] => e[1].kind === "row" && target.has(e[0]));
   step("rows", allRows.length);
   for (const [id, item] of allRows) {
     const row = target.get(id)!;
-    if (row.changed) {
+    const revision = editedAt(item);
+    job.done++;
+    if (!attempt(row, "cells", revision, !!item.page.properties)) continue;
+    try {
+      const owner = target.get(item.databaseId)!;
       const d = items.get(item.databaseId) as Extract<Item, { kind: "database" }>;
       const cols = columns.get(item.databaseId)!;
-      const values: Record<string, CellValue> = {};
-      for (const [name, value] of Object.entries(item.page.properties)) {
-        const schema = d.database.properties[name];
-        const prop = schema && cols.get(schema.id);
-        if (!schema || !prop || prop.type === "title") continue;
+      const values: Record<string, unknown> = { ...(guard.page(row.id)!.props ?? {}) };
+      const used = new Map<string, DatabaseProperty>();
+      const incoming = new Map<string, NotionPropertyValue>();
+      for (const value of Object.values(item.page.properties)) {
+        if (!value.id || incoming.has(value.id)) throw new ImportWriteConflict("incomplete_source");
+        incoming.set(value.id, value);
+      }
+      let finished = true;
+      for (const schema of schemaOf(d.database)) {
+        const prop = cols.get(schema.id);
+        const value = incoming.get(schema.id);
+        if (!prop) {
+          // A known or supported but unavailable property is not a reason to erase any cells.
+          if (existingColumns(owner.id).has(schema.id) || ["relation", "rollup", "formula", "select", "multi_select", "status"].includes(schema.type)) finished = false;
+          continue;
+        }
+        if (["title", "formula", "rollup", "created_time", "last_edited_time", "created_by", "last_edited_by"].includes(prop.type)) continue;
+        if (!value || !sourceCellComplete(value, schema.type)) {
+          finished = false;
+          conflict(id, "cells: " + schema.name, "incomplete_source");
+          continue;
+        }
+        const current = propertyFor(owner.id, prop.id);
+        if (!current || propertyFingerprint(current) !== propertyFingerprint(prop) || guard.reason(owner, false)) {
+          finished = false;
+          conflict(id, "cells: " + schema.name, "local_edit");
+          continue;
+        }
+        if (prop.type === "unique_id" && value.unique_id?.number === null) {
+          // Allocate only for an explicit, validated empty value on a still-pending imported row.
+          if (guard.link(row.key)?.provenance?.cells?.status === "pending" && typeof values[prop.id] !== "number") used.set(prop.id, prop);
+          continue;
+        }
+        let unresolved = false;
         const v = await cellValue(schema, value, prop, {
           snapshot: snapshots.get(item.databaseId)!.get(schema.id),
-          relationIds: async () =>
-            value.has_more
-              ? (await client.propertyItems(item.page.id, value.id)).flatMap((x) => (x.relation ? [x.relation.id] : []))
-              : (value.relation ?? []).map((r) => r.id),
+          relationIds: async () => {
+            if (value.has_more) {
+              const all = await client.propertyItems(item.page.id, value.id);
+              if (all.some((x) => !x.relation?.id)) throw new ImportWriteConflict("incomplete_source");
+              return all.map((x) => x.relation!.id);
+            }
+            if (!Array.isArray(value.relation) || value.relation.some((x) => !x.id)) throw new ImportWriteConflict("incomplete_source");
+            return value.relation.map((x) => x.id);
+          },
           rowFor: (notionId) => {
-            const x = items.get(normId(notionId));
-            return x?.kind === "row" ? target.get(normId(notionId))!.id : null;
+            const x = target.get(normId(notionId));
+            return x?.kind === "row" && x.parentId === prop.config.databaseId && !guard.reason(x, false) ? x.id : null;
           },
           personId,
-          saveFile: (url, name) => saveFile(row.id, url, name),
-          addOption: (o) => {
-            prop.config = { ...prop.config, options: [...(prop.config.options ?? []), o] };
-            db.update(databaseProperties).set({ config: prop.config }).where(eq(databaseProperties.id, prop.id)).run();
+          saveFile: (url, name, slot) => saveFile(row, "cells", revision, "cell:" + schema.id + ":" + slot, url, name),
+          note: (what, info) => {
+            if (["relationNotShared", "fileMissing", "externalFile", "person", "conflict"].includes(what)) unresolved = true;
+            note(what, at(id, { item: schema.name, info }));
           },
-          note: (what, info) => note(what, at(id, { item: name, info })),
         });
+        if (unresolved) {
+          finished = false;
+          // Preserve a previously stored value when the source result is incomplete or unrepresentable.
+          if (Object.hasOwn(values, prop.id)) continue;
+        }
+        used.set(prop.id, prop);
         if (v !== null && v !== undefined && !(Array.isArray(v) && !v.length)) values[prop.id] = v;
+        else delete values[prop.id];
       }
-      db.update(pages).set({ props: values }).where(eq(pages.id, row.id)).run();
+      const changed = guard.commit(row, "cells", revision, () => {
+        if (guard.reason(owner, false)) throw new ImportWriteConflict("unavailable");
+        for (const prop of used.values()) {
+          const current = propertyFor(owner.id, prop.id);
+          if (!current || propertyFingerprint(current) !== propertyFingerprint(prop)) throw new ImportWriteConflict("local_edit");
+          if (prop.type === "unique_id") {
+            const local = db.select({ id: pages.id, props: pages.props }).from(pages).where(eq(pages.parentId, owner.id)).all();
+            const supplied = values[prop.id];
+            if (typeof supplied === "number") {
+              if (local.some((r) => r.id !== row.id && r.props?.[prop.id] === supplied)) throw new ImportWriteConflict("local_edit");
+            } else {
+              const remote = rowsByDb.get(item.databaseId) ?? [];
+              const max = Math.max(0, ...local.map((r) => Number(r.props?.[prop.id]) || 0), ...remote.flatMap((r) => Object.values(r.properties).filter((v) => cols.get(v.id)?.id === prop.id && sourceCellComplete(v, "unique_id")).map((v) => v.unique_id?.number ?? 0)));
+              if (!Number.isSafeInteger(max + 1)) throw new ImportWriteConflict("incomplete_source");
+              values[prop.id] = max + 1;
+            }
+          }
+          if (String(prop.type) === "file" || String(prop.type) === "files") {
+            const files = values[prop.id];
+            if (Array.isArray(files)) for (const file of files) assertAttachment(row.id, String(file.id));
+          }
+          // References must still point to visible rows of the same authorized database.
+          if (prop.type === "relation") {
+            const ids = values[prop.id];
+            if (Array.isArray(ids)) {
+              for (const nativeId of ids) {
+                const related = targetByNativeId.get(String(nativeId));
+                if (!related || related.parentId !== prop.config.databaseId || guard.reason(related, false)) throw new ImportWriteConflict("unavailable");
+              }
+            }
+          }
+        }
+        if (importFingerprint(guard.page(row.id)!.props ?? {}) !== importFingerprint(values)) db.update(pages).set({ props: values }).where(eq(pages.id, row.id)).run();
+      }, finished);
+      if (changed) touched.add(id);
+    } catch (error) {
+      onConflict(row, "cells", error);
     }
-    job.done++;
   }
-  // ID columns: rows Notion gave no number get the next ones.
-  for (const { database } of databases) assignUniqueIds(db, target.get(normId(database.id))!.id);
+  // Do not run the database-wide unique-ID assignment here: it would mutate unrelated local or trashed rows.
+
+  function assertAttachment(owner: string, id: string) {
+    const attachment = db.select({ pageId: attachments.pageId }).from(attachments).where(eq(attachments.id, id)).get();
+    if (!attachment || attachment.pageId !== owner) throw new ImportWriteConflict("unavailable");
+  }
 
   // --- 5. Page contents --------------------------------------------------------------------------
-  async function saveFile(pageId: string, url: string, name: string) {
+  async function saveFile(owner: ImportTarget, unit: "metadata" | "cells" | "content", revision: string, sourceSlot: string, url: string, name: string) {
+    guard.ensure(owner, unit, revision);
     let parsed: URL;
     try {
       parsed = new URL(url);
@@ -614,21 +813,58 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
       return null;
     }
     if (!o.fileHosts(parsed)) return null;
-    const file = await client.download(url, o.maxFileBytes);
+    const file = await client.download(url, o.maxFileBytes, o.fileHosts);
+    guard.ensure(owner, unit, revision);
     if (!file) return null;
-    const id = randomUUID();
-    await fileStore(o.dataDir).putBuffer(id, file.data, file.type);
     const filename = name.replace(/[\\/\r\n]/g, "_").slice(0, 255) || "file";
-    db.insert(attachments).values({ id, pageId, filename, mimeType: file.type, size: file.data.length, createdBy: o.userId }).run();
+    const slot = importFingerprint(sourceSlot);
+    const key = importFingerprint([slot, filename, file.type, createHash("sha256").update(file.data).digest("hex")]);
+    const store = fileStore(o.dataDir);
+    const records = guard.link(owner.key)?.provenance?.files ?? {};
+    // A completed but missing attachment is a local deletion or uncertain state, not permission to recreate it.
+    for (const record of Object.values(records)) {
+      if (record.slot !== slot || record.status !== "complete") continue;
+      const attachment = db.select().from(attachments).where(eq(attachments.id, record.id)).get();
+      if (!attachment || attachment.pageId !== owner.id) throw new ImportWriteConflict("unavailable");
+    }
+    const known = records[key];
+    const id = known?.id ?? randomUUID();
+    if (known?.status === "complete") {
+      const attachment = db.select().from(attachments).where(eq(attachments.id, id)).get();
+      if (!attachment || attachment.pageId !== owner.id || attachment.filename !== filename || attachment.mimeType !== file.type ||
+          attachment.size !== file.data.length || await store.size(id) !== file.data.length) throw new ImportWriteConflict("unavailable");
+      guard.ensure(owner, unit, revision);
+      assertAttachment(owner.id, id);
+      return { url: "/api/attachments/" + id, name: filename, size: file.data.length, mimeType: file.type };
+    }
+    db.transaction(() => {
+      guard.ensure(owner, unit, revision);
+      if (db.select({ id: attachments.id }).from(attachments).where(eq(attachments.id, id)).get()) throw new ImportWriteConflict("interrupted");
+      guard.setProvenance(owner, (p) => ({ ...p, files: { ...p.files, [key]: { slot, id, status: "pending" } } }));
+    });
+    await holdFiles([id], async () => {
+      await store.putBuffer(id, file.data, file.type);
+      db.transaction(() => {
+        guard.ensure(owner, unit, revision);
+        const reserved = guard.link(owner.key)?.provenance?.files?.[key];
+        if (reserved?.status !== "pending" || reserved.id !== id) throw new ImportWriteConflict("interrupted");
+        db.insert(attachments).values({ id, pageId: owner.id, filename, mimeType: file.type, size: file.data.length, createdBy: o.userId }).run();
+        guard.setProvenance(owner, (p) => ({ ...p, files: { ...p.files, [key]: { slot, id, status: "complete" } } }));
+      });
+    });
     report.files++;
-    return { url: `/api/attachments/${id}`, name: filename, size: file.data.length, mimeType: file.type };
+    return { url: "/api/attachments/" + id, name: filename, size: file.data.length, mimeType: file.type };
   }
 
-  const loadBlocks = async (blockId: string): Promise<BlockTree[]> => {
+  const loadBlocks = async (blockId: string, ancestors = new Set<string>()): Promise<BlockTree[]> => {
+    if (ancestors.has(blockId)) throw new Error("Cyclic Notion block tree");
+    const branch = new Set(ancestors).add(blockId);
     const blocks: BlockTree[] = await client.blockChildren(blockId);
+    const seen = new Set<string>();
     for (const b of blocks) {
-      // Subpages and databases are imported on their own.
-      if (b.has_children && b.type !== "child_page" && b.type !== "child_database") b.children = await loadBlocks(b.id);
+      if (b.object !== "block" || !b.id || !b.type || typeof b.has_children !== "boolean" || seen.has(b.id)) throw new Error("Incomplete Notion block list");
+      seen.add(b.id);
+      if (b.has_children && b.type !== "child_page" && b.type !== "child_database") b.children = await loadBlocks(b.id, branch);
     }
     return blocks;
   };
@@ -643,7 +879,8 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
       // A missing file: that icon can't be reused.
     }
   }
-  async function saveIcon(icon: NotionIcon, name: string): Promise<string | null> {
+  async function saveIcon(owner: ImportTarget, revision: string, icon: NotionIcon, name: string): Promise<string | null> {
+    guard.ensure(owner, "metadata", revision);
     const raw =
       icon?.type === "file" ? icon.file?.url : icon?.type === "external" ? icon.external?.url : icon?.type === "custom_emoji" ? icon.custom_emoji?.url : null;
     if (!raw) return null;
@@ -655,12 +892,15 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
     }
     // Only from Notion's storage, like the other files.
     if (!o.fileHosts(url)) return null;
-    const file = await client.download(url.href, ICON_MAX_BYTES);
+    const oldIcon = guard.page(owner.id)?.icon;
+    if (oldIcon?.startsWith(CUSTOM_ICON_PREFIX) && !db.select({ id: customIcons.id }).from(customIcons).where(eq(customIcons.id, oldIcon.slice(CUSTOM_ICON_PREFIX.length))).get()) throw new ImportWriteConflict("unavailable");
+    const file = await client.download(url.href, ICON_MAX_BYTES, o.fileHosts);
+    guard.ensure(owner, "metadata", revision);
     const ext = file && imageExtension(file.data);
     if (!file || !ext) return null;
     const hash = hashOf(file.data);
     const known = iconByHash.get(hash);
-    if (known) return CUSTOM_ICON_PREFIX + known;
+    if (known && db.select({ id: customIcons.id }).from(customIcons).where(eq(customIcons.id, known)).get()) return CUSTOM_ICON_PREFIX + known;
     const id = randomUUID();
     fs.mkdirSync(iconsDir(o.dataDir), { recursive: true });
     fs.writeFileSync(path.join(iconsDir(o.dataDir), id + ext), file.data);
@@ -671,83 +911,174 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
     return CUSTOM_ICON_PREFIX + id;
   }
 
-  // Notion-hosted covers are copied (their links expire); image links and Notion's own gallery stay links.
+  // Metadata, including covers and icons, has its own baseline. Failed file conversion never clears an old value.
   for (const [id, item] of items) {
+    const page = target.get(id);
+    if (!page) continue;
+    const revision = editedAt(item);
+    if (!attempt(page, "metadata", revision)) continue;
+    try {
+      const source = item.kind === "database" ? item.database : item.page;
+      const title = titleOf(item).slice(0, 500);
+      let icon: string | null | undefined;
+      let cover: string | null | undefined;
+      let finished = true;
+      if (source.icon === null) icon = null;
+      else if (source.icon?.type === "emoji") icon = source.icon.emoji;
+      else if (source.icon) {
+        const saved = await saveIcon(page, revision, source.icon, title);
+        if (saved) icon = saved;
+        else {
+          finished = false;
+          note("icon", at(id, { info: iconName(source.icon) }));
+        }
+      } else finished = false;
+      if (source.cover === null) cover = null;
+      else if (source.cover?.type === "file" && source.cover.file?.url) {
+        cover = (await saveFile(page, "metadata", revision, "cover", source.cover.file.url, fileName(source.cover.file.url)))?.url;
+      } else if (source.cover?.type === "external" && source.cover.external?.url) {
+        const url = source.cover.external.url.startsWith("/") ? "https://www.notion.so" + source.cover.external.url : source.cover.external.url;
+        if (/^https?:\/\/\S+$/.test(url) && url.length <= 2048) cover = url;
+      }
+      if (cover === undefined && (source.cover !== undefined || item.kind !== "database")) {
+        finished = false;
+        if (source.cover === undefined) conflict(id, "metadata: cover", "incomplete_source");
+        else note("cover", at(id));
+      }
+      const description = item.kind === "database" && validText(item.database.description) ? plainText(item.database.description).slice(0, DESCRIPTION_MAX) : undefined;
+      if (item.kind === "database" && item.database.description !== undefined && description === undefined) finished = false;
+      if (guard.commit(page, "metadata", revision, () => {
+        if (cover?.startsWith("/api/attachments/")) assertAttachment(page.id, cover.split("/").pop()!);
+        if (icon?.startsWith(CUSTOM_ICON_PREFIX) && !db.select({ id: customIcons.id }).from(customIcons).where(eq(customIcons.id, icon.slice(CUSTOM_ICON_PREFIX.length))).get()) throw new ImportWriteConflict("unavailable");
+        const current = guard.page(page.id)!;
+        if (title !== current.title || (icon !== undefined && icon !== current.icon) || (description !== undefined && description !== current.description) || (cover !== undefined && cover !== current.cover)) {
+          db.update(pages).set({ title, icon, description, cover }).where(eq(pages.id, page.id)).run();
+        }
+      }, finished)) touched.add(id);
+    } catch (error) {
+      onConflict(page, "metadata", error);
+    }
+  }
+
+  // Plan originals before converting any host. A copy may precede its original; reserve the real hidden page
+  // and its identity before writing a reference, so interruption never creates another hidden page.
+  const withContent: [string, Exclude<Item, { kind: "database" }>, BlockTree[]][] = [];
+  const originalHosts = new Map<string, ImportTarget | null>();
+  const scanOriginals = (host: ImportTarget, blocks: BlockTree[]) => {
+    for (const b of blocks) {
+      if (b.type === "synced_block" && !(b.synced_block as { synced_from?: unknown } | undefined)?.synced_from) {
+        const key = "synced:" + normId(b.id);
+        const old = originalHosts.get(key);
+        if (!originalHosts.has(key)) originalHosts.set(key, host);
+        else if (old?.id !== host.id) originalHosts.set(key, null);
+      }
+      if (b.children) scanOriginals(host, b.children);
+    }
+  };
+  const contentItems = [...items.entries()].filter((entry): entry is [string, Exclude<Item, { kind: "database" }>] =>
+    entry[1].kind !== "database" && target.has(entry[0]));
+  step("content", contentItems.length);
+  for (const [id, item] of contentItems) {
     const page = target.get(id)!;
-    const cover = item.kind === "database" ? item.database.cover : item.page.cover;
-    if (!page.changed) continue;
-    const notionIcon = item.kind === "database" ? item.database.icon : item.page.icon;
-    if (notionIcon && notionIcon.type !== "emoji") {
-      const icon = await saveIcon(notionIcon, page.title);
-      if (icon) db.update(pages).set({ icon }).where(eq(pages.id, page.id)).run();
-      else note("icon", at(id, { info: iconName(notionIcon) }));
+    if (!attempt(page, "content", editedAt(item))) {
+      job.done++;
+      continue;
     }
-    let value: string | null = null;
-    if (cover?.type === "file" && cover.file?.url) value = (await saveFile(page.id, cover.file.url, fileName(cover.file.url)))?.url ?? null;
-    else if (cover?.type === "external" && cover.external?.url) {
-      const url = cover.external.url.startsWith("/") ? `https://www.notion.so${cover.external.url}` : cover.external.url;
-      value = /^https?:\/\/\S+$/.test(url) && url.length <= 2048 ? url : null;
+    const blocks = await loadBlocks(item.page.id);
+    scanOriginals(page, blocks);
+    withContent.push([id, item, blocks]);
+  }
+  const pendingSynced = new Map<string, ImportTarget>();
+  const syncedFor = (host: ImportTarget, revision: string) =>
+    async (originalId: string, original: boolean, load: () => Promise<ProseMirrorNode[]>): Promise<string | false> => {
+      const key = "synced:" + normId(originalId);
+      const plan = originalHosts.get(key);
+      if (plan === null) throw new ImportWriteConflict("incomplete_source");
+      const owner = plan ?? host;
+      const ownerRevision = editedAt(items.get(owner.key)!);
+      let link = guard.link(key);
+      if (!link) {
+        guard.ensure(host, "content", revision);
+        guard.ensure(owner, "content", ownerRevision);
+        if (!guard.canCreate(owner.id, "block")) throw new ImportWriteConflict("unavailable");
+        const id = randomUUID();
+        db.transaction(() => {
+          guard.ensure(owner, "content", ownerRevision);
+          if (guard.link(key) || !guard.canCreate(owner.id, "block")) throw new ImportWriteConflict("unavailable");
+          db.insert(pages).values({ id, workspaceId: o.workspaceId, parentId: owner.id, kind: "block", title: "", createdBy: o.userId }).run();
+          db.insert(notionLinks).values({ workspaceId: o.workspaceId, notionId: key, pageId: id, provenance: guard.initial(guard.page(id)!) }).run();
+        });
+        link = guard.link(key)!;
+      }
+      const existing = guard.page(link.pageId);
+      const block: ImportTarget = { key, id: link.pageId, title: "", parentId: link.provenance?.parentId ?? existing?.parentId ?? null, kind: "block", isNew: false };
+      const reason = guard.reason(block, false);
+      if (reason) throw new ImportWriteConflict(reason);
+      targetByNativeId.set(block.id, block);
+      // A copy never rewrites the existing original. Its native reference retains the original's permissions.
+      const state = link.provenance?.content;
+      if (!state) {
+        if (original || o.refresh) conflict(host.key, "synced content", "legacy");
+        return block.id;
+      }
+      if (state.status === "complete") {
+        if (original && (o.refresh || state.sourceRevision !== ownerRevision)) conflict(host.key, "synced content", "collaborative_replacement");
+        return block.id;
+      }
+      pendingSynced.set(key, block);
+      if (block.parentId !== owner.id) throw new ImportWriteConflict("moved");
+      if (!original && plan && owner.id !== host.id) return block.id;
+      if (!attempt(block, "content", ownerRevision)) throw new ImportWriteConflict("interrupted");
+      const nested = await load();
+      guard.ensure(host, "content", revision);
+      const nestedDoc: ProseMirrorNode = { type: "doc", content: nested.length ? nested : [{ type: "paragraph" }] };
+      await guard.initializeContent(block, ownerRevision, nestedDoc, () => validateContent(nestedDoc, host.id));
+      pendingSynced.delete(key);
+      return block.id;
+    };
+
+  function validateContent(node: ProseMirrorNode, ownerId: string) {
+    if (node.type === "pageLink" || node.type === "databaseBlock" || node.type === "syncedBlock") {
+      const referenced = targetByNativeId.get(String(node.type === "syncedBlock" ? node.attrs?.sourceId : node.attrs?.pageId));
+      if (!referenced || guard.reason(referenced, false)) throw new ImportWriteConflict("unavailable");
     }
-    if (cover && !value) note("cover", at(id, { info: fileName(cover.type === "file" ? (cover.file?.url ?? "") : (cover.external?.url ?? ""), "") }));
-    db.update(pages).set({ cover: value }).where(eq(pages.id, page.id)).run();
+    for (const attr of ["url", "src"]) {
+      const url = node.attrs?.[attr];
+      if (typeof url === "string" && url.startsWith("/api/attachments/")) assertAttachment(ownerId, url.split("/").pop()!);
+    }
+    for (const child of node.content ?? []) validateContent(child, ownerId);
   }
 
-  // Synced blocks, by the Notion id of their original: the hidden page holding their content (synced-blocks.ts), kept
-  // from one import to the next. A copy whose original isn't imported (in a page left out) becomes the original.
-  const synced = new Map<string, { id: string; made: boolean; fallback?: { hostId: string; content: ProseMirrorNode[] } }>();
-  const placeSynced = async (key: string, entry: { id: string }, hostId: string, content: ProseMirrorNode[]) => {
-    const host = db.select({ workspaceId: pages.workspaceId }).from(pages).where(eq(pages.id, hostId)).get()!;
-    const exists = db
-      .select({ id: pages.id })
-      .from(pages)
-      .where(and(eq(pages.id, entry.id), eq(pages.kind, "block")))
-      .get();
-    if (exists) db.update(pages).set({ parentId: hostId, workspaceId: host.workspaceId, deletedAt: null }).where(eq(pages.id, entry.id)).run();
-    else db.insert(pages).values({ id: entry.id, workspaceId: host.workspaceId, parentId: hostId, kind: "block", title: "", createdBy: o.userId }).run();
-    await writeContent(o.collab, db, entry.id, { type: "doc", content: content.length ? content : [{ type: "paragraph" }] });
-    db.insert(notionLinks)
-      .values({ workspaceId: o.workspaceId, notionId: key, pageId: entry.id, notionEditedAt: null })
-      .onConflictDoUpdate({ target: [notionLinks.workspaceId, notionLinks.notionId], set: { pageId: entry.id } })
-      .run();
-  };
-  const syncedFor = (hostId: string) => async (originalId: string, original: boolean, content: ProseMirrorNode[]) => {
-    const key = `synced:${normId(originalId)}`;
-    let entry = synced.get(key);
-    if (!entry) synced.set(key, (entry = { id: links.get(key)?.pageId ?? randomUUID(), made: false }));
-    if (original && !entry.made) {
-      await placeSynced(key, entry, hostId, content);
-      entry.made = true;
-    } else if (!original && !entry.made && !entry.fallback) entry.fallback = { hostId, content };
-    return entry.id;
-  };
-
-  const withContent = [...items.entries()].filter(([id, item]) => item.kind !== "database" && target.get(id)!.changed);
-  step("content", withContent.length);
-  for (const [id, item] of withContent) {
-    const pageId = target.get(id)!.id;
-    const blocks = await loadBlocks((item as Exclude<Item, { kind: "database" }>).page.id);
-    const doc = await blocksToDoc(blocks, {
-      pageFor: (notionId) => {
-        const x = pageFor(notionId);
-        // Full-page databases are linked; inline ones are shown in the page.
-        const it = items.get(normId(notionId));
-        return x && it ? { ...x, inline: it.kind === "database" && it.database.is_inline !== false } : x;
-      },
-      saveFile: (url, name) => saveFile(pageId, url, name),
-      note: (what, detail) => note(what, at(id, { info: detail?.info }, detail?.blockId)),
-      synced: syncedFor(pageId),
-    });
-    await writeContent(o.collab, db, pageId, doc);
+  for (const [id, item, blocks] of withContent) {
+    const page = target.get(id)!;
+    const revision = editedAt(item);
     job.done++;
+    if (!attempt(page, "content", revision)) continue;
+    try {
+      const doc = await blocksToDoc(blocks, {
+        pageFor: (notionId) => {
+          const x = pageFor(notionId);
+          const it = items.get(normId(notionId));
+          return x && it ? { ...x, inline: it.kind === "database" && it.database.is_inline !== false } : null;
+        },
+        saveFile: (url, name, slot) => saveFile(page, "content", revision, "block:" + slot, url, name),
+        note: (what, detail) => {
+          note(what, at(id, { info: detail?.info }, detail?.blockId));
+          if (what === "fileMissing") throw new ImportWriteConflict("incomplete_source");
+        },
+        synced: syncedFor(page, revision),
+      });
+      await guard.initializeContent(page, revision, doc, () => validateContent(doc, page.id));
+      touched.add(id);
+    } catch (error) {
+      onConflict(page, "content", error);
+    }
   }
-  for (const [key, entry] of synced) if (!entry.made && entry.fallback) await placeSynced(key, entry, entry.fallback.hostId, entry.fallback.content);
+  for (const p of pendingSynced.values()) conflict(p.key, "synced content", "interrupted");
 
-  // --- 6. Remembered for the next import, as finished ----------------------------------------------
-  for (const [id, item] of items) {
-    db.insert(notionLinks)
-      .values({ workspaceId: o.workspaceId, notionId: id, pageId: target.get(id)!.id, notionEditedAt: editedAt(item) })
-      .onConflictDoUpdate({ target: [notionLinks.workspaceId, notionLinks.notionId], set: { pageId: target.get(id)!.id, notionEditedAt: editedAt(item) } })
-      .run();
+  // Provenance was committed per mutation, never advanced merely because the whole job reached its end.
+  for (const [id, page] of target) {
+    if (!page.isNew) report[touched.has(id) ? "updated" : "unchanged"]++;
   }
 }
 
@@ -826,8 +1157,7 @@ interface CellContext {
   relationIds: () => Promise<string[]>;
   rowFor: (notionId: string) => string | null;
   personId: (u: { id: string; person?: { email?: string } }) => string | null;
-  saveFile: (url: string, name: string) => Promise<{ url: string; name: string } | null>;
-  addOption: (o: SelectOption) => void;
+  saveFile: (url: string, name: string, slot: string) => Promise<{ url: string; name: string } | null>;
   /** Notes what couldn't be imported as it was in this cell; info names the file, the people… */
   note: (what: string, info?: string) => void;
 }
@@ -836,20 +1166,23 @@ interface CellContext {
 async function cellValue(schema: NotionPropertySchema, v: NotionPropertyValue, prop: DatabaseProperty, c: CellContext): Promise<CellValue> {
   if (c.snapshot) {
     const f = v.formula;
-    if (!f) return null;
-    if (c.snapshot === "number") return typeof f.number === "number" ? f.number : null;
-    if (c.snapshot === "checkbox") return f.boolean ?? null;
-    if (c.snapshot === "date") return f.date ? { start: f.date.start, end: f.date.end } : null;
-    return (f.string ?? (f.number ?? f.boolean ?? null) !== null) ? String(f.string ?? f.number ?? f.boolean) : null;
+    if (f) {
+      const result = f[f.type];
+      if (result === null) return null;
+      if (c.snapshot === "number" && f.type === "number" && typeof result === "number") return result;
+      if (c.snapshot === "checkbox" && f.type === "boolean" && typeof result === "boolean") return result;
+      if (c.snapshot === "date" && f.type === "date" && f.date) return { start: f.date.start, end: f.date.end };
+      if (c.snapshot === "text" && (typeof result === "string" || typeof result === "number" || typeof result === "boolean")) return String(result);
+    }
+    c.note("conflict", "incomplete_source");
+    return null;
   }
   const option = (o: { id: string; name: string; color: string } | null | undefined) => {
     if (!o) return null;
-    const known = prop.config.options?.find((x) => x.id === o.id || x.name === o.name.trim());
+    const known = prop.config.options?.find((x) => x.id === o.id);
     if (known) return known.id;
-    const [created] = toOptions([o]);
-    if (!created) return null;
-    c.addOption(created);
-    return created.id;
+    c.note("conflict", "missing_option");
+    return null;
   };
   switch (schema.type) {
     case "rich_text":
@@ -887,9 +1220,9 @@ async function cellValue(schema: NotionPropertySchema, v: NotionPropertyValue, p
     }
     case "files": {
       const out: { id: string; name: string }[] = [];
-      for (const f of v.files ?? []) {
+      for (const [slot, f] of (v.files ?? []).entries()) {
         const url = f.type === "file" ? f.file?.url : undefined;
-        const saved = url ? await c.saveFile(url, f.name || fileName(url)) : null;
+        const saved = url ? await c.saveFile(url, f.name || fileName(url), String(slot)) : null;
         if (saved) out.push({ id: saved.url.split("/").pop()!, name: saved.name });
         else c.note(f.type === "external" ? "externalFile" : "fileMissing", f.name || fileName(url ?? f.external?.url ?? "", ""));
       }

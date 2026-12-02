@@ -1380,7 +1380,7 @@ export const it: Catalogue = {
   "mentions.someone": "Qualcuno",
   "notion.again": "Importa di nuovo",
   "notion.againHelp":
-    "Le pagine già importate vengono aggiornate se sono cambiate in Notion: il loro contenuto viene sostituito, comprese le modifiche fatte in Nootion. Le altre restano come sono.",
+    "I nuovi oggetti vengono importati. I dati esistenti vengono aggiornati solo quando è possibile verificarne la sicurezza; i conflitti vengono conservati.",
   "notion.changeToken": "Usa un altro secret",
   "notion.confirmForget": "Dimenticare il secret Notion di questo spazio? Quello che è stato importato resta.",
   "notion.connected": "Per questo spazio è salvato un secret Notion.",
@@ -1415,6 +1415,7 @@ export const it: Catalogue = {
   "notion.note.columns": "Le colonne vengono messe una sotto l'altra",
   "notion.note.cover": "Copertine che non è stato possibile copiare",
   "notion.note.externalFile": "File collegati da un altro sito, esclusi dalle colonne di file",
+  "notion.note.conflict": "Conflitti di importazione: stato locale conservato",
   "notion.note.fileMissing": "File che non è stato possibile scaricare",
   "notion.note.icon": "Icone immagine che non è stato possibile copiare",
   "notion.note.pageNotShared": "Link a pagine che l'integrazione non può vedere",
@@ -1437,7 +1438,7 @@ export const it: Catalogue = {
   "notion.phase.rows": "Compilazione delle righe…",
   "notion.refresh": "Importa di nuovo anche le pagine che non sono cambiate in Notion",
   "notion.refreshHelp":
-    "Anche il loro contenuto viene sostituito: usalo per ottenere ciò che una versione più recente di Nootion importa meglio (colonne, copertine, icone…).",
+    "Riesaminare i dati importati senza sovrascrivere le modifiche locali. I contenuti collaborativi esistenti e gli stati storici sconosciuti vengono conservati; i conflitti vengono segnalati.",
   "notion.running": "Importazione in corso. Puoi lasciare questa pagina, continua da sola.",
   "notion.space": "Nello spazio",
   "notion.start": "Importa",

@@ -38,6 +38,31 @@ const titleProp = (text: string) => ({ id: "title", type: "title", title: [rt(te
 export function fakeNotion() {
   let notesEdited = "2024-01-02T10:00:00.000Z";
   let notesText = "First notes.";
+  let notesTitle = "Notes";
+  let price: unknown = 120;
+  let priceEdited = "2024-01-03T10:00:00.000Z";
+  let task1Ref: unknown = { id: "rf", type: "unique_id", unique_id: { prefix: "TASK", number: 7 } };
+  let task2Ref: unknown = { id: "rf", type: "unique_id", unique_id: { prefix: "TASK", number: null } };
+  let task1Formula: unknown = { type: "string", string: "Buy paint" };
+  let task2Formula: unknown = { type: "string", string: "Call plumber" };
+  let task2Edited = "2024-01-03T10:00:00.000Z";
+  let homeEdited = "2024-01-02T09:00:00.000Z";
+  let homeCover: "file" | "omitted" | "empty" = "file";
+  const nextRevision = (revision: string) => new Date(Date.parse(revision) + 86_400_000).toISOString();
+  let added = false;
+  let omitted = false;
+  let brokenPagination = false;
+  let brokenFile = false;
+  type Gate = { enter: () => void; released: Promise<void> };
+  let searchGate: Gate | undefined;
+  let fileGate: Gate | undefined;
+  function pause() {
+    let enter!: () => void;
+    let release!: () => void;
+    const entered = new Promise<void>((resolve) => { enter = resolve; });
+    const released = new Promise<void>((resolve) => { release = resolve; });
+    return { gate: { enter, released }, entered, release };
+  }
   let breakContent = false;
   const page = (id: string, parent: unknown, title: string, edited: string, icon: unknown = null, cover: unknown = null) => ({
     object: "page",
@@ -149,7 +174,7 @@ export function fakeNotion() {
     id,
     parent: { type: "database_id", database_id: dbId },
     created_time: "2024-01-03T09:00:00.000Z",
-    last_edited_time: "2024-01-03T10:00:00.000Z",
+    last_edited_time: id === IDS.task1 ? priceEdited : id === IDS.task2 ? task2Edited : "2024-01-03T10:00:00.000Z",
     created_by: { id: IDS.ada },
     last_edited_by: { id: IDS.ada },
     icon: null,
@@ -171,21 +196,30 @@ export function fakeNotion() {
       },
       Due: { id: "du", type: "date", date: { start: "2024-02-01", end: null } },
       Done: { id: "dn", type: "checkbox", checkbox: false },
-      Price: { id: "pr", type: "number", number: 120 },
+      Price: { id: "pr", type: "number", number: price },
       Progress: { id: "pg", type: "number", number: 0.5 },
       Assignee: { id: "as", type: "people", people: [{ object: "user", id: IDS.ada, name: "Ada", person: { email: "boris@example.com" } }] },
       Project: { id: "pj", type: "relation", relation: [{ id: IDS.house }], has_more: false },
       Double: { id: "db", type: "formula", formula: { type: "number", number: 240 } },
       Label: { id: "lb", type: "formula", formula: { type: "string", string: "BUY PAINT" } },
       TagList: { id: "tl", type: "formula", formula: { type: "string", string: "paint,urgent" } },
-      Weird: { id: "wd", type: "formula", formula: { type: "string", string: "Buy paint" } },
+      Weird: { id: "wd", type: "formula", formula: task1Formula },
       Link: { id: "ln", type: "url", url: "https://example.org" },
       Created: { id: "cr", type: "created_time", created_time: "2024-01-03T09:00:00.000Z" },
       Phone: { id: "ph", type: "phone_number", phone_number: "+33 6 12 34 56 78" },
-      Ref: { id: "rf", type: "unique_id", unique_id: { prefix: "TASK", number: 7 } },
+      Ref: task1Ref,
     }),
     row(IDS.task2, IDS.tasks, {
       Name: { id: "title", type: "title", title: [rt("Call plumber")] },
+      Status: { id: "st", type: "status", status: null },
+      Tags: { id: "tg", type: "multi_select", multi_select: [] },
+      Due: { id: "du", type: "date", date: null },
+      Progress: { id: "pg", type: "number", number: null },
+      Assignee: { id: "as", type: "people", people: [] },
+      Weird: { id: "wd", type: "formula", formula: task2Formula },
+      Link: { id: "ln", type: "url", url: null },
+      Phone: { id: "ph", type: "phone_number", phone_number: null },
+      Ref: task2Ref,
       Done: { id: "dn", type: "checkbox", checkbox: true },
       Price: { id: "pr", type: "number", number: 80 },
       // More than 25 related rows: Notion sends them on their own.
@@ -281,6 +315,12 @@ export function fakeNotion() {
       res.end(JSON.stringify(data));
     };
     if (url.pathname === "/files/pic.png") {
+      if (url.searchParams.has("X-Amz")) {
+        const gate = fileGate;
+        fileGate = undefined;
+        if (gate) { gate.enter(); await gate.released; }
+        if (brokenFile) return send(404, { message: "Unavailable" });
+      }
       res.writeHead(200, { "content-type": "image/png" });
       return res.end(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]));
     }
@@ -291,12 +331,19 @@ export function fakeNotion() {
     if (p === "/v1/users")
       return send(200, list([{ object: "user", id: IDS.ada, name: "Ada", type: "person", person: { email: "boris@example.com" } }], cursor));
     if (p === "/v1/search") {
+      const gate = searchGate;
+      searchGate = undefined;
+      if (gate) { gate.enter(); await gate.released; }
+      if (brokenPagination) return send(200, { object: "list", results: [], has_more: true, next_cursor: null });
       return send(
         200,
         list(
           [
-            page(IDS.home, { type: "workspace", workspace: true }, "Home", "2024-01-02T09:00:00.000Z", { type: "emoji", emoji: "🏠" }, { type: "file", file: { url: `${base}/files/pic.png?cover=1` } }),
-            page(IDS.notes, { type: "page_id", page_id: IDS.home }, "Notes", notesEdited, { type: "external", external: { url: "https://x/i.png" } }, {
+            {
+              ...page(IDS.home, { type: "workspace", workspace: true }, "Home", homeEdited, { type: "emoji", emoji: "🏠" }, { type: "file", file: { url: `${base}/files/pic.png?cover=1` } }),
+              ...(homeCover === "omitted" ? { cover: undefined } : homeCover === "empty" ? { cover: null } : {}),
+            },
+            page(IDS.notes, { type: "page_id", page_id: IDS.home }, notesTitle, notesEdited, { type: "external", external: { url: "https://x/i.png" } }, {
               type: "external",
               external: { url: "/images/page-cover/gradients_8.png" },
             }),
@@ -308,7 +355,8 @@ export function fakeNotion() {
             },
             wiki(),
             ...tasksRows(),
-          ],
+            ...(added ? [page("99999999-9999-9999-9999-999999999999", { type: "workspace", workspace: true }, "Incremental page", "2024-02-01T10:00:00.000Z")] : []),
+          ].filter((x) => !omitted || x.id !== IDS.notes),
           cursor,
         ),
       );
@@ -334,8 +382,36 @@ export function fakeNotion() {
     breakContent(broken: boolean) {
       breakContent = broken;
     },
-    editNotes(text: string) {
+    pauseSearch() {
+      const { gate, ...control } = pause();
+      searchGate = gate;
+      return control;
+    },
+    pauseFile() {
+      const { gate, ...control } = pause();
+      fileGate = gate;
+      return control;
+    },
+    addPage() { added = true; },
+    omitNotes(value: boolean) { omitted = value; },
+    breakPagination(value: boolean) { brokenPagination = value; },
+    breakFile(value: boolean) { brokenFile = value; },
+    editPrice(value: number | string) { price = value; priceEdited = nextRevision(priceEdited); },
+    editRef(row: 1 | 2, property: unknown) {
+      if (row === 1) { task1Ref = property; priceEdited = nextRevision(priceEdited); }
+      else { task2Ref = property; task2Edited = nextRevision(task2Edited); }
+    },
+    editSnapshot(row: 1 | 2, formula: unknown) {
+      if (row === 1) { task1Formula = formula; priceEdited = nextRevision(priceEdited); }
+      else { task2Formula = formula; task2Edited = nextRevision(task2Edited); }
+    },
+    editHomeCover(value: "file" | "omitted" | "empty") {
+      homeCover = value;
+      homeEdited = nextRevision(homeEdited);
+    },
+    editNotes(text: string, title = notesTitle) {
       notesText = text;
+      notesTitle = title;
       notesEdited = "2024-02-01T10:00:00.000Z";
     },
   };

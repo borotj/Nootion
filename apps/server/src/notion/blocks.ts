@@ -10,14 +10,15 @@ export interface ConvertContext {
   /** The Nootion page an imported Notion page or database became, or null when it isn't part of the import. */
   pageFor: (notionId: string) => { id: string; title: string; inline?: boolean } | null;
   /** Stores a file hosted by Notion as an attachment of the page being converted; null when it couldn't be downloaded. */
-  saveFile: (url: string, name: string) => Promise<{ url: string; name: string; size: number; mimeType: string } | null>;
+  saveFile: (url: string, name: string, sourceSlot: string) => Promise<{ url: string; name: string; size: number; mimeType: string } | null>;
   /** Notes what couldn't be imported as it was, for the import report: in which block, and what (a file's name, a block's kind…). */
   note: (what: string, detail?: { blockId?: string; info?: string }) => void;
   /**
    * A synced block: `originalId` is the Notion id of its original (the block itself for an original), `content` what it
-   * shows. Gives the id of the Nootion synced block to show, or null to keep its content as ordinary blocks.
+   * shows, loaded lazily to avoid downloading files for an already imported original.
+   * Return the native id, null to inline ordinary blocks, or false to omit an unresolved/blocked reference.
    */
-  synced?: (originalId: string, original: boolean, content: ProseMirrorNode[]) => Promise<string | null>;
+  synced?: (originalId: string, original: boolean, load: () => Promise<ProseMirrorNode[]>) => Promise<string | null | false>;
 }
 
 type Mark = { type: string; attrs?: Record<string, unknown> };
@@ -192,7 +193,7 @@ async function convertBlock(block: BlockTree, ctx: ConvertContext): Promise<Pros
       const url = fileUrl(file);
       const caption = plainText(file.caption);
       if (file.type === "file") {
-        const saved = await ctx.saveFile(url, fileName(url, "image"));
+        const saved = await ctx.saveFile(url, fileName(url, "image"), block.id);
         if (!saved) {
           note("fileMissing", fileName(url, "image"));
           return [];
@@ -206,7 +207,7 @@ async function convertBlock(block: BlockTree, ctx: ConvertContext): Promise<Pros
       const file = data as unknown as NotionFile & { name?: string; caption?: RichText[] };
       const url = fileUrl(file);
       if (file.type === "file") {
-        const saved = await ctx.saveFile(url, file.name || fileName(url, "video"));
+        const saved = await ctx.saveFile(url, file.name || fileName(url, "video"), block.id);
         if (!saved) {
           note("fileMissing", file.name || fileName(url, "video"));
           return [];
@@ -230,7 +231,7 @@ async function convertBlock(block: BlockTree, ctx: ConvertContext): Promise<Pros
       const file = data as unknown as NotionFile & { name?: string; caption?: RichText[] };
       const url = fileUrl(file);
       if (file.type === "file") {
-        const saved = await ctx.saveFile(url, file.name || fileName(url));
+        const saved = await ctx.saveFile(url, file.name || fileName(url), block.id);
         if (!saved) {
           note("fileMissing", file.name || fileName(url));
           return [];
@@ -307,10 +308,9 @@ async function convertBlock(block: BlockTree, ctx: ConvertContext): Promise<Pros
     }
     case "synced_block": {
       // The original and its copies show the same synced block; without it, the content stays as ordinary blocks.
-      const nested = await children();
       const from = (data.synced_from as { block_id?: string } | null | undefined)?.block_id;
-      const sourceId = ctx.synced ? await ctx.synced(from ?? block.id, !from, nested) : null;
-      return sourceId ? [{ type: "syncedBlock", attrs: { sourceId } }] : nested;
+      const sourceId = ctx.synced ? await ctx.synced(from ?? block.id, !from, children) : null;
+      return sourceId === false ? [] : sourceId ? [{ type: "syncedBlock", attrs: { sourceId } }] : children();
     }
     case "template":
       return children();
