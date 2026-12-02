@@ -3,12 +3,12 @@ import { eq } from "drizzle-orm";
 import { atLeast } from "@nootion/shared";
 import { currentTokenScope } from "../api-tokens.js";
 import { pages } from "../db/schema.js";
-import { readContent, insertPageBlock, type ProseMirrorNode } from "../collab.js";
+import { readContent, insertPageBlock, resizePageColumns, type ProseMirrorNode } from "../collab.js";
 import { requirePageRole } from "../permissions.js";
 import { assertUnlocked } from "../locks.js";
 import { notFound, parseBody, requireUser } from "../http.js";
 import { recordAgentVersion } from "../history.js";
-import { columnGroupCreate } from "../dashboard-layout-contract.js";
+import { columnGroupCreate, columnGroupResize } from "../dashboard-layout-contract.js";
 import { pageBlocks, layoutColumn, samePath, placementTarget, contentRevision, invalid, conflict, type BlockAddress } from "../dashboard-blocks.js";
 import { visibleLayoutBlock } from "../dashboard-layout-access.js";
 
@@ -21,6 +21,29 @@ function width(node: ProseMirrorNode): number | null {
 function uniqueId(blocks: BlockAddress[], node: ProseMirrorNode): string | null {
   const id = node.attrs?.blockId;
   return typeof id === "string" && id.length > 0 && id.length <= 100 && blocks.filter(b => b.node.attrs?.blockId === id).length === 1 ? id : null;
+}
+
+function validatedWidths(columnIds: string[], widths: number[] | null | undefined): (number | null)[] {
+  const shares = widths?.map(value => Math.round(value * 10000));
+  if (shares && (shares.length !== columnIds.length || shares.some(v => v <= 0) ||
+      shares.reduce((a, b) => a + b, 0) !== 10000 ||
+      widths!.some((v, i) => Math.abs(v - shares[i]! / 10000) > 1e-10))) {
+    throw invalid("Width fractions must match the column count and sum to one at four-decimal precision.");
+  }
+  return columnIds.map((_, i) => shares ? shares[i]! / 10000 : null);
+}
+
+function resizeGroup(doc: ProseMirrorNode, blockId: string, columnIds: string[]): BlockAddress {
+  const blocks = pageBlocks(doc);
+  const matches = blocks.filter(b => b.node.attrs?.blockId === blockId);
+  const group = matches[0];
+  if (matches.length !== 1 || !group || group.node.type !== "columns" ||
+      (group.path.length !== 1 && !layoutColumn(doc, group.path.slice(0, -1))) ||
+      group.node.content?.length !== columnIds.length ||
+      group.node.content.some((c, i) => c.type !== "column" || !c.content?.length || uniqueId(blocks, c) !== columnIds[i])) {
+    throw conflict("Column group is missing, ambiguous or changed; list and reconcile.");
+  }
+  return group;
 }
 
 export const dashboardLayoutRoutes: FastifyPluginAsync = async app => {
@@ -63,12 +86,8 @@ export const dashboardLayoutRoutes: FastifyPluginAsync = async app => {
     host(user.id, pageId, true);
     const ids = [input.blockId, ...input.columnIds];
     if (new Set(ids).size !== ids.length) throw invalid("Group and column IDs must be distinct.");
-    const shares = input.widths?.map(value => Math.round(value * 10000));
-    if (shares && (shares.length !== input.columnIds.length || shares.some(v => v <= 0) ||
-        shares.reduce((a, b) => a + b, 0) !== 10000 ||
-        input.widths!.some((v, i) => Math.abs(v - shares[i]! / 10000) > 1e-10))) throw invalid("Width fractions must match the column count and sum to one at four-decimal precision.");
+    const widths = validatedWidths(input.columnIds, input.widths);
     if (input.placement?.expectedRevision !== undefined && input.placement.expectedRevision !== input.expectedRevision) throw invalid("Placement and page revisions differ.");
-    const widths = input.columnIds.map((_, i) => shares ? shares[i]! / 10000 : null);
     const node: ProseMirrorNode = { type: "columns", attrs: { blockId: input.blockId }, content: input.columnIds.map((id, i) => ({
       type: "column", attrs: { blockId: id, width: widths[i] }, content: [{ type: "paragraph" }],
     })) };
@@ -114,5 +133,31 @@ export const dashboardLayoutRoutes: FastifyPluginAsync = async app => {
       db.update(pages).set({ updatedAt: new Date(), updatedBy: user.id }).where(eq(pages.id, pageId)).run();
     }
     return result();
+  });
+
+  app.patch<{ Params: { id: string } }>("/:id/dashboard-layout", async req => {
+    const user = requireUser(req);
+    const pageId = req.params.id;
+    const input = parseBody(columnGroupResize, req.body);
+    host(user.id, pageId, true);
+    if (new Set([input.blockId, ...input.columnIds]).size !== input.columnIds.length + 1) {
+      throw invalid("Group and column IDs must be distinct.");
+    }
+    const widths = validatedWidths(input.columnIds, input.widths);
+    const changed = await resizePageColumns(app.collab, db, pageId, doc => {
+      host(user.id, pageId, true);
+      if (input.expectedRevision !== contentRevision(doc)) throw conflict("Page content changed; list again before resizing.");
+      const group = resizeGroup(doc, input.blockId, input.columnIds);
+      return { path: group.path, blockId: input.blockId, columnIds: input.columnIds, widths };
+    });
+    host(user.id, pageId, true);
+    const doc = readContent(app.collab, db, pageId);
+    if (changed) {
+      recordAgentVersion(db, pageId, doc, user.id);
+      db.update(pages).set({ updatedAt: new Date(), updatedBy: user.id }).where(eq(pages.id, pageId)).run();
+    }
+    const group = resizeGroup(doc, input.blockId, input.columnIds);
+    return { blockId: input.blockId, path: group.path, revision: contentRevision(doc),
+      columns: group.node.content!.map((c, i) => ({ blockId: input.columnIds[i], path: [...group.path, i], width: width(c) })) };
   });
 };

@@ -318,6 +318,34 @@ export async function updatePageBlockAttributes(collab: Collab, db: Db, pageId: 
   }));
 }
 
+/** Resolve and preflight the whole physical group before the first width write:
+ * a Yjs transaction does not roll back on error. Never reconstruct children.
+ */
+export async function resizePageColumns(collab: Collab, db: Db, pageId: string,
+  resolve: (doc: ProseMirrorNode) => { path: number[]; blockId: string; columnIds: string[]; widths: (number | null)[] }) {
+  let changed = false;
+  await editContent(collab, db, pageId, d => d.transact(() => {
+    const target = resolve(yDocToProsemirrorJSON(d));
+    const group = physicalElement(d.getXmlFragment(CONTENT_FIELD), target.path);
+    const children = group?.toArray() ?? [];
+    if (!group || group.nodeName !== "columns" || group.getAttribute("blockId") !== target.blockId ||
+        children.length !== target.columnIds.length || children.length !== target.widths.length ||
+        children.some((child, i) => !(child instanceof Y.XmlElement) || child.nodeName !== "column" ||
+          child.getAttribute("blockId") !== target.columnIds[i])) {
+      throw new HttpError(409, "conflict", "Column group changed; list again.");
+    }
+    for (const [i, column] of (children as Y.XmlElement[]).entries()) {
+      const before: unknown = column.getAttribute("width");
+      const next = target.widths[i]!;
+      if (next === null ? before == null : before === next) continue;
+      if (next === null) column.removeAttribute("width");
+      else column.setAttribute("width", next as unknown as string);
+      changed = true;
+    }
+  }));
+  return changed;
+}
+
 /** Replaces a page's content. */
 export async function writeContent(collab: Collab, db: Db, pageId: string, doc: ProseMirrorNode) {
   await editContent(collab, db, pageId, (d) => setProsemirrorJSON(d, doc));

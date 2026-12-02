@@ -5,6 +5,7 @@ import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { Client, inviteUser, makeApp, setupAdmin } from "./helpers.js";
 import { writeContent } from "../src/collab.js";
+import * as Y from "yjs";
 import { aggregateVisualGroups, visualProgress, type DatabaseData } from "@nootion/shared";
 
 let app: FastifyInstance;
@@ -69,6 +70,7 @@ describe("MCP server", () => {
       "append_database_chart",
       "create_dashboard_widget",
       "create_dashboard_column_group",
+      "resize_dashboard_column_group",
       "update_dashboard_widget",
       "create_linked_database_view",
       "add_linked_database_view",
@@ -134,11 +136,54 @@ describe("MCP server", () => {
         expect(placed.path).toEqual([1, 1, i + 1]);
         expect(await invoke("create_dashboard_widget", input)).toEqual(placed);
       }
+      const beforeResize = await list();
+      const linkedBefore = (await invoke("list_linked_database_views", { pageId })).blocks;
+      const widgetsBefore = (await invoke("list_dashboard_widgets", { pageId })).blocks;
+      const persisted = () => {
+        const row = app.db.$client.prepare("SELECT content_state FROM pages WHERE id = ?").get(pageId) as { content_state: Buffer };
+        const doc = new Y.Doc();
+        Y.applyUpdate(doc, row.content_state);
+        const walk = (parent: Y.XmlFragment | Y.XmlElement): unknown[] => parent.toArray().map(child => ({
+          id: Y.createRelativePositionFromTypeIndex(child, 0).type,
+          ...(child instanceof Y.XmlElement ? { children: walk(child) } : {}),
+        }));
+        const identities = walk(doc.getXmlFragment("default"));
+        doc.destroy();
+        return identities;
+      };
+      const identities = persisted();
+      const resize = { pageId, blockId, columnIds, widths: [0.35, 0.65], expectedRevision: beforeResize.revision };
+      for (const bad of [
+        { ...resize, widths: [0.35, 0.6] },
+        { ...resize, widths: [0.35001, 0.64999] },
+        { ...resize, columnIds: [...columnIds].reverse() },
+        { ...resize, columnIds: [columnIds[0], columnIds[0]] },
+        { ...resize, columnIds: [columnIds[0], randomUUID()] },
+        { ...resize, blockId: randomUUID() },
+        { ...resize, expectedRevision: initial.revision },
+        { ...resize, pageId: remotePageId },
+      ]) expect((await call(client, "resize_dashboard_column_group", bad)).error).toBe(true);
+      expect(await list()).toEqual(beforeResize);
+      expect(persisted()).toEqual(identities);
+      const resized = await invoke("resize_dashboard_column_group", resize);
+      expect(resized.columns.map((c: { width: number }) => c.width)).toEqual([0.35, 0.65]);
+      expect(resized.revision).not.toBe(beforeResize.revision);
+      expect((await call(client, "resize_dashboard_column_group", resize)).error).toBe(true);
+      expect(await invoke("resize_dashboard_column_group", { ...resize, expectedRevision: resized.revision })).toEqual(resized);
+      expect(persisted()).toEqual(identities);
+      expect((await invoke("list_linked_database_views", { pageId })).blocks).toEqual(linkedBefore);
+      expect((await invoke("list_dashboard_widgets", { pageId })).blocks).toEqual(widgetsBefore);
+      const reset = await invoke("resize_dashboard_column_group", { ...resize, expectedRevision: resized.revision, widths: null });
+      expect(reset.columns.map((c: { width: number | null }) => c.width)).toEqual([null, null]);
+      expect(persisted()).toEqual(identities);
+      expect((await invoke("list_linked_database_views", { pageId })).blocks).toEqual(linkedBefore);
+      expect((await invoke("list_dashboard_widgets", { pageId })).blocks).toEqual(widgetsBefore);
       const final = await list();
       const locked = await boris.patch("/api/pages/" + pageId, { locked: true });
       expect(locked.statusCode).toBe(200);
       expect((await list()).canEdit).toBe(false);
       expect((await call(client, "create_dashboard_column_group", { ...args, expectedRevision: final.revision })).error).toBe(true);
+      expect((await call(client, "resize_dashboard_column_group", { ...resize, expectedRevision: final.revision })).error).toBe(true);
       expect((await boris.patch("/api/pages/" + pageId, { locked: false })).statusCode).toBe(200);
       expect(final.blocks.filter((b: { kind: string }) => b.kind === "databaseBlock")).toHaveLength(6);
       expect((await invoke("list_dashboard_widgets", { pageId })).blocks).toHaveLength(6);
@@ -148,12 +193,24 @@ describe("MCP server", () => {
       expect((await call(client, "create_dashboard_widget", stale)).error).toBe(true);
       expect((await call(client, "create_dashboard_widget", { ...stale, expectedRevision: final.revision, placement: { parentColumnId: blockId, index: 0, expectedRevision: final.revision } })).error).toBe(true);
       expect(await list()).toEqual(final);
-      const readonly = await connect(await token([personal], true));
+      const readOnlyBearer = await token([personal], true);
+      const readonly = await connect(readOnlyBearer);
       try {
         const readOnlyLayout = await call(readonly, "list_dashboard_layout", { pageId });
         expect(readOnlyLayout.error).toBe(false);
         expect(readOnlyLayout.json().canEdit).toBe(false);
-        expect((await readonly.listTools()).tools.map(t => t.name)).not.toContain("create_dashboard_column_group");
+        const names = (await readonly.listTools()).tools.map(t => t.name);
+        expect(names).not.toContain("create_dashboard_column_group");
+        expect(names).not.toContain("resize_dashboard_column_group");
+        const body = { blockId, columnIds, widths: resize.widths, expectedRevision: final.revision };
+        const endpoint = "/api/pages/" + pageId + "/dashboard-layout";
+        const denied = await app.inject({ method: "PATCH", url: endpoint, headers: { authorization: "Bearer " + readOnlyBearer }, payload: body });
+        expect(denied.statusCode).toBe(403);
+        const member = await inviteUser(app, boris, { name: "Layout viewer", email: "layout-viewer@example.org", password: "synthetic-password" });
+        expect((await boris.put("/api/pages/" + pageId + "/shares", { userId: await member.id(), role: "viewer" })).statusCode).toBe(200);
+        expect((await member.patch(endpoint, body)).statusCode).toBeGreaterThanOrEqual(400);
+        expect(await list()).toEqual(final);
+        expect(persisted()).toEqual(identities);
       } finally { await readonly.close(); }
     } finally { await client.close(); }
   });
@@ -175,7 +232,7 @@ describe("MCP server", () => {
       const client = await connect(await token([personal], readOnly));
       try {
         const { tools } = await client.listTools();
-        expect(tools).toHaveLength(readOnly ? 14 : 39);
+        expect(tools).toHaveLength(readOnly ? 14 : 40);
         for (const tool of tools) checkPatterns(tool.inputSchema, tool.name);
         for (const name of ["read_page", "query_database"]) {
           const schema = tools.find(t => t.name === name)!.inputSchema;

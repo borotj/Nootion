@@ -137,13 +137,18 @@ try {
   const layoutPage = await call("create_page", { spaceId: workspaceId, title: "Synthetic native layout", markdown: "Keep layout introduction.\n\nKeep layout conclusion." });
   const layoutList = () => call("list_dashboard_layout", { pageId: layoutPage.id });
   const layoutIds = [randomUUID(), randomUUID()];
+  const layoutGroupId = randomUUID();
   const layoutRevision = (await layoutList()).revision;
-  await call("create_dashboard_column_group", { pageId: layoutPage.id, blockId: randomUUID(), columnIds: layoutIds, widths: [0.6, 0.4], expectedRevision: layoutRevision, placement: { index: 1, expectedRevision: layoutRevision } });
+  await call("create_dashboard_column_group", { pageId: layoutPage.id, blockId: layoutGroupId, columnIds: layoutIds, widths: [0.6, 0.4], expectedRevision: layoutRevision, placement: { index: 1, expectedRevision: layoutRevision } });
   await call("create_linked_database_view", { pageId: layoutPage.id, databaseId: publications.id, linkId: "native-layout-table", name: "Layout articles", type: "table", placement: { parentColumnId: layoutIds[0], index: 1, expectedRevision: (await layoutList()).revision } });
   for (const [i, configuration] of configs.entries()) {
     const expectedRevision = (await layoutList()).revision;
     await call("create_dashboard_widget", { pageId: layoutPage.id, blockId: randomUUID(), expectedRevision, config: configuration, placement: { parentColumnId: layoutIds[1], index: i + 1, expectedRevision } });
   }
+  const resizeLayout = async (widths: number[] | null) => call("resize_dashboard_column_group", {
+    pageId: layoutPage.id, blockId: layoutGroupId, columnIds: layoutIds, expectedRevision: (await layoutList()).revision, widths,
+  });
+  await resizeLayout([0.65, 0.35]);
   const expectedLayout = await layoutList();
   const expectedLayoutLinked = await call("list_linked_database_views", { pageId: layoutPage.id });
   const expectedLayoutWidgets = await call("list_dashboard_widgets", { pageId: layoutPage.id });
@@ -546,7 +551,7 @@ try {
       widths: children.map(c => c.getAttribute('data-width')),
       rects: children.map(c => { const r = c.getBoundingClientRect(); return { x:r.x,y:r.y,width:r.width,bottom:r.bottom }; }) };
   })()`;
-  const layoutGeometry = `(() => { const m = ${layoutMetrics}; if (m.display !== 'grid' || m.rects?.length !== 2) return false; const [a,b] = m.rects; return a.width > b.width && b.x > a.x && Math.abs(a.y-b.y)<3 && Math.abs(a.width/(a.width+b.width)-0.6)<0.05 && m.widths[0] === '0.6' && m.widths[1] === '0.4'; })()`;
+  const layoutGeometry = `(() => { const m = ${layoutMetrics}; if (m.display !== 'grid' || m.rects?.length !== 2) return false; const [a,b] = m.rects; return a.width > b.width && b.x > a.x && Math.abs(a.y-b.y)<3 && Math.abs(a.width/(a.width+b.width)-0.65)<0.05 && m.widths[0] === '0.65' && m.widths[1] === '0.35'; })()`;
   async function checkLayout(expression: string) {
     try { await visible(expression); }
     catch (error) {
@@ -566,7 +571,21 @@ try {
   await checkLayout(`(() => { const m = ${layoutMetrics}; if (m.display !== 'grid' || m.rects?.length !== 2) return false; const [a,b] = m.rects; return m.viewport < 640 && Math.abs(a.x-b.x)<3 && b.y>=a.bottom; })()`);
   await cdp("Emulation.clearDeviceMetricsOverride");
   await checkLayout(layoutGeometry);
-  console.log("Chromium verified native column shares, mobile stacking, all nested dashboard blocks and live insertion.");
+  const linkedAfterInsert = (await call("list_linked_database_views", { pageId: layoutPage.id })).blocks;
+  const widgetsAfterInsert = (await call("list_dashboard_widgets", { pageId: layoutPage.id })).blocks;
+  await resizeLayout([0.35, 0.65]);
+  await checkLayout(`(() => { const m = ${layoutMetrics}; if (m.rects?.length !== 2) return false; const [a,b] = m.rects; return b.width > a.width && b.x > a.x && Math.abs(a.width/(a.width+b.width)-0.35)<0.05 && m.widths[0] === '0.35' && m.widths[1] === '0.65'; })()`);
+  await reload();
+  await editorReady(layoutPage.id, "Keep layout introduction.");
+  await checkLayout(`(() => { const m = ${layoutMetrics}; return m.widths?.[0] === '0.35' && m.widths?.[1] === '0.65'; })()`);
+  await resizeLayout(null);
+  await checkLayout(`(() => { const m = ${layoutMetrics}; if (m.rects?.length !== 2) return false; const [a,b] = m.rects; return b.x > a.x && Math.abs(a.width/(a.width+b.width)-0.5)<0.05 && m.widths.every(w => w === null); })()`);
+  await cdp("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
+  await checkLayout(`(() => { const m = ${layoutMetrics}; if (m.rects?.length !== 2) return false; const [a,b] = m.rects; return m.viewport < 640 && Math.abs(a.x-b.x)<3 && b.y>=a.bottom; })()`);
+  await cdp("Emulation.clearDeviceMetricsOverride");
+  assert.deepEqual((await call("list_linked_database_views", { pageId: layoutPage.id })).blocks, linkedAfterInsert);
+  assert.deepEqual((await call("list_dashboard_widgets", { pageId: layoutPage.id })).blocks, widgetsAfterInsert);
+  console.log("Chromium verified native column shares, in-place resize/reset, mobile stacking, all nested dashboard blocks and live insertion.");
   await stopBrowser();
   await startBrowser("chrome-invalid-view");
   await navigate(base + "/page/" + widgetsPage.id);
