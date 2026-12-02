@@ -213,9 +213,9 @@ export function useDatabaseActions(id: string, owner?: ViewOwner | null) {
     onMutate: async ({ viewId, ...changes }) => {
       await qc.cancelQueries({ queryKey: key, exact: true });
       patch(d => {
-      const current = d.views.find(v => v.id === viewId);
-      // Do not invent authorization evidence for a new or repaired identity predicate.
-      if (hasRelationIdentityFilters(current?.config) || hasRelationIdentityFilters(changes.config)) return d;
+        const current = d.views.find(v => v.id === viewId);
+        // Do not invent authorization evidence for a new or repaired identity predicate.
+        if (hasRelationIdentityFilters(current?.config) || hasRelationIdentityFilters(changes.config)) return d;
         return { ...d, views: d.views.map(v => v.id === viewId ? { ...v, ...changes, config: { ...v.config, ...changes.config } } : v) };
       });
     },

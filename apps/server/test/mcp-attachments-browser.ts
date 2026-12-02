@@ -53,7 +53,7 @@ try {
     return JSON.parse(response.content[0]!.text);
   }
   client = await connect();
-  const database = await call("create_database", { spaceId: workspaceId, title: "Synthetic attachments", columns: [{ name: "Image", type: "file" }, { name: "Score", type: "number" }, { name: "Group", type: "text" }] });
+  const database = await call("create_database", { spaceId: workspaceId, title: "Synthetic attachments", columns: [{ name: "Image", type: "file" }, { name: "Alternate", type: "file" }, { name: "Score", type: "number" }, { name: "Group", type: "text" }] });
   const title = database.columns.find((p: { type: string }) => p.type === "title").name;
   const row = await call("add_database_row", { databaseId: database.id, values: { [title]: "Synthetic row", Score: 10, Group: "A" } });
   const bytes = await fs.readFile(path.join(import.meta.dirname, "fixtures/invoice.png"));
@@ -74,6 +74,9 @@ try {
   const contentControl = await admin.put(`/api/pages/${row.id}/content`, { markdown: `![Legacy control](/api/attachments/${attachment.id})` });
   assert.equal(contentControl.statusCode, 200);
   const publicLink = (await admin.put(`/api/pages/${database.id}/public-link`, { includeSubpages: true })).json().link;
+  const galleryHost = await call("create_page", { spaceId: workspaceId, title: "Synthetic gallery host" });
+  const galleryA = await call("create_linked_database_view", { pageId: galleryHost.id, databaseId: database.id, linkId: "file-gallery-a", name: "Gallery A", type: "gallery", config: { previewPropertyId: imageProperty, cardSize: "small", filters: [{ propertyId: score, operator: "gt", value: 5 }] } });
+  const galleryB = await call("create_linked_database_view", { pageId: galleryHost.id, databaseId: database.id, linkId: "file-gallery-b", name: "Gallery B", type: "gallery", config: { previewPropertyId: imageProperty, cardSize: "small", filters: [{ propertyId: score, operator: "gt", value: 5 }] } });
   const dashboard = await call("create_page", { spaceId: workspaceId, title: "Synthetic dashboard" });
   await call("append_database_chart", { pageId: dashboard.id, databaseId: database.id, viewId: filtered.id, kind: "bar", groupBy: group, measure: score });
   const publications = await call("create_database", { spaceId: workspaceId, title: "Synthetic publications", columns: [{ name: "Published", type: "date" }, { name: "Score", type: "number" }, { name: "Category", type: "text" }, { name: "Completed", type: "checkbox" }] });
@@ -398,6 +401,54 @@ try {
   await visible("!!document.querySelector('article[aria-label=\"Synthetic row\"] [data-file-preview-unavailable]') && !document.querySelector('[data-file-preview]')");
   assert.equal(browserNetwork.filter(e => e.endsWith("/preview")).length, publicBefore, "Public gallery made a private preview request");
   console.log("Gallery original bytes:", bytes.length, "successful visible preview requests:", browserNetwork.filter(e => e.startsWith("200 ") && e.endsWith("/preview")).length);
+  await navigate(base + "/page/" + galleryHost.id);
+  await visible("document.querySelectorAll('[data-linked-view]').length === 2");
+  for (let index = 0; index < 2; index++) {
+    await visible("(() => { const b = document.querySelectorAll('[data-linked-view]')[" + index + "]; const i = b?.querySelector('img[data-file-preview]'); if (!i) b?.scrollIntoView({block:'center'}); return !!i && i.complete && i.naturalWidth > 0; })()");
+  }
+  const galleryPaths = [galleryA.views[0].id, galleryB.views[0].id].map(id => "/api/databases/" + database.id + "/views/" + id + "/rows/" + row.id + "/preview");
+  const galleryCounts = galleryPaths.map(p => browserNetwork.filter(e => e === "200 " + p).length);
+  assert(galleryCounts.every(n => n >= 1), "Both independent linked galleries must load their scoped original");
+  console.log("Two linked galleries: successful original requests", galleryCounts.join(","), "original bytes", galleryCounts.reduce((a,b)=>a+b,0)*bytes.length);
+
+  // Hold a real network response while leaving the gallery. The late response must not mount.
+  let paused: string | undefined;
+  const hold = (raw: WebSocket.RawData) => {
+    const event = JSON.parse(raw.toString());
+    if (event.method === "Fetch.requestPaused") paused = event.params.requestId;
+  };
+  socket!.on("message", hold);
+  await cdp("Fetch.enable", { patterns: [{ urlPattern: "*/views/*/rows/*/preview?*", requestStage: "Response" }] });
+  try {
+    await navigate(base + "/page/" + database.id);
+    await selectTab("File gallery");
+    await eventually(async () => paused, "No delayed native preview response");
+    await selectTab("Gallery");
+    await visible("!!document.querySelector('[data-preview] img:not([data-file-preview])') && !document.querySelector('[data-file-preview]')");
+  } finally {
+    await cdp("Fetch.disable");
+    socket!.off("message", hold);
+  }
+  await visible("!!document.querySelector('[data-preview] img:not([data-file-preview])') && !document.querySelector('[data-file-preview]')");
+  const alternate = database.columns.find((p: { name: string }) => p.name === "Alternate").id;
+  await call("update_database_view", { databaseId: database.id, viewId: fileGallery.id, config: { previewPropertyId: alternate } });
+  await reload();
+  await selectTab("File gallery");
+  await visible("!!document.querySelector('article[aria-label=\\\"Synthetic row\\\"] [data-file-preview-unavailable]') && !document.querySelector('[data-file-preview]')");
+  await call("update_database_view", { databaseId: database.id, viewId: fileGallery.id, config: { previewPropertyId: null } });
+  await reload();
+  await selectTab("File gallery");
+  await visible("!!document.querySelector('[data-preview] img:not([data-file-preview])')");
+  await call("update_database_view", { databaseId: database.id, viewId: fileGallery.id, config: { previewPropertyId: imageProperty, showPreview: false } });
+  await reload();
+  await selectTab("File gallery");
+  await visible("!!document.querySelector('article[aria-label=\\\"Synthetic row\\\"]') && !document.querySelector('[data-preview]')");
+  await call("update_database_view", { databaseId: database.id, viewId: fileGallery.id, config: { showPreview: true } });
+  await reload();
+  await selectTab("File gallery");
+  await visible(rendered);
+  console.log("Chromium verified linked gallery request costs, obsolete-response discard, source change, reset and preview suppression.");
+
   await navigate(base + "/page/" + dashboard.id);
   await visible("(() => { const c = document.querySelector('[data-chart=bar]'); return !!c && /A/.test(c.textContent) && /10/.test(c.textContent) && !/B/.test(c.textContent); })()");
   await call("update_database_row", { databaseId: database.id, rowId: row.id, values: { Score: 13 } });
