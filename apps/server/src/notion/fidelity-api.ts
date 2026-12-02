@@ -156,6 +156,49 @@ export function linkedSourceId(containerId: string, views: readonly unknown[]): 
   return sources.size === 1 ? [...sources][0]! : null;
 }
 
+/** Require positive physical evidence before treating a container as a definitive omission.
+ * An absent, incomplete or contradictory response is not proof of an unsupported source. */
+function physicalContainer(input: {
+  block: unknown; parent: { type: "page_id" | "block_id"; id: string }; container: unknown;
+}): string | null {
+  const block = record(input.block);
+  const container = record(input.container);
+  const parentId = notionObjectId(input.parent.id);
+  const blockId = notionObjectId(block?.id);
+  const blockParent = record(block?.parent);
+  const containerParent = record(container?.parent);
+  if (!parentId || !blockId || !container || container.object !== "database" || container.in_trash !== false ||
+      block?.object !== "block" || block.type !== "child_database" || block.in_trash !== false ||
+      notionObjectId(container.id) !== blockId ||
+      blockParent?.type !== input.parent.type || notionObjectId(blockParent[input.parent.type]) !== parentId ||
+      containerParent?.type !== input.parent.type || notionObjectId(containerParent[input.parent.type]) !== parentId) return null;
+  return blockId;
+}
+
+export function unsupportedLinkedContainer(input: {
+  block: unknown; parent: { type: "page_id" | "block_id"; id: string }; container: unknown; views: readonly unknown[];
+}): "unsupported_multi_source_container" | "unsupported_mixed_source_views" | null {
+  const containerId = physicalContainer(input);
+  const container = record(input.container);
+  if (!containerId || !Array.isArray(container?.data_sources)) return null;
+  const owned = container.data_sources.map(value => notionObjectId(record(value)?.id));
+  if (owned.some(id => !id) || new Set(owned).size !== owned.length) return null;
+  if (owned.length > 1) return "unsupported_multi_source_container";
+  const sources = new Set<string>();
+  const ids = new Set<string>();
+  for (const raw of input.views) {
+    const view = record(raw);
+    const id = notionObjectId(view?.id);
+    const source = notionObjectId(view?.data_source_id);
+    const parent = record(view?.parent);
+    if (view?.object !== "view" || !id || ids.has(id) || !source || parent?.type !== "database_id" ||
+        notionObjectId(parent.database_id) !== containerId) return null;
+    ids.add(id);
+    sources.add(source);
+  }
+  return sources.size > 1 ? "unsupported_mixed_source_views" : null;
+}
+
 /** Use an observed physical child block, not a matching display name or a source view URL.
  * Nested placement is supported only when the caller has independently verified the enclosing path.
  * The caller must still check native host and source authorization at persistence time. */
@@ -167,19 +210,10 @@ export function linkedPlacement(input: {
   owner: unknown;
   source: unknown;
 }): { containerId: string; databaseId: string; dataSourceId: string } | null {
-  const block = record(input.block);
   const container = record(input.container);
   const pair = ownedSourcePair(input.owner, input.source);
-  const parentId = notionObjectId(input.parent.id);
-  const blockId = notionObjectId(block?.id);
-  const blockParent = record(block?.parent);
-  const containerParent = record(container?.parent);
-  if (!pair || !parentId || !blockId || !container ||
-      container.object !== "database" || container.in_trash !== false ||
-      block?.object !== "block" || block.type !== "child_database" || block.in_trash !== false ||
-      notionObjectId(container.id) !== blockId || blockId === pair.databaseId ||
-      blockParent?.type !== input.parent.type || notionObjectId(blockParent[input.parent.type]) !== parentId ||
-      containerParent?.type !== input.parent.type || notionObjectId(containerParent[input.parent.type]) !== parentId ||
+  const blockId = physicalContainer(input);
+  if (!pair || !blockId || !container || blockId === pair.databaseId ||
       linkedSourceId(blockId, input.views) !== pair.dataSourceId) return null;
   // A container can report no locally owned sources. Never allow a second or conflicting source.
   if (!Array.isArray(container.data_sources) || container.data_sources.length > 1 ||

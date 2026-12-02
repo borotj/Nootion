@@ -12,7 +12,8 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { buildApp } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
 import { openDb } from "../src/db/index.js";
-import { setupAdmin } from "./helpers.js";
+import { Client, setupAdmin } from "./helpers.js";
+import { fakeNotion } from "./notion-fake.js";
 
 async function eventually<T>(fn: () => Promise<T | undefined>, message: string): Promise<T> {
   const deadline = Date.now() + 20_000;
@@ -26,11 +27,15 @@ async function eventually<T>(fn: () => Promise<T | undefined>, message: string):
 
 const root = await fs.mkdtemp(path.join(os.tmpdir(), "nootion-mcp-browser-"));
 const dataDir = path.join(root, "data");
+const notion = fakeNotion();
+notion.enableViews(true);
+const notionBase = await notion.start();
 
 const config = loadConfig({
   APP_SECRET: "synthetic-browser-test-secret", APP_URL: "http://localhost:3000",
   DATA_DIR: dataDir, WEB_DIR: path.resolve(import.meta.dirname, "../../web/dist"),
   DEMO_PAGE: "false", UPDATE_CHECK: "false",
+  NOTION_API_URL: notionBase, NOTION_REQUEST_INTERVAL: "0",
 });
 const dbFile = path.join(dataDir, "nootion.db");
 let app = await buildApp({ db: openDb(dbFile), config });
@@ -631,6 +636,78 @@ try {
   await assertCalculation(0);
   console.log("Chromium verified signed columns/line, negative donut refusal, nested rollup and computed progress recalculation, unavailable versus legitimate zero.");
 
+  // Exercise the real import route and native projections, not an injected browser response or
+  // a manually fabricated marker. One linked tab is intentionally the entire linked fixture.
+  const importAdmin = new Client(app);
+  importAdmin.cookie = cookie;
+  const importStarted = await importAdmin.post("/api/import/notion", { workspaceId, token: "secret_good_token" });
+  assert.equal(importStarted.statusCode, 200, importStarted.body);
+  const importReport = await eventually(async () => {
+    const job = (await importAdmin.get("/api/import/notion?workspaceId=" + workspaceId)).json().job;
+    if (job.status === "running") return undefined;
+    assert.equal(job.status, "done", JSON.stringify(job));
+    return job.report;
+  }, "Synthetic native import did not complete");
+  assert.ok(importReport.notes.degraded > 0);
+  const importedPages = (await importAdmin.get("/api/workspaces/" + workspaceId + "/pages")).json().pages as { id: string; title: string }[];
+  const importedSource = importedPages.find(p => p.title === "Synthetic view source")!;
+  const importedHome = importedPages.find(p => p.title === "Home")!;
+  assert.ok(importedSource && importedHome);
+  const importedViews = await call("list_database_views", { databaseId: importedSource.id }) as { id: string; name: string; importState?: string }[];
+  const faithful = importedViews.find(v => v.name === "Scored tasks")!;
+  const degraded = importedViews.find(v => v.name === "Mixed ordinary table")!;
+  assert.equal(faithful.importState, "converted");
+  assert.equal(degraded.importState, "degraded");
+  const importedLinked = (await call("list_linked_database_views", { pageId: importedHome.id })).blocks;
+  assert.equal(importedLinked.length, 1);
+  assert.equal(importedLinked[0].views.length, 1);
+  assert.equal(importedLinked[0].views[0].importState, "degraded");
+
+  // A nonzero painted box with accessible alert semantics must precede actual row rendering.
+  const warningVisible = (scope: string, modified = false) => visible(`(() => {
+    const container = ${scope};
+    const warning = container?.querySelector('[data-import-view-warning][role=alert]');
+    const row = container?.querySelector('[data-row-id]');
+    if (!warning || !row) return false;
+    const rect = warning.getBoundingClientRect();
+    const style = getComputedStyle(warning);
+    return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none'
+      && Boolean(warning.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING)
+      && ${modified ? "/modifi|modified/i" : "/lignes autoris|authorized rows/i"}.test(warning.textContent);
+  })()`);
+  await stopBrowser();
+  await startBrowser("chrome-import-warnings");
+  await navigate(base + "/page/" + importedSource.id);
+  await visible("Array.from(document.querySelectorAll('[role=tab][aria-selected=true]')).some(t => t.textContent.trim() === 'Scored tasks') && !!document.querySelector('[data-row-id]') && !document.querySelector('[data-import-view-warning]')");
+  await selectTab("Mixed ordinary table");
+  await warningVisible("document");
+  await reload();
+  await warningVisible("document");
+  await selectTab("Scored tasks");
+  await call("update_database_view", { databaseId: importedSource.id, viewId: faithful.id, config: { filters: [] } });
+  await reload();
+  await warningVisible("document", true);
+  await visible("Array.from(document.querySelectorAll('[role=tab][aria-selected=true]')).some(t => t.textContent.trim() === 'Scored tasks')");
+  await navigate(base + "/page/" + importedHome.id);
+  await visible("document.querySelectorAll('[data-linked-view]').length === 1");
+  await warningVisible("document.querySelector('[data-linked-view]')");
+  console.log("Chromium rendered imported ordinary and single-tab linked warnings before rows; local selection and modified-state warning survived reload.");
+
+  // Use native deletion and sharing to obtain an actual public, read-only single-view database.
+  for (const view of importedViews.filter(v => v.id !== degraded.id)) {
+    const deleted = await importAdmin.delete("/api/databases/" + importedSource.id + "/views/" + view.id);
+    assert.equal(deleted.statusCode, 200, deleted.body);
+  }
+  const single = await call("list_database_views", { databaseId: importedSource.id });
+  assert.equal(single.length, 1);
+  assert.equal(single[0].id, degraded.id);
+  const publicImport = await importAdmin.put("/api/pages/" + importedSource.id + "/public-link", { includeSubpages: true });
+  assert.equal(publicImport.statusCode, 200, publicImport.body);
+  await navigate(base + "/p/" + publicImport.json().link.token);
+  await warningVisible("document", single[0].importState === "locally_modified");
+  await visible("!document.querySelector('[role=tablist]')");
+  console.log("Chromium rendered the single read-only imported view warning with no tab bar.");
+
 } finally {
   socket?.close();
   if (browser && browser.exitCode === null && browser.signalCode === null) {
@@ -643,6 +720,7 @@ try {
     }
   }
   await client?.close();
+  await notion.stop();
   // Chromium's last collaborative session may still be flushing its document after the
   // process exits. Keep SQLite and the server alive until Hocuspocus has finished storing
   // and unloading every document, including its final history snapshot.

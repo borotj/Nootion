@@ -45,7 +45,7 @@ import {
 import { blocksToDoc, fileName, plainText, type BlockTree } from "./blocks.js";
 import { FormulaTranslationError, translateFormula } from "./formula.js";
 import { persistImportedViews, importedLinkId, type ViewImportScope } from "./view-import.js";
-import { FidelityReadError, linkedPlacement, notionObjectId } from "./fidelity-api.js";
+import { FidelityReadError, linkedPlacement, notionObjectId, unsupportedLinkedContainer } from "./fidelity-api.js";
 import type { ViewConversionContext } from "./view-convert.js";
 
 export type ImportJob = NotionImportJob & { userId: string };
@@ -1057,31 +1057,51 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
     withContent.push([id, item, blocks]);
   }
   // Resolve linked source containers from physical blocks, never from a matching name.
+  // A retryable unresolved child is not an omitted block: leave the entire uninitialized
+  // content unit pending. Only positively verified unsupported containers may be omitted.
   const linkedPlans = new Map<string, { scope: ViewImportScope; views: Record<string, unknown>[] }>();
+  const omittedLinked = new Set<string>();
+  const unresolvedHosts = new Set<string>();
   const linkedKey = (host: ImportTarget, blockId: string) => host.id + ":" + normId(blockId);
   const discoverLinked = async (host: ImportTarget, blocks: BlockTree[], parent: { type: "page_id" | "block_id"; id: string }) => {
     for (const block of blocks) {
-      if (block.type === "child_database" && !items.has(normId(block.id)) && notionObjectId(block.id)) {
+      if (block.type === "child_database") {
+        const key = linkedKey(host, block.id);
+        const blockId = normId(block.id);
+        const ordinary = items.get(blockId);
+        if (ordinary?.kind === "database" && pageFor(block.id)) continue;
         try {
-          const container = await client.fidelity.database(block.id);
-          const views = await client.fidelity.views({ databaseId: block.id });
-          const first = views[0];
-          const dataSourceId = notionObjectId(first?.data_source_id);
-          const owner = databases.find(d => d.database.dataSourceId === dataSourceId)?.database;
-          const native = owner && target.get(normId(owner.id));
-          if (owner && native && dataSourceId) {
-            const ownerContainer = await client.fidelity.database(owner.id);
-            const source = await client.fidelity.dataSource(dataSourceId);
-            const placement = linkedPlacement({ block, parent, container, views, owner: ownerContainer, source });
-            if (placement && !guard.reason(native, false)) {
-              const linkId = importedLinkId(host.id, placement.containerId);
-              linkedPlans.set(linkedKey(host, block.id), { scope: { database: native, containerId: placement.containerId, dataSourceId, host, linkId }, views });
+          if (!ordinary && notionObjectId(block.id)) {
+            const container = await client.fidelity.database(block.id);
+            let omission = unsupportedLinkedContainer({ block, parent, container, views: [] });
+            const views = omission ? [] : await client.fidelity.views({ databaseId: block.id });
+            omission ??= unsupportedLinkedContainer({ block, parent, container, views });
+            if (omission) {
+              omittedLinked.add(key);
+              note("omitted", at(host.key, { item: "linked view", info: omission }, block.id));
+              continue;
+            }
+            const dataSourceId = notionObjectId(views[0]?.data_source_id);
+            const owner = databases.find(d => d.database.dataSourceId === dataSourceId)?.database;
+            const native = owner && target.get(normId(owner.id));
+            if (owner && native && dataSourceId) {
+              const ownerContainer = await client.fidelity.database(owner.id);
+              const source = await client.fidelity.dataSource(dataSourceId);
+              const placement = linkedPlacement({ block, parent, container, views, owner: ownerContainer, source });
+              if (placement && !guard.reason(native, false)) {
+                const linkId = importedLinkId(host.id, placement.containerId);
+                linkedPlans.set(key, { scope: { database: native, containerId: placement.containerId, dataSourceId, host, linkId }, views });
+              }
             }
           }
-          if (!linkedPlans.has(linkedKey(host, block.id))) note("unresolved", at(host.key, { item: "linked view", info: "unverified_linked_source" }));
+          if (!linkedPlans.has(key)) {
+            unresolvedHosts.add(host.id);
+            note("unresolved", at(host.key, { item: "linked view", info: "unverified_linked_source" }, block.id));
+          }
         } catch (error) {
           if (!isUnavailableViewRead(error)) throw error;
-          note("unresolved", at(host.key, { item: "linked view", info: "unavailable_view_metadata" }));
+          unresolvedHosts.add(host.id);
+          note("unresolved", at(host.key, { item: "linked view", info: "unavailable_view_metadata" }, block.id));
         }
       }
       if (block.children) await discoverLinked(host, block.children, { type: "block_id", id: block.id });
@@ -1165,6 +1185,10 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
     const revision = editedAt(item);
     job.done++;
     if (!attempt(page, "content", revision)) continue;
+    if (unresolvedHosts.has(page.id)) {
+      conflict(id, "content", "incomplete_source");
+      continue;
+    }
     try {
       const doc = await blocksToDoc(blocks, {
         pageFor: (notionId) => {
@@ -1173,8 +1197,16 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
           return x && it ? { ...x, inline: it.kind === "database" && it.database.is_inline !== false } : null;
         },
         linkedDatabase: blockId => {
-          const plan = linkedPlans.get(linkedKey(page, blockId));
-          if (!plan || guard.reason(plan.scope.database, false)) return null;
+          const key = linkedKey(page, blockId);
+          if (omittedLinked.has(key)) return "omitted";
+          if (items.get(normId(blockId))?.kind === "database") {
+            if (!pageFor(blockId)) throw new ImportWriteConflict("unavailable");
+            return null; // Verified ordinary child; the converter uses pageFor.
+          }
+          const plan = linkedPlans.get(key);
+          if (!plan) throw new ImportWriteConflict("incomplete_source");
+          const reason = guard.reason(plan.scope.database, false);
+          if (reason) throw new ImportWriteConflict(reason);
           return { databaseId: plan.scope.database.id, linkId: plan.scope.linkId! };
         },
         saveFile: (url, name, slot) => saveFile(page, "content", revision, "block:" + slot, url, name),
@@ -1191,7 +1223,9 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
     }
   }
   for (const p of pendingSynced.values()) conflict(p.key, "synced content", "interrupted");
-  for (const { scope, views } of linkedPlans.values()) importViews(scope, views);
+  for (const { scope, views } of linkedPlans.values()) {
+    if (!unresolvedHosts.has(scope.host!.id)) importViews(scope, views);
+  }
 
   // Provenance was committed per mutation, never advanced merely because the whole job reached its end.
   for (const [id, page] of target) {

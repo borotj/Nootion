@@ -2337,7 +2337,7 @@ export const de: Catalogue = {
   "view.dateProperty": "Datum",
   "view.defaultTable": "Tabelle",
   "view.importDegraded": "Einige importierte Ansichtseinstellungen konnten nicht übernommen werden. Diese Ansicht kann mehr berechtigte Zeilen anzeigen. Prüfen Sie Filter und Sortierung.",
-  "view.importLocallyModified": "Diese importierte Ansicht enthielt nicht unterstützte Einstellungen und wurde lokal geändert. Prüfen Sie die aktuellen Filter; die Übereinstimmung mit der Quelle ist nicht bestätigt.",
+  "view.importLocallyModified": "Diese importierte Ansicht wurde lokal geändert. Prüfen Sie die aktuellen Einstellungen; die Übereinstimmung mit der Quelle ist nicht bestätigt.",
   "view.delete": "Ansicht löschen",
   "view.duplicate": "Ansicht duplizieren",
   "view.exportCsv": "Diese Ansicht als CSV exportieren",

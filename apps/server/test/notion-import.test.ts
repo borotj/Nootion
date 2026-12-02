@@ -93,7 +93,7 @@ describe("Notion import", () => {
   });
 
   it("does not certify placement when the source moves after discovery, and never replaces an intervening local document", async () => {
-    notion.enableViews();
+    notion.enableViews(false, true);
     const gate = notion.pauseContentFile();
     let source!: TreePage;
     let home!: TreePage;
@@ -103,14 +103,15 @@ describe("Notion import", () => {
       const all = await tree();
       source = all.find(p => p.title === "Synthetic view source")!;
       home = all.find(p => p.title === "Home")!;
-      app.db.update(pages).set({ parentId: null }).where(eq(pages.id, source.id)).run();
+      expect(source.parentId).toBeNull();
+      app.db.update(pages).set({ parentId: all.find(p => p.title === "Notes")!.id }).where(eq(pages.id, source.id)).run();
     } finally { gate.release(); }
     const result = await waitImport();
     expect(result.job.report.notes.conflict).toBeGreaterThan(0);
     const provenance = () => app.db.select().from(notionLinks).where(eq(notionLinks.pageId, home.id)).get()!.provenance!.content!;
     expect(provenance().status).toBe("pending");
     expect(content(home.id)).toBeNull();
-    app.db.update(pages).set({ parentId: home.id }).where(eq(pages.id, source.id)).run();
+    app.db.update(pages).set({ parentId: source.parentId }).where(eq(pages.id, source.id)).run();
     await editContent(app.collab, app.db, home.id, doc => setProsemirrorJSON(doc, { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Synthetic local document" }] }] }));
     const local = app.db.select().from(pages).where(eq(pages.id, home.id)).get()!.contentState;
     const ids = (await tree()).map(p => p.id).sort();
@@ -156,6 +157,15 @@ describe("Notion import", () => {
     expect.soft(linked.find((v: { id: string }) => v.id === schedule.id).importState).toBe("locally_modified");
     expect.soft(initialDatabaseView(modified, null)?.id).not.toBe(good.id);
     expect(initialDatabaseView(modified, good.id)?.id).toBe(good.id);
+    const before = app.db.select().from(notionViewLinks).all();
+    notion.editViews();
+    await runImport({});
+    await runImport({ refresh: true });
+    expect((await getDb(source.id)).views.find(v => v.id === good.id)).toEqual(modified.find(v => v.id === good.id));
+    expect((await boris.get(linkedUrl)).json().blocks[0].views.find((v: { id: string }) => v.id === schedule.id))
+      .toEqual(linked.find((v: { id: string }) => v.id === schedule.id));
+    const after = app.db.select().from(notionViewLinks).all();
+    for (const id of [good.id, schedule.id]) expect(after.find(v => v.viewId === id)).toEqual(before.find(v => v.viewId === id));
   });
 
   it("imports modern saved views, exposes authorized degradation diagnostics and preserves MCP repairs", async () => {
@@ -242,13 +252,19 @@ describe("Notion import", () => {
       const hostEditor = await inviteUser(app, boris, { name: "Host editor", email: "host-editor@example.org", password: "synthetic-password" });
       const sourceEditorId = await sourceEditor.id();
       const hostEditorId = await hostEditor.id();
-      expect((await share(home.id, sourceEditorId, "viewer")).statusCode).toBe(200);
       expect((await share(source.id, sourceEditorId, "editor")).statusCode).toBe(200);
+      expect((await sourceEditor.get(linkedUrl + "?importDiagnostics=1")).statusCode).toBe(404);
       // Source is a child of Home, so an editor share on Home would also edit it.
       // Move only the test source to root after initial import, then restore before reimport.
       app.db.update(pages).set({ parentId: null }).where(eq(pages.id, source.id)).run();
       expect((await share(home.id, hostEditorId, "editor")).statusCode).toBe(200);
+      expect((await hostEditor.get(linkedUrl + "?importDiagnostics=1")).json().blocks).toEqual([]);
+      expect((await share(home.id, sourceEditorId, "viewer")).statusCode).toBe(200);
       expect((await share(source.id, hostEditorId, "viewer")).statusCode).toBe(200);
+      // Workspace viewer membership permits scoped tokens but does not confer either editor role.
+      for (const userId of [sourceEditorId, hostEditorId]) {
+        expect((await boris.put(`/api/workspaces/${ws}/members`, { userId, role: "viewer" })).statusCode).toBe(200);
+      }
       try {
         for (const actor of [sourceEditor, hostEditor]) {
           const read = await actor.get(linkedUrl + "?importDiagnostics=1");
@@ -256,8 +272,17 @@ describe("Notion import", () => {
           expect(read.headers["cache-control"]).toBe("private, no-store");
           expect(read.json().blocks[0].canEditViews).toBe(true);
           expect(read.json().blocks[0].views.find((v: { id: string }) => v.id === local.id).importDiagnostics).toMatchObject({ viewId: local.id, mayShowMoreAuthorizedRows: true });
-          const response = await actor.patch(linkedUrl + "/tabs", { databaseId: source.id, linkId: block.linkId, viewId: local.id, name: local.name });
-          expect(response.statusCode).toBe(200);
+          const token = (await actor.post("/api/tokens", { name: "Synthetic asymmetric editor", workspaceIds: [ws], readOnly: false, expiresInDays: null })).json().token;
+          const agent = new McpClient({ name: "fixture-asymmetric", version: "1" });
+          await agent.connect(new StreamableHTTPClientTransport(new URL(base + "/mcp"), { requestInit: { headers: { authorization: "Bearer " + token } } }));
+          try {
+            const response = await agent.callTool({ name: "list_linked_database_views", arguments: { pageId: home.id } }) as { isError?: boolean; content: { text: string }[] };
+            expect(response.isError ?? false).toBe(false);
+            expect(JSON.parse(response.content[0]!.text).blocks[0].views.find((v: { id: string }) => v.id === local.id).importDiagnostics)
+              .toMatchObject({ viewId: local.id, mayShowMoreAuthorizedRows: true });
+            const updated = await agent.callTool({ name: "update_linked_database_view", arguments: { pageId: home.id, databaseId: source.id, linkId: block.linkId, viewId: local.id, name: local.name } });
+            expect(updated.isError ?? false).toBe(false);
+          } finally { await agent.close(); }
         }
         app.db.update(pages).set({ locked: true }).where(eq(pages.id, home.id)).run();
         for (const actor of [sourceEditor, hostEditor]) {

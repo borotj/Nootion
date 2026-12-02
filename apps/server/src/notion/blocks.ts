@@ -9,8 +9,9 @@ export type BlockTree = NotionBlock & { children?: BlockTree[] };
 export interface ConvertContext {
   /** The Nootion page an imported Notion page or database became, or null when it isn't part of the import. */
   pageFor: (notionId: string) => { id: string; title: string; inline?: boolean } | null;
-  /** Verified linked container mapping; no fallback by display name. */
-  linkedDatabase?: (blockId: string) => { databaseId: string; linkId: string } | null;
+  /** Verified linked mapping, explicit unsupported omission, or null for an ordinary child.
+   * The importer throws on retryable unresolved placement, before initializing the document. */
+  linkedDatabase?: (blockId: string) => { databaseId: string; linkId: string } | "omitted" | null;
   /** Stores a file hosted by Notion as an attachment of the page being converted; null when it couldn't be downloaded. */
   saveFile: (url: string, name: string, sourceSlot: string) => Promise<{ url: string; name: string; size: number; mimeType: string } | null>;
   /** Notes what couldn't be imported as it was, for the import report: in which block, and what (a file's name, a block's kind…). */
@@ -289,6 +290,7 @@ async function convertBlock(block: BlockTree, ctx: ConvertContext): Promise<Pros
     }
     case "child_database": {
       const linked = ctx.linkedDatabase?.(block.id);
+      if (linked === "omitted") return [];
       if (linked) return [{ type: "databaseBlock", attrs: { pageId: linked.databaseId, linked: true, linkId: linked.linkId, blockId: randomUUID() } }];
       const target = ctx.pageFor(block.id);
       if (!target) {

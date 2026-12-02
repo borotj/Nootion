@@ -16,8 +16,8 @@ function matches(view: NativeView, link: Link | null | undefined) {
 /** A non-sensitive projection only. No source IDs, operands or provenance leave the server here. */
 export function importedViewState(view: NativeView, link: Link | null | undefined): DatabaseViewInfo["importState"] {
   if (!link || !matches(view, link)) return undefined;
-  if (!link.diagnostics.length) return "converted";
-  return link.provenance.baseline === viewFingerprint(view) ? "degraded" : "locally_modified";
+  if (link.provenance.status !== "complete" || link.provenance.baseline !== viewFingerprint(view)) return "locally_modified";
+  return link.diagnostics.length ? "degraded" : "converted";
 }
 
 /** Recheck property and option existence before disclosing even sanitized condition evidence. */

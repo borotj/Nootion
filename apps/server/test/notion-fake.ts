@@ -50,6 +50,7 @@ export function fakeNotion() {
   let changedViews = false;
   let linkedMode: "available" | "unavailable" | "incomplete" | "mixed" = "available";
   let singleLinkedView = false;
+  let linkedOnly = false;
   const versions = new Set<string>();
   const savedViews = () => viewFixture.views.filter(v => !singleLinkedView || v.parent.database_id !== fidelityLinkedId || v.name === "Mixed linked table").map(v => changedViews
     ? { ...v, filter: { property: "score", number: { greater_than: 4 } } } : v);
@@ -256,7 +257,7 @@ export function fakeNotion() {
     database(IDS.wiki, { type: "database_id", database_id: IDS.tasks }, "Glossary", { Term: { id: "title", name: "Term", type: "title", title: {} } }, false);
 
   let base = "";
-  const fidelityDb = () => database(fidelityDbId, { type: "page_id", page_id: IDS.home }, "Synthetic view source", {
+  const fidelityDb = () => database(fidelityDbId, linkedOnly ? { type: "workspace", workspace: true } : { type: "page_id", page_id: IDS.home }, "Synthetic view source", {
     Name: { id: "title", name: "Name", type: "title", title: {} },
     Score: { id: "score", name: "Score", type: "number", number: { format: "number" } },
     Status: { id: "status", name: "Status", type: "status", status: {
@@ -265,7 +266,7 @@ export function fakeNotion() {
     } },
     Due: { id: "date", name: "Due", type: "date", date: {} },
     Images: { id: "files", name: "Images", type: "files", files: {} },
-  }, true);
+  }, !linkedOnly);
   const fidelityRows = () => viewFixture.rows.map((r, i) => row(
     "50000000-0000-4000-8000-00000000000" + (i + 1), fidelityDbId, {
       Name: titleProp(r.title),
@@ -310,7 +311,7 @@ export function fakeNotion() {
     { ...block(IDS.notes, "child_page", { title: "Notes" }), has_children: true },
     { ...block(IDS.tasks, "child_database", { title: "Tasks" }), has_children: true },
     ...(withViews ? [
-      { ...block(fidelityDbId, "child_database", { title: "Synthetic view source" }), has_children: true },
+      ...(!linkedOnly ? [{ ...block(fidelityDbId, "child_database", { title: "Synthetic view source" }), has_children: true }] : []),
       { ...block(fidelityLinkedId, "child_database", { title: "Synthetic linked source" }), has_children: true,
         parent: { type: "page_id", page_id: IDS.home }, in_trash: false },
     ] : []),
@@ -511,7 +512,7 @@ export function fakeNotion() {
       fileGate = gate;
       return control;
     },
-    enableViews(single = false) { withViews = true; singleLinkedView = single; },
+    enableViews(single = false, onlyLinked = false) { withViews = true; singleLinkedView = single; linkedOnly = onlyLinked; },
     linkedAvailability(mode: typeof linkedMode) { linkedMode = mode; },
     pauseContentFile() {
       const { gate, ...control } = pause();

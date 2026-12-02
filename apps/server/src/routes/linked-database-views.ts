@@ -123,10 +123,12 @@ export const linkedDatabaseViewRoutes: FastifyPluginAsync = async (app) => {
         if (access.page.kind !== "database") return [];
         const owner = { pageId: id, blockId: block.linkId };
         const projectedViews = projected(user.id, block.databaseId, owned(block.databaseId, owner));
-        const views = req.query.importDiagnostics === "1" && atLeast(target.role, "editor")
+        const canEditViews = !target.page.locked && (atLeast(access.role, "editor") || atLeast(target.role, "editor")) &&
+          ownerRows(owner).every(view => view.databaseId === block.databaseId);
+        const views = req.query.importDiagnostics === "1" && canEditViews
           ? describeImportedViews(db, block.databaseId, projectedViews, listProperties(db, block.databaseId), owner)
           : projectedViews;
-        return [{ ...block, views, initialized: views.length > 0, canEditViews: !target.page.locked && (atLeast(access.role, "editor") || atLeast(target.role, "editor")) }];
+        return [{ ...block, views, initialized: views.length > 0, canEditViews }];
       }),
     };
   });
