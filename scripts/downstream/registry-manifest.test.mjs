@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {inspectManifest} from './registry-manifest.mjs';
+import {inspectManifest,requireLocalIdentity} from './registry-manifest.mjs';
 const source='a'.repeat(40), leaf='application/vnd.oci.image.manifest.v1+json', index='application/vnd.oci.image.index.v1+json';
 const hash=s=>'sha256:'+createHash('sha256').update(s).digest('hex');
 const make=(value,mediaType)=>{const body=JSON.stringify(value);return {body,mediaType,digest:hash(body),size:Buffer.byteLength(body)};};
@@ -40,4 +40,11 @@ test('rejects source, unexpected descriptor, root and config mismatch',async()=>
   await assert.rejects(inspectManifest(root.digest,mock({[root.digest]:image})),/digest mismatch/);
   const wrong=make({os:'linux',architecture:'arm64'});
   await assert.rejects(inspectManifest('develop',mock({develop:image,[cfg.digest]:wrong})),/Configuration/);
+});
+
+test('native Docker stores may identify local images by config, root or platform digest',()=>{
+  const identity={digest:root.digest,platform_digest:image.digest,config:cfg.digest};
+  for(const id of Object.values(identity))requireLocalIdentity(id,identity);
+  assert.throws(()=>requireLocalIdentity('sha256:'+'f'.repeat(64),identity));
+  assert.throws(()=>requireLocalIdentity(cfg.digest,null));
 });

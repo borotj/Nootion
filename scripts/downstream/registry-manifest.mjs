@@ -68,10 +68,18 @@ export async function inspectManifest(ref, request=fetch) {
   need(!ref.startsWith('develop-') || ref === 'develop-'+source,'Immutable tag/source mismatch');
   return {digest:root.digest,platform_digest:runtime.digest,config:cfg.digest,source};
 }
+// Docker classic reports the config digest; containerd may report the manifest digest.
+// A pulled platform may report its child digest. The exact registry root is checked
+// separately against the push result or previously attested immutable digest.
+export function requireLocalIdentity(local,identity){
+  need(validDigest(local)&&identity&&[identity.digest,identity.platform_digest,identity.config].includes(local),
+    'Registry root/platform/config does not identify the tested local image');
+}
 async function main(){
   const [ref] = process.argv.slice(2);
   const result = await inspectManifest(ref);
   if (!result && process.argv.includes('--require')) throw Error('Required native image reference missing');
+  if (process.env.EXPECTED_LOCAL_ID) requireLocalIdentity(process.env.EXPECTED_LOCAL_ID,result);
   if (process.env.GITHUB_OUTPUT) {
     const values = result || {digest:'',platform_digest:'',config:'',source:''};
     appendFileSync(process.env.GITHUB_OUTPUT,Object.entries(values).map(([k,v])=>k+'='+v+'\n').join(''));

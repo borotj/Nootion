@@ -18,7 +18,7 @@ RUN pnpm build \
  && cp -r apps/web/dist /out/web \
  && sed 's/\r$//' docker/entrypoint.sh > /out/entrypoint.sh
 
-FROM node:26-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5
+FROM node:26-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS runtime
 ARG VERSION=dev
 LABEL org.opencontainers.image.title="Nootion" \
       org.opencontainers.image.description="Open-source, self-hosted Notion-like notes app with databases" \

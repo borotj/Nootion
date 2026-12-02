@@ -273,6 +273,7 @@ jobs:
       mode: ${{ steps.plan.outputs.mode }}
       digest: ${{ steps.plan.outputs.digest }}
       config: ${{ steps.plan.outputs.config }}
+      platform: ${{ steps.plan.outputs.platform }}
       channel: ${{ steps.plan.outputs.channel }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -442,6 +443,7 @@ jobs:
     outputs:
       digest: ${{ steps.published.outputs.digest }}
       config: ${{ steps.published.outputs.config }}
+      image_id: ${{ steps.checks.outputs.image-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -518,6 +520,7 @@ jobs:
           policy: ${{ steps.revision.outputs.policy }}
           reuse-digest: ${{ needs.delivery-plan.outputs.digest }}
           reuse-config: ${{ needs.delivery-plan.outputs.config }}
+          reuse-platform: ${{ needs.delivery-plan.outputs.platform }}
           cache-write: 'true'
       - name: Reconcile reviewed residual-risk evidence before publication
         run: |
@@ -566,12 +569,11 @@ jobs:
         id: published
         env:
           PUSH_DIGEST: ${{ steps.push.outputs.digest }}
-          EXPECTED_ID: ${{ steps.checks.outputs.image-id }}
+          EXPECTED_LOCAL_ID: ${{ steps.checks.outputs.image-id }}
           EXISTING_DIGEST: ${{ needs.delivery-plan.outputs.digest }}
         run: |
           set -eu
           node scripts/downstream/registry-manifest.mjs "develop-$GITHUB_SHA" --require > security-evidence/registry.json
-          test "$(jq -er .config security-evidence/registry.json)" = "$EXPECTED_ID"
           expected="$EXISTING_DIGEST"
           if [ -z "$expected" ]; then expected="$PUSH_DIGEST"; fi
           [[ "$expected" =~ ^sha256:[a-f0-9]{64}$ ]]
@@ -625,15 +627,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DIGEST: ${{ needs.delivery.outputs.digest }}
           CONFIG: ${{ needs.delivery.outputs.config }}
+          LOCAL_ID: ${{ needs.delivery.outputs.image_id }}
         run: |
           set -eu
           test "$(jq -er .digest security-evidence/registry.json)" = "$DIGEST"
           test "$(jq -er .config security-evidence/registry.json)" = "$CONFIG"
-          test "$(jq -er .Metadata.ImageID security-evidence/trivy.json)" = "$CONFIG"
+          test "$(jq -er .Metadata.ImageID security-evidence/trivy.json)" = "$LOCAL_ID"
+          test "$(jq -er .image_id security-evidence/normalized.json)" = "$LOCAL_ID"
           for report in security-evidence/disposition.json audit-evidence/disposition.json; do
             jq -e 'type == "array" and all(.[]; .disposition == "monitor" or .disposition == "accepted-exception")' "$report" >/dev/null
           done
-          node scripts/downstream/native-delivery.mjs verify "$GITHUB_SHA" "$DIGEST" "$CONFIG"
+          node scripts/downstream/native-delivery.mjs verify "$GITHUB_SHA" "$DIGEST" "$CONFIG" "$LOCAL_ID"
   channel:
     needs: [delivery-plan, delivery, verify]
     if: always() && !cancelled() && needs.delivery-plan.result == 'success' && needs.delivery.result == 'success' && needs.verify.result == 'success' && github.repository == 'borotj/Nootion' && github.ref == 'refs/heads/develop'

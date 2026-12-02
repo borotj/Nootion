@@ -18,6 +18,10 @@ inputs:
     required: false
     default: ''
     description: Existing verified runtime configuration digest
+  reuse-platform:
+    required: false
+    default: ''
+    description: Verified platform manifest digest
   cache-write:
     required: false
     default: 'false'
@@ -69,6 +73,8 @@ runs:
         tags: nootion-candidate:tested
         labels: ${{ steps.meta.outputs.labels }}
         build-args: VERSION=${{ steps.identity-input.outputs.version }}
+        # Refresh the mutable vendor package installation even with a warm build cache.
+        no-cache-filters: runtime
         cache-from: type=gha
         cache-to: ${{ inputs.cache-write == 'true' && 'type=gha,mode=max' || '' }}
     - name: Reuse the existing attested image without building
@@ -77,12 +83,14 @@ runs:
       env:
         DIGEST: ${{ inputs.reuse-digest }}
         CONFIG: ${{ inputs.reuse-config }}
+        PLATFORM: ${{ inputs.reuse-platform }}
       run: |
         set -eu
         [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
         docker pull --platform linux/amd64 "ghcr.io/borotj/nootion@$DIGEST"
         docker tag "ghcr.io/borotj/nootion@$DIGEST" nootion-candidate:tested
-        test "$(docker image inspect --format '{{.Id}}' nootion-candidate:tested)" = "$CONFIG"
+        local_id="$(docker image inspect --format '{{.Id}}' nootion-candidate:tested)"
+        test "$local_id" = "$CONFIG" || test "$local_id" = "$DIGEST" || test "$local_id" = "$PLATFORM"
     - name: Bind local image identity
       id: identity
       shell: bash

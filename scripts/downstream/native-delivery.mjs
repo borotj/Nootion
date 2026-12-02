@@ -5,7 +5,7 @@ import {createHash} from 'node:crypto';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {inspectManifest} from './registry-manifest.mjs';
+import {inspectManifest,requireLocalIdentity} from './registry-manifest.mjs';
 const repo='borotj/Nootion', image='ghcr.io/borotj/nootion', workflow='.github/workflows/ci.yml';
 const sha=/^[a-f0-9]{40}$/, digest=/^sha256:[a-f0-9]{64}$/;
 const need=(v,m)=>{if(!v)throw Error(m);};
@@ -122,7 +122,7 @@ async function channelState(source){
 }
 const output=values=>appendFileSync(process.env.GITHUB_OUTPUT,Object.entries(values).map(([k,v])=>k+'='+v+'\n').join(''));
 async function main(){
-  const [command,source,expectedDigest,expectedConfig]=process.argv.slice(2);
+  const [command,source,expectedDigest,expectedConfig,expectedLocal]=process.argv.slice(2);
   checkHead(source);
   if(command==='plan'){
     const owner=process.env.OWNER;
@@ -132,10 +132,11 @@ async function main(){
       actor:process.env.GITHUB_ACTOR,trigger:process.env.TRIGGERING_ACTOR,owner,protectedRef:process.env.PROTECTED_REF==='true',
       transition:transition(source),channel,exact});
     if(mode==='reuse')await verifyProvenance(exact);
-    output({mode,digest:exact?.digest||'',config:exact?.config||'',channel:channel?.digest||''});
+    output({mode,digest:exact?.digest||'',config:exact?.config||'',platform:exact?.platform_digest||'',channel:channel?.digest||''});
   }else if(command==='verify'){
     const exact=await inspectManifest('develop-'+source);
     need(exact?.digest===expectedDigest&&exact.config===expectedConfig,'Published image identity differs from tested image');
+    requireLocalIdentity(expectedLocal,exact);
     const provenance=await verifyProvenance(exact);
     output({digest:exact.digest,config:exact.config,run:provenance.run,attempt:provenance.attempt});
     console.log(JSON.stringify({...exact,...provenance}));
@@ -148,7 +149,8 @@ async function main(){
       exec('gh',['run','download',proof.run,'--repo',repo,'--name','image-security-'+proof.attempt,'--dir',dir]);
       const previous=JSON.parse(readFileSync(join(dir,'normalized.json'),'utf8'));
       const current=JSON.parse(readFileSync('security-evidence/normalized.json','utf8'));
-      need(previous.source_sha===channel.source&&previous.image_id===channel.config&&
+      requireLocalIdentity(previous.image_id,channel);
+      need(previous.source_sha===channel.source&&
         /^[a-f0-9]{64}$/.test(previous.runtime_sha256)&&current.runtime_sha256===previous.runtime_sha256,
         'Scheduled runtime drift or missing native evidence; review required');
       const policy=JSON.parse(readFileSync('docs/downstream/security-review.json','utf8'));

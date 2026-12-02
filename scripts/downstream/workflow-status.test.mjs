@@ -51,3 +51,10 @@ test('main remains strict and the historical archive qualification is develop-tr
   assert.match(job('container'),/git show "\$BASE:scripts\/downstream\/direct-archive.py"/);
   assert.match(job('delivery'),/test "\$MODE" = native/);
 });
+
+test('native identity distinguishes tested local image from registry config and actual pushed root',()=>{
+  assert.match(job('delivery'),/EXPECTED_LOCAL_ID:/);
+  assert.match(job('delivery'),/PUSH_DIGEST:/);
+  assert.match(job('verify'),/\.Metadata\.ImageID security-evidence\/trivy\.json\)" = "\$LOCAL_ID"/);
+  assert.match(composite,/no-cache-filters: runtime/);
+});
