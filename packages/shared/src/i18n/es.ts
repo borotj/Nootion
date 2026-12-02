@@ -1380,7 +1380,7 @@ export const es: Catalogue = {
   "mentions.someone": "Alguien",
   "notion.again": "Importar de nuevo",
   "notion.againHelp":
-    "Las páginas ya importadas se actualizan si cambiaron en Notion: su contenido se reemplaza, incluidas las ediciones hechas en Nootion. Las demás se quedan como están.",
+    "Se importan los objetos nuevos. Los datos existentes solo se actualizan cuando se puede verificar que es seguro; se conservan los conflictos.",
   "notion.changeToken": "Usar otro secreto",
   "notion.confirmForget": "¿Olvidar el secreto de Notion de este espacio? Lo importado se queda.",
   "notion.connected": "Hay un secreto de Notion guardado para este espacio.",
@@ -1415,6 +1415,7 @@ export const es: Catalogue = {
   "notion.note.columns": "Las columnas se colocan una debajo de otra",
   "notion.note.cover": "Portadas que no se pudieron copiar",
   "notion.note.externalFile": "Archivos enlazados desde otro sitio, omitidos de las columnas de archivos",
+  "notion.note.conflict": "Conflictos de importación: se conserva el estado local",
   "notion.note.fileMissing": "Archivos que no se pudieron descargar",
   "notion.note.icon": "Iconos de imagen que no se pudieron copiar",
   "notion.note.pageNotShared": "Enlaces a páginas que la integración no puede ver",
@@ -1437,7 +1438,7 @@ export const es: Catalogue = {
   "notion.phase.rows": "Rellenando las filas…",
   "notion.refresh": "Importar de nuevo también las páginas que no cambiaron en Notion",
   "notion.refreshHelp":
-    "Su contenido también se reemplaza: úsalo para obtener lo que una versión más reciente de Nootion importa mejor (columnas, portadas, iconos…).",
+    "Volver a examinar los datos importados sin sobrescribir cambios locales. Se conservan el contenido colaborativo existente y los estados históricos desconocidos; se notifican los conflictos.",
   "notion.running": "Importación en curso. Puedes salir de esta página, continúa sola.",
   "notion.space": "En el espacio",
   "notion.start": "Importar",

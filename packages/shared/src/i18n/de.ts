@@ -1384,7 +1384,7 @@ export const de: Catalogue = {
   "mentions.someone": "Jemand",
   "notion.again": "Erneut importieren",
   "notion.againHelp":
-    "Bereits importierte Seiten werden aktualisiert, wenn sie sich in Notion geändert haben: Ihr Inhalt wird dann ersetzt, auch in Nootion vorgenommene Änderungen. Die anderen bleiben, wie sie sind.",
+    "Neue Objekte werden importiert. Bestehende Daten werden nur bei sicher nachgewiesenem lokalem Ausgangszustand aktualisiert; Konflikte bleiben erhalten.",
   "notion.changeToken": "Anderes Secret verwenden",
   "notion.confirmForget": "Das Notion-Secret dieses Bereichs vergessen? Was importiert wurde, bleibt.",
   "notion.connected": "Für diesen Bereich ist ein Notion-Secret gespeichert.",
@@ -1419,6 +1419,7 @@ export const de: Catalogue = {
   "notion.note.columns": "Spalten werden untereinander gesetzt",
   "notion.note.cover": "Titelbilder, die nicht kopiert werden konnten",
   "notion.note.externalFile": "Von einer anderen Website verlinkte Dateien, aus Dateispalten ausgelassen",
+  "notion.note.conflict": "Importkonflikte: lokaler Zustand bleibt erhalten",
   "notion.note.fileMissing": "Dateien, die nicht heruntergeladen werden konnten",
   "notion.note.icon": "Bildsymbole, die nicht kopiert werden konnten",
   "notion.note.pageNotShared": "Links auf Seiten, die die Integration nicht sieht",
@@ -1441,7 +1442,7 @@ export const de: Catalogue = {
   "notion.phase.rows": "Zeilen werden gefüllt…",
   "notion.refresh": "Auch die Seiten erneut importieren, die sich in Notion nicht geändert haben",
   "notion.refreshHelp":
-    "Ihr Inhalt wird ebenfalls ersetzt: Nutze das, um zu bekommen, was eine neuere Version von Nootion besser importiert (Spalten, Titelbilder, Symbole…).",
+    "Importierte Daten erneut prüfen, ohne lokale Änderungen zu überschreiben. Bestehende kollaborative Inhalte und unbekannte historische Ausgangszustände bleiben erhalten; Konflikte werden gemeldet.",
   "notion.running": "Import läuft. Du kannst diese Seite verlassen, er läuft weiter.",
   "notion.space": "In den Bereich",
   "notion.start": "Importieren",

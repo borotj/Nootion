@@ -423,10 +423,10 @@ describe("additive bulk receipt migration", () => {
     dirs.push(dir);
     const legacy = path.join(dir, "legacy-migrations");
     const migrations = fileURLToPath(new URL("../migrations", import.meta.url));
-    fs.cpSync(migrations, legacy, { recursive: true, filter: source => !/^005[12]_/.test(path.basename(source)) });
+    fs.cpSync(migrations, legacy, { recursive: true, filter: source => !/^\d{4}_/.test(path.basename(source)) || Number(path.basename(source).slice(0, 4)) < 51 });
     const journalPath = path.join(legacy, "meta", "_journal.json");
     const journal = JSON.parse(fs.readFileSync(journalPath, "utf8"));
-    journal.entries = journal.entries.filter((entry: { tag: string }) => !/^005[12]_/.test(entry.tag));
+    journal.entries = journal.entries.slice(0, journal.entries.findIndex((entry: { tag: string }) => entry.tag.startsWith("0051_")));
     fs.writeFileSync(journalPath, JSON.stringify(journal));
     const filename = path.join(dir, "data.sqlite");
     const oldEnv = process.env.MIGRATIONS_DIR;
@@ -448,10 +448,10 @@ describe("additive bulk receipt migration", () => {
     previous.$client.close();
     apps.pop();
     const preV2 = path.join(dir, "pre-v2-migrations");
-    fs.cpSync(migrations, preV2, { recursive: true, filter: source => !path.basename(source).startsWith("0052_") });
+    fs.cpSync(migrations, preV2, { recursive: true, filter: source => !/^\d{4}_/.test(path.basename(source)) || Number(path.basename(source).slice(0, 4)) < 52 });
     const preJournal = path.join(preV2, "meta", "_journal.json");
     const preMetadata = JSON.parse(fs.readFileSync(preJournal, "utf8"));
-    preMetadata.entries = preMetadata.entries.filter((entry: { tag: string }) => !entry.tag.startsWith("0052_"));
+    preMetadata.entries = preMetadata.entries.slice(0, preMetadata.entries.findIndex((entry: { tag: string }) => entry.tag.startsWith("0052_")));
     fs.writeFileSync(preJournal, JSON.stringify(preMetadata));
     process.env.MIGRATIONS_DIR = preV2;
     let preDb: ReturnType<typeof openDb>;

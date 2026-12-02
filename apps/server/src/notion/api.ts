@@ -218,13 +218,19 @@ export class NotionClient {
   private async all<T>(method: "GET" | "POST", path: string, body: Record<string, unknown> = {}): Promise<T[]> {
     const out: T[] = [];
     let cursor: string | null = null;
+    const seen = new Set<string>();
     do {
       const page: ListResponse<T> =
         method === "GET"
           ? await this.request("GET", `${path}${path.includes("?") ? "&" : "?"}page_size=100${cursor ? `&start_cursor=${encodeURIComponent(cursor)}` : ""}`)
           : await this.request("POST", path, { ...body, page_size: 100, ...(cursor ? { start_cursor: cursor } : {}) });
+      if (!Array.isArray(page.results) || typeof page.has_more !== "boolean" ||
+          (page.has_more ? typeof page.next_cursor !== "string" || !page.next_cursor || seen.has(page.next_cursor) : page.next_cursor !== null)) {
+        throw new NotionError(502, "incomplete_list", "Incomplete or cyclic Notion list");
+      }
       out.push(...page.results);
       cursor = page.has_more ? page.next_cursor : null;
+      if (cursor) seen.add(cursor);
     } while (cursor);
     return out;
   }
@@ -264,15 +270,28 @@ export class NotionClient {
   }
 
   /** Downloads a file (Notion's own file addresses expire after an hour). */
-  async download(url: string, maxBytes: number): Promise<{ data: Buffer; type: string } | null> {
+  async download(url: string, maxBytes: number, allowed: (url: URL) => boolean): Promise<{ data: Buffer; type: string } | null> {
     try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(120_000) });
-      if (!res.ok || !res.body) return null;
-      const length = Number(res.headers.get("content-length"));
-      if (length > maxBytes) return null;
-      const data = Buffer.from(await res.arrayBuffer());
-      if (data.length > maxBytes) return null;
-      return { data, type: (res.headers.get("content-type") ?? "application/octet-stream").split(";")[0]!.trim() };
+      let target = new URL(url);
+      const signal = AbortSignal.timeout(120_000);
+      for (let redirects = 0; redirects <= 5; redirects++) {
+        if (!allowed(target)) return null;
+        const res = await fetch(target, { signal, redirect: "manual" });
+        if ([301, 302, 303, 307, 308].includes(res.status)) {
+          const location = res.headers.get("location");
+          await res.body?.cancel();
+          if (!location) return null;
+          target = new URL(location, target);
+          continue;
+        }
+        if (!res.ok || !res.body) return null;
+        const length = Number(res.headers.get("content-length"));
+        if (length > maxBytes) return null;
+        const data = Buffer.from(await res.arrayBuffer());
+        if (data.length > maxBytes) return null;
+        return { data, type: (res.headers.get("content-type") ?? "application/octet-stream").split(";")[0]!.trim() };
+      }
+      return null;
     } catch {
       return null;
     }

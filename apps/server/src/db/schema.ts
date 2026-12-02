@@ -1,6 +1,8 @@
 import { sql } from "drizzle-orm";
 import { blob, index, type AnySQLiteColumn, integer, primaryKey, sqliteTable, sqliteView, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
+import type { ImportPageProvenance, ImportUnitState } from "../notion/provenance.js";
+
 const createdAt = () =>
   integer("created_at", { mode: "timestamp_ms" })
     .notNull()
@@ -445,7 +447,7 @@ export const notionConnections = sqliteTable("notion_connections", {
   lastImportAt: integer("last_import_at", { mode: "timestamp_ms" }),
 });
 
-/** Which Nootion page each imported Notion page, database or row became: a new import updates them. */
+/** Imported identities outlive deletion of their local target. Null provenance is an unknown legacy baseline. */
 export const notionLinks = sqliteTable(
   "notion_links",
   {
@@ -453,11 +455,11 @@ export const notionLinks = sqliteTable(
       .notNull()
       .references(() => workspaces.id, { onDelete: "cascade" }),
     notionId: text("notion_id").notNull(),
-    pageId: text("page_id")
-      .notNull()
-      .references(() => pages.id, { onDelete: "cascade" }),
-    // Notion's last_edited_time when it was imported: unchanged pages are skipped next time.
+    // Deliberately no target foreign key: a deleted page must not be imported again.
+    pageId: text("page_id").notNull(),
+    // Historical source revision only. New imports commit provenance per unit.
     notionEditedAt: text("notion_edited_at"),
+    provenance: text("provenance", { mode: "json" }).$type<ImportPageProvenance>(),
   },
   (t) => [primaryKey({ columns: [t.workspaceId, t.notionId] }), index("notion_links_page_idx").on(t.pageId)],
 );
@@ -466,13 +468,13 @@ export const notionLinks = sqliteTable(
 export const notionPropertyLinks = sqliteTable(
   "notion_property_links",
   {
-    propertyId: text("property_id")
-      .primaryKey()
-      .references(() => databaseProperties.id, { onDelete: "cascade" }),
+    // Retain a deleted property's identity while its owning database still exists.
+    propertyId: text("property_id").primaryKey(),
     databaseId: text("database_id")
       .notNull()
       .references(() => pages.id, { onDelete: "cascade" }),
     notionPropertyId: text("notion_property_id").notNull(),
+    provenance: text("provenance", { mode: "json" }).$type<ImportUnitState>(),
   },
   (t) => [uniqueIndex("notion_property_links_unique").on(t.databaseId, t.notionPropertyId)],
 );
