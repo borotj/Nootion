@@ -22,10 +22,9 @@ export function identityStop(code: string | undefined): string | undefined {
     case "operation_identity_retired":
     case "invalid_operation_identity": return "previous_identity_refused";
     case "bulk_admission_closed": return "admission_closed";
-    case "recovery_hold": return "recovery_hold";
   }
 }
-export const nonRetryableTail = (code: string) => ["previous_identity_refused", "admission_closed", "recovery_hold"].includes(code);
+export const nonRetryableTail = (code: string) => ["previous_identity_refused", "admission_closed"].includes(code);
 export const revision = z.string().regex(/^[a-f0-9]{64}$/);
 export const conflictPolicy = z.enum(["require_revision", "unconditional_patch"]);
 export const bulkValues = z.record(z.string().min(1).max(200), z.unknown());

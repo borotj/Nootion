@@ -74,6 +74,7 @@ import { fromAutomation, rowSnapshot } from "../automations.js";
 import { assertUnlocked } from "../locks.js";
 import { checkRoleLinks, keepOneParent, roleTwin, setStructure, shiftDependents } from "../subitems.js";
 import { recordActivity } from "../api-tokens.js";
+import { receiptContract } from "../bulk-lifecycle.js";
 import { bulkOperation, bulkValues, itemLimitError, issuanceRequest, operationId as operationIdentity, normalizeOperationId, type BulkOperation, type BulkResult } from "../bulk-row-contract.js";
 import { completeReceipt, digest, findReceipt, markConflict, markCore, priorResult, reserveReceipt, rowRevision, type ReceiptKey } from "../bulk-row-receipts.js";
 
@@ -258,7 +259,7 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
       .filter((d) => canRead(d.id));
     if (req.query.includeBulkContract === "true") {
       reply.header("Cache-Control", "no-store");
-      return { databases: list, bulkContract: lifecycle().contract() };
+      return { databases: list, bulkContract: app.bulkLifecycle?.contract() ?? receiptContract("closed") };
     }
     return { databases: list };
   });

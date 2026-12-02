@@ -253,9 +253,9 @@ Fresh `GET /api/databases?includeBulkContract=true` returns the authorized list 
 The capacity endpoint exposes only caller/database counts and advisory available, not instance occupation. Native **administrative session only**, not API/OAuth tokens or MCP:
 - `GET /api/admin/bulk-receipts`: aggregate counts.
 - `POST /api/admin/bulk-receipts/compact`: confirm:true, at most one audited 250-row batch when explicitly enabled.
-- `POST /api/admin/bulk-receipts/close-unknown`: exact user/database/operation reference, reason (outcome_unverifiable or partial_effects_reconciled), bounded evidenceRef, acknowledgeUnknownEffects:true, priorExecutorStopped:true; requires current native editor access to relevant evidence and prior stopped boot. No automatic closure, row mutation or external effect.
+- `POST /api/admin/bulk-receipts/close-unknown`: exact user/database/operation reference, reason (outcome_unverifiable or partial_effects_reconciled), acknowledgeUnknownEffects:true, priorExecutorStopped:true; requires current native editor access and a prior stopped boot. No automatic closure, row mutation or external effect.
 
-Additive migrations 0051/0052 preserve legacy receipts. New absent UUIDs are irreversibly refused after transition. See [receipt lifecycle](downstream/RECEIPT-LIFECYCLE.md) for capacity, retention, unknown closure, launch/recovery, backup and rollback restrictions. No operation authority follows from documentation.
+Additive migrations 0051/0052 preserve legacy receipts. New absent UUIDs are irreversibly refused after transition. See [receipt lifecycle](downstream/RECEIPT-LIFECYCLE.md) for capacity, retention, unknown closure, native deployment and recovery limits. No operation authority follows from documentation.
 
 ## Files
 

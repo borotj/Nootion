@@ -78,7 +78,9 @@ export function priorResult(receipt: Receipt, expectedDigest: string, visibleRow
   if (receipt.phase === "conflict") return { status: "conflict", code: "stale_revision" };
   if (receipt.phase === "committed") {
     if (!visibleRow) throw notFound();
-    return { status: "replayed", rowId: receipt.rowId, historicalRevision: receipt.historicalRevision! };
+    // A receipt fault must not turn an incomplete historical result into a confirmed replay.
+    if (!receipt.historicalRevision) return { status: "indeterminate", code: "operation_incomplete", rowId: receipt.rowId, retryable: false };
+    return { status: "replayed", rowId: receipt.rowId, historicalRevision: receipt.historicalRevision };
   }
   if (receipt.phase === "closed_unknown") return { status: "indeterminate", code: "operation_reconciled_unknown", retryable: false, ...(visibleRow ? { rowId: receipt.rowId } : {}) };
   return { status: "indeterminate", code: "operation_incomplete", ...(visibleRow ? { rowId: receipt.rowId } : {}) };

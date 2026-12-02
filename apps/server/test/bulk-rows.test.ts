@@ -506,7 +506,7 @@ describe("additive bulk receipt migration", () => {
     const restoredClient = await connect(await restored.listen({ port: 0, host: "127.0.0.1" }), issued.token);
     const restoredAdmin = new Client(restored);
     restoredAdmin.cookie = admin.cookie;
-    const closure = { userId: legacyRow.created_by, databaseId: database.id, operationId: pendingIdentity, reason: "outcome_unverifiable", evidenceRef: "synthetic-stopped-boot", acknowledgeUnknownEffects: true, priorExecutorStopped: true };
+    const closure = { userId: legacyRow.created_by, databaseId: database.id, operationId: pendingIdentity, reason: "outcome_unverifiable", acknowledgeUnknownEffects: true, priorExecutorStopped: true };
     expect((await restoredAdmin.post("/api/admin/bulk-receipts/close-unknown", closure)).statusCode).toBe(200);
     expect((await restoredAdmin.post("/api/admin/bulk-receipts/close-unknown", closure)).statusCode).toBe(409);
     expect((await invoke(restoredClient, "add_database_rows", pendingArgs)).results[0]).toMatchObject({ status: "indeterminate", code: "operation_reconciled_unknown", retryable: false });

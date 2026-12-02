@@ -30,6 +30,9 @@ They go to:
 
 "Back up now" tries the destination at once; the page shows the next run and how the last one went.
 
+
+Downstream bulk receipts use the normal database migrations and server startup. Existing Docker installations update by replacing the verified image and restarting with their current configuration; no receipt-specific file, mount or environment variable is required. See [receipt lifecycle](downstream/RECEIPT-LIFECYCLE.md) for bulk-client compatibility and recovery limits.
+
 ## Environment variables
 
 | Variable | Required | Description |

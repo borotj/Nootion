@@ -101,23 +101,86 @@ runs:
         test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' nootion-candidate:tested)" = linux/amd64
         test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' nootion-candidate:tested)" = "$SOURCE"
         echo "image_id=$(docker image inspect --format '{{.Id}}' nootion-candidate:tested)" >> "$GITHUB_OUTPUT"
-    - name: Smoke test
+    - name: Smoke test default startup, migration and restart
       shell: bash
       run: |
         set -eu
-        trap 'docker rm -f nootion-smoke >/dev/null 2>&1 || true' EXIT
-        docker run -d --name nootion-smoke -p 127.0.0.1::3000 \
-          -e APP_SECRET="$(openssl rand -hex 32)" -e APP_URL=http://localhost:3000 \
-          -e DEMO_PAGE=false -e UPDATE_CHECK=false \
-          -e NOOTION_RECEIPT_LAUNCH_STATE=/tmp/nootion-receipt-launch.json nootion-candidate:tested \
-          /bin/sh -ec 'printf "%s\n" "{\"contractVersion\":2,\"mode\":\"normal\",\"evidenceRef\":\"synthetic-ci\",\"maintenanceAllowed\":false}" > /tmp/nootion-receipt-launch.json; exec node dist/index.js'
-        port="$(docker port nootion-smoke 3000/tcp | cut -d: -f2)"
-        for attempt in $(seq 1 60); do
-          if curl --fail --silent --max-time 3 "http://127.0.0.1:$port/api/health" >/dev/null; then exit 0; fi
-          sleep 2
-        done
-        echo "Container health endpoint did not become ready"
-        exit 1
+        trap 'docker rm -fv nootion-smoke >/dev/null 2>&1 || true; docker volume rm nootion-smoke-data >/dev/null 2>&1 || true' EXIT
+        secret="$(openssl rand -hex 32)"
+        ready() {
+          port="$(docker port nootion-smoke 3000/tcp | cut -d: -f2)"
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent --max-time 3 "http://127.0.0.1:$port/api/health" >/dev/null; then return 0; fi
+            if [ "$(docker inspect --format '{{.State.Running}}' nootion-smoke)" != true ]; then break; fi
+            sleep 1
+          done
+          docker logs nootion-smoke
+          return 1
+        }
+        start() {
+          docker run -d --name nootion-smoke -p 127.0.0.1::3000 \
+            -e APP_SECRET="$secret" -e APP_URL=http://localhost:3000 \
+            -e DEMO_PAGE=false -e UPDATE_CHECK=false "$@" nootion-candidate:tested
+          ready
+        }
+        # Use the actual ENTRYPOINT and CMD for all service launches.
+        start
+        docker exec nootion-smoke node -e 'const db = new (require("better-sqlite3"))("/data/nootion.db", {readonly:true}); require("node:assert/strict").ok(db.prepare("select policy_version from bulk_receipt_state").pluck().get() >= 1)'
+        docker stop -t 10 nootion-smoke
+        test "$(docker inspect --format '{{.State.ExitCode}}' nootion-smoke)" = 0
+        docker rm -v nootion-smoke
+
+        # Prepare a disposable, genuinely pre-0052 database using the native migrator.
+        # This command only seeds the existing data volume; it is not the service entrypoint.
+        docker run --rm -i --network none --mount type=volume,source=nootion-smoke-data,target=/data \
+          --entrypoint node nootion-candidate:tested - <<'JS'
+        const fs = require("node:fs");
+        const assert = require("node:assert/strict");
+        const Database = require("better-sqlite3");
+        const { drizzle } = require("drizzle-orm/better-sqlite3");
+        const { migrate } = require("drizzle-orm/better-sqlite3/migrator");
+        fs.cpSync("/app/migrations", "/tmp/legacy-migrations", {recursive:true});
+        const journal = "/tmp/legacy-migrations/meta/_journal.json";
+        const entries = JSON.parse(fs.readFileSync(journal, "utf8"));
+        const cutoff = entries.entries.findIndex(e => e.tag.startsWith("0052_"));
+        assert.ok(cutoff > 0);
+        entries.entries = entries.entries.slice(0, cutoff);
+        fs.writeFileSync(journal, JSON.stringify(entries));
+        const db = new Database("/data/nootion.db");
+        migrate(drizzle(db), {migrationsFolder:"/tmp/legacy-migrations"});
+        assert.equal(db.prepare("select name from sqlite_master where name='bulk_receipt_state'").get(), undefined);
+        const insert = db.prepare("insert into bulk_row_receipts (user_id,database_id,operation_id,kind,row_id,digest,phase,historical_revision) values (?,?,?,?,?,?,?,?)");
+        insert.run("synthetic","synthetic-db","00000000-0000-0000-0000-000000000001","create","row-a","synthetic","committed","a".repeat(64));
+        insert.run("synthetic","synthetic-db","00000000-0000-0000-0000-000000000002","create","row-b","synthetic","reserved",null);
+        db.close();
+        JS
+        start --mount type=volume,source=nootion-smoke-data,target=/data
+        receipts() {
+          docker exec nootion-smoke node -e '
+            const assert = require("node:assert/strict");
+            const db = new (require("better-sqlite3"))("/data/nootion.db", {readonly:true});
+            const state = db.prepare("select policy_version from bulk_receipt_state").pluck().get();
+            assert.ok(state >= 1);
+            const rows = db.prepare("select phase, deadline, resolved_at, historical_revision from bulk_row_receipts order by operation_id").all();
+            assert.equal(rows.length, 2);
+            assert.equal(rows[0].phase, "committed");
+            assert.ok(rows[0].deadline - rows[0].resolved_at >= 90 * 86400000);
+            assert.equal(rows[0].historical_revision, "a".repeat(64));
+            assert.deepEqual(rows[1], {phase:"reserved",deadline:null,resolved_at:null,historical_revision:null});
+            console.log(JSON.stringify(rows));
+          '
+        }
+        before="$(receipts)"
+        docker stop -t 10 nootion-smoke
+        test "$(docker inspect --format '{{.State.ExitCode}}' nootion-smoke)" = 0
+        docker start nootion-smoke
+        ready
+        test "$(receipts)" = "$before"
+        docker kill nootion-smoke
+        docker start nootion-smoke
+        ready
+        test "$(receipts)" = "$before"
+        echo "Default image startup, native 0052 migration, receipt persistence, graceful and abrupt restart passed."
     - name: Verify runtime PDF and OCR tools
       shell: bash
       run: |

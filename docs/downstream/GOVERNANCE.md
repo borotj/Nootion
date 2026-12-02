@@ -16,9 +16,9 @@ The maintainers own this independent fork, not consumer deployments. #1 owns seq
 
 ## Changes and review
 
-Follow [AGENTS.md](../../AGENTS.md). Use one issue and a short-lived feature/<slug>, fix/<slug>, sync/upstream-<version>, release/<version> or hotfix/<slug> branch. Match native style; use Conventional Commits and English. Define behavioral acceptance and proportionate tests; review the complete exact diff and CI. Preserve merge history, protected branches and explicit owner authorization; green CI alone is not approval. Follow the release and security policies for activation, risk acceptance and publication. Close issues only when their acceptance criteria are met.
+Follow [AGENTS.md](../../AGENTS.md): one owning issue, proportionate design and tests, short-lived branch, one coherent PR, exact-revision CI and independent review. Preserve merge history and protected branches. The owner authorizes the reviewed merge; passing CI alone is not approval. Ordinary delivery then follows the native release policy. Escalate only material scope/risk changes or required decisions. Close issues only on demonstrated acceptance.
 
-Use the native GitHub issue/PR templates. Issues describe the objective, scope and acceptance; PRs link the issue, summarize the diff, validation and impact. Record decisions, actionable findings and exact evidence links, not work journals, handoff transcripts or duplicated analyses. Prefer native reviews. Preserve required approvals and existing historical evidence. Keep current docs concise; ADRs record durable architecture decisions only.
+Human-first GitHub. Use existing issue/PR templates and native reviews. Keep issue and PR descriptions current: objective, scope, decisions, changes, acceptance and exact evidence. Replace superseded text rather than accumulate progress comments, organizational exchanges or approval transcripts. Preserve genuine approvals, reviews, technical evidence and immutable history. Documentation describes current behavior, with one authority per contract; ADRs record durable decisions only.
 
 ## CI budget (#60)
 

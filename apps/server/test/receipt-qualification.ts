@@ -8,11 +8,10 @@ import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import Database from "better-sqlite3";
 import { BulkLifecycle, ADMISSION_MS } from "../src/bulk-lifecycle.js";
-import { reserveReceipt, findReceipt, completeReceipt } from "../src/bulk-row-receipts.js";
+import { reserveReceipt, findReceipt } from "../src/bulk-row-receipts.js";
 import { openDb } from "../src/db/index.js";
 import { buildApp } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
-import { acquireReceiptLaunch } from "../src/receipt-launch.js";
 import { setupAdmin } from "./helpers.js";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "nootion-receipt-qualification-"));
@@ -81,136 +80,71 @@ const capacity = async (n: number) => {
     console.log("RECEIPT_CAPACITY " + JSON.stringify({n,seedMs,previewMedianMs:median(previewMs),batchMedianMs:median(batches),batchMaxMs:Math.max(...batches),samples:10,removed:2500,unresolved:n/20,dbBytes:fs.statSync(filename).size,node:process.version,platform:process.platform,arch:process.arch,sqlite:db.$client.prepare("select sqlite_version() as v").get()}));
   } finally { if (db.$client.open) db.$client.close(); }
 };
-const recovery = async () => {
-  const data = path.join(root,"recovery-data");
-  const statePath = path.join(root,"launch.json");
-  const filename = path.join(data,"nootion.db");
-  const lock = statePath+".lock";
-  const binary = path.resolve(import.meta.dirname,"../dist/index.js");
-  const write = (mode:"normal"|"hold") => fs.writeFileSync(statePath,JSON.stringify({contractVersion:2,mode,evidenceRef:"synthetic",maintenanceAllowed:false}));
-  const run = (args:string[]=[],extra:Record<string,string>={}) => spawnSync(process.execPath,[binary,...args],{env:{...env,DATA_DIR:data,NOOTION_RECEIPT_LAUNCH_STATE:statePath,...extra},encoding:"utf8",timeout:15000});
-  assert.notEqual(run().status,0);
-  assert.equal(fs.existsSync(filename),false);
-  write("hold");
-  assert.notEqual(run().status,0);
-  assert.equal(fs.existsSync(filename),false);
-  write("normal");
-  const normalBoot = async (extra: Record<string,string> = {}, verify?: (port: number) => Promise<void>) => {
-  const child = spawn(process.execPath,[binary],{env:{...env,DATA_DIR:data,NOOTION_RECEIPT_LAUNCH_STATE:statePath,...extra},stdio:["ignore","pipe","pipe"]});
-  let output="";
-  try {
-    const port = await new Promise<number>((resolve,reject)=>{
-      const timer=setTimeout(()=>reject(new Error("synthetic normal startup timed out: "+output.slice(-500))),15000);
-      child.stdout.on("data",chunk=>{
-        output+=String(chunk);
-        const match=output.match(/Server listening at http:\/\/127\.0\.0\.1:(\d+)/);
-        if(match){clearTimeout(timer);resolve(Number(match[1]));}
-      });
-      child.stderr.on("data",chunk=>{output+=String(chunk);});
-      child.once("exit",code=>{clearTimeout(timer);reject(new Error("startup exit "+code+": "+output.slice(-500)));});
+const nativeStartup = async () => {
+  const data = path.join(root, "native-data");
+  const binary = path.resolve(import.meta.dirname, "../dist/index.js");
+  // Retired offline commands must never enter normal startup or create the data directory.
+  for (const command of ["--receipt-recovery-check", "--receipt-recovery-prepare", "unsupported"]) {
+    const result = spawnSync(process.execPath, [binary, command], {
+      env: { ...env, DATA_DIR: data }, encoding: "utf8", timeout: 5000, killSignal: "SIGKILL",
     });
-    assert.equal((await fetch("http://127.0.0.1:"+port+"/api/health")).status,200);
-    if (verify) await verify(port);
-  } finally { if(child.exitCode===null){child.kill("SIGTERM"); await once(child,"exit");} }
-  assert.equal(fs.existsSync(lock),false);
-  };
-  await normalBoot({}, async () => { assert.notEqual(run().status,0); });
-  // A failure after migration/preflight keeps the exclusive boundary. No automatic takeover.
-  assert.notEqual(run([], { BULK_RECEIPT_RETENTION_DAYS:"0" }).status,0);
-  assert.equal(fs.existsSync(lock),true);
-  assert.notEqual(run().status,0);
-  fs.rmdirSync(lock); // isolated stopped child; explicit fixture-only cleanup.
-  // Restore an actual earlier SQLite snapshot, with a retained terminal and pending reservation.
-  const snapshot = path.join(root, "recovery-snapshot.db");
-  const scope = { userId: "synthetic", databaseId: "synthetic-db" };
-  const db = openDb(filename);
-  let now = 0;
-  const life = new BulkLifecycle(db, 1, false, () => now);
-  const key = (operationId: string) => ({ ...scope, operationId, kind: "create" as const, rowId: randomUUID(), digest: "synthetic" });
-  const ids = life.issue(scope, [target, target, target]).operationIds;
-  const retained = key(ids[0]!), pending = key(ids[1]!), later = key(ids[2]!);
-  reserveReceipt(db, retained, life); completeReceipt(db, retained, "a".repeat(64), life);
-  reserveReceipt(db, pending, life);
-  const oldDeadline = findReceipt(db, retained)!.deadline!;
-  await db.$client.backup(snapshot);
-  reserveReceipt(db, later, life);
-  life.close(); db.$client.close();
-  write("hold");
-  for (const suffix of ["-wal", "-shm"]) fs.rmSync(filename + suffix, { force: true });
-  fs.copyFileSync(snapshot, filename);
-  const checked=run(["--receipt-recovery-check"]);
-  assert.equal(checked.status,0,checked.stderr);
-  assert.equal(JSON.parse(checked.stdout).integrity,"ok");
-  const prepared=run(["--receipt-recovery-prepare"]);
-  assert.equal(prepared.status,0,prepared.stderr);
-  assert.equal(JSON.parse(prepared.stdout).extended,1);
-  assert.notEqual(run().status,0);
-  const restored = new Database(filename, { readonly: true });
-  try {
-    const row = restored.prepare("select deadline from bulk_row_receipts where operation_id=?").get(retained.operationId) as { deadline: number };
-    assert.ok(row.deadline > oldDeadline);
-    assert.equal(restored.prepare("select phase from bulk_row_receipts where operation_id=?").pluck().get(pending.operationId),"reserved");
-    assert.equal(restored.prepare("select phase from bulk_row_receipts where operation_id=?").get(later.operationId),undefined);
-  } finally { restored.close(); }
-  assert.equal(fs.existsSync(lock),false);
-  write("normal"); // synthetic authorized release, not a production action
-  const launch = acquireReceiptLaunch(data,statePath,"normal");
-  const released = openDb(filename);
-  try {
-    const fresh = new BulkLifecycle(released,90,false,()=>++now);
-    assert.equal(reserveReceipt(released,retained,fresh).fresh,false);
-    assert.throws(()=>reserveReceipt(released,later,fresh),{code:"operation_identity_retired"});
-    assert.equal(findReceipt(released,pending)?.phase,"reserved");
-    fresh.close();
-  } finally { released.$client.close(); launch.release(); }
-  console.log("RECEIPT_RECOVERY "+JSON.stringify({missingAndHeldBeforeDb:true,normalHealth:true,overlapRefused:true,failedStartLockRetained:true,offlineCheck:true,offlinePrepare:true,holdNotReleased:true,actualSnapshotRestore:true,deadlineExtended:true,pendingPreserved:true,explicitReleaseRetiresAbsentOldIdentity:true}));
-
-  // Restore a genuinely pre-0052 database under hold. A later lower config/release record
-  // must not erase the longer floor already approved and prepared offline.
-  const legacyMigrations = path.join(root, "legacy-migrations");
-  const migrations = path.resolve(import.meta.dirname, "../migrations");
-  fs.cpSync(migrations, legacyMigrations, { recursive: true, filter: source => !path.basename(source).startsWith("0052_") });
-  const journalPath = path.join(legacyMigrations, "meta", "_journal.json");
-  const journal = JSON.parse(fs.readFileSync(journalPath, "utf8"));
-  journal.entries = journal.entries.filter((entry: { tag: string }) => !entry.tag.startsWith("0052_"));
-  fs.writeFileSync(journalPath, JSON.stringify(journal));
-  const legacyFile = path.join(root, "legacy-snapshot.db");
-  const oldEnv = process.env.MIGRATIONS_DIR;
-  process.env.MIGRATIONS_DIR = legacyMigrations;
-  let legacy: ReturnType<typeof openDb>;
-  try { legacy = openDb(legacyFile); }
-  finally { if (oldEnv === undefined) delete process.env.MIGRATIONS_DIR; else process.env.MIGRATIONS_DIR = oldEnv; }
-  const legacyIds = [randomUUID(),randomUUID(),randomUUID()];
-  try {
-    assert.equal(legacy.$client.prepare("select name from sqlite_master where name='bulk_receipt_state'").get(),undefined);
-    const insert = legacy.$client.prepare("insert into bulk_row_receipts (user_id,database_id,operation_id,kind,row_id,digest,phase,historical_revision) values (?,?,?,?,?,?,?,?)");
-    for (const [i,phase] of ["committed","conflict","reserved"].entries()) {
-      insert.run(scope.userId,scope.databaseId,legacyIds[i],"create",randomUUID(),"a".repeat(64),phase,phase==="committed"?"b".repeat(64):null);
+    assert.equal(fs.existsSync(data), false, "Unsupported command touched the data directory");
+    assert.ifError(result.error);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Unsupported server command/);
+  }
+  console.log("RECEIPT_UNSUPPORTED_ARGUMENTS " + JSON.stringify({ retiredCommandsRefused: true, unknownArgumentRefused: true, dataDirectoryUntouched: true }));
+  const desktopToken = randomUUID() + randomUUID();
+  const boot = async (desktop: boolean, crash: boolean, verify: (url: string) => Promise<void>) => {
+    const child = spawn(process.execPath, [binary], {
+      env: { ...env, DATA_DIR: data, ...(desktop ? {
+        NOOTION_DESKTOP_TOKEN: desktopToken, NOOTION_DESKTOP_USER: "Synthetic local user",
+        NOOTION_DESKTOP_PARENT_PID: String(process.pid),
+      } : {}) },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const exited = once(child, "exit");
+    let output = "";
+    try {
+      const url = await new Promise<string>((resolve, reject) => {
+        const timeout = setTimeout(() => reject(new Error("Native startup timed out: " + output.slice(-500))), 15000);
+        child.stdout.on("data", chunk => {
+          output += String(chunk);
+          const match = output.match(/Server listening at (http:\/\/127\.0\.0\.1:\d+)/);
+          if (match) { clearTimeout(timeout); resolve(match[1]!); }
+        });
+        child.stderr.on("data", chunk => { output += String(chunk); });
+        child.once("exit", code => { clearTimeout(timeout); reject(new Error("Startup exit " + code + ": " + output.slice(-500))); });
+      });
+      const health = await fetch(url + "/api/health");
+      assert.equal(health.status, 200);
+      if (desktop) assert.equal((await health.json()).desktop, true);
+      await verify(url);
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) child.kill(crash ? "SIGKILL" : "SIGTERM");
+      const [code, signal] = await exited;
+      assert.equal(crash ? signal : code, crash ? "SIGKILL" : 0);
     }
-  } finally { legacy.$client.close(); }
-  const floor = 120 * ADMISSION_MS;
-  fs.writeFileSync(statePath,JSON.stringify({contractVersion:2,mode:"hold",evidenceRef:"synthetic-legacy-restore",maintenanceAllowed:false,retentionFloorMs:floor}));
-  for (const suffix of ["-wal", "-shm"]) fs.rmSync(filename + suffix, { force: true });
-  fs.copyFileSync(legacyFile,filename);
-  const legacyPrepared = run(["--receipt-recovery-prepare"], { BULK_RECEIPT_RETENTION_DAYS:"90" });
-  assert.equal(legacyPrepared.status,0,legacyPrepared.stderr);
-  assert.deepEqual(JSON.parse(legacyPrepared.stdout),{extended:2,legacyInitializationPending:true});
-  // Repeated preparation with a shorter interval must be monotone as well.
-  write("hold");
-  const repeated = run(["--receipt-recovery-prepare"], { BULK_RECEIPT_RETENTION_DAYS:"10" });
-  assert.equal(repeated.status,0,repeated.stderr);
-  assert.deepEqual(JSON.parse(repeated.stdout),{extended:0,legacyInitializationPending:true});
-  write("normal");
-  await normalBoot({ BULK_RECEIPT_RETENTION_DAYS:"1" });
-  const legacyRestored = new Database(filename, { readonly: true });
-  try {
-    const row = legacyRestored.prepare("select phase,deadline,resolved_at,policy_version from bulk_row_receipts where operation_id=?");
-    assert.deepEqual(row.get(legacyIds[0]),{phase:"committed",deadline:floor,resolved_at:0,policy_version:1});
-    assert.deepEqual(row.get(legacyIds[1]),{phase:"conflict",deadline:floor,resolved_at:0,policy_version:1});
-    assert.deepEqual(row.get(legacyIds[2]),{phase:"reserved",deadline:null,resolved_at:null,policy_version:null});
-    assert.equal(legacyRestored.prepare("select retention_days from bulk_receipt_state where id=1").pluck().get(),1);
-  } finally { legacyRestored.close(); }
-  console.log("RECEIPT_LEGACY_FLOOR "+JSON.stringify({preV2Snapshot:true,preparedFloorDays:120,firstBootRetentionDays:1,repeatedPreparationPreservesFloor:true,terminalDeadlinesPreserved:true,pendingUnchanged:true}));
+  };
+  // Existing data is opened by the native desktop process with its ordinary ticket/session flow.
+  await boot(false, false, async () => {});
+  let firstUser: string | undefined;
+  const signIn = async (url: string) => {
+    const ticket = await fetch(url + "/api/desktop/ticket", { method: "POST", headers: { "x-nootion-desktop-token": desktopToken } });
+    assert.equal(ticket.status, 200);
+    const session = await fetch(url + "/api/desktop/session?ticket=" + (await ticket.json()).ticket, { redirect: "manual" });
+    assert.equal(session.status, 302);
+    const cookie = session.headers.getSetCookie().find(value => value.startsWith("nootion_session="))?.split(";")[0];
+    assert.ok(cookie);
+    const me = await fetch(url + "/api/auth/me", { headers: { cookie } });
+    assert.equal(me.status, 200);
+    const user = (await me.json()).user.id;
+    if (firstUser === undefined) firstUser = user;
+    else assert.equal(user, firstUser);
+  };
+  await boot(true, true, signIn);
+  await boot(true, false, signIn);
+  console.log("RECEIPT_NATIVE_STARTUP " + JSON.stringify({ local:true, desktopSession:true, abruptRestart:true, persistedAccount:true }));
 };
-try { await capacity(10000); await capacity(100000); await recovery(); }
+try { await capacity(10000); await capacity(100000); await nativeStartup(); }
 finally { fs.rmSync(root,{recursive:true,force:true}); }

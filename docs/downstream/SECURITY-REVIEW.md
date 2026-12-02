@@ -1,6 +1,6 @@
 # Container security review
 
-Owner: #2. The native policy in [security-review.json](security-review.json) applies only after the [authorized transition](RELEASE.md#transition-and-retry), to restricted test candidates. No general/stable clearance.
+Owner: #2. The active [security-review.json](security-review.json) applies to restricted test candidates under [native delivery](RELEASE.md). No general/stable clearance.
 
 ## Policy
 
@@ -23,6 +23,6 @@ Apply one policy to complete pnpm production audit and Trivy image reports; no s
 | System SQLite 3.53.4-r0 | CVE-2026-119371–119379 and 119591 fixed upstream in 3.54.0; embedded SQLite 3.54.1 meets threshold. System backports/reachability not established. No untrusted SQLite imports, SQL or database recovery; trusted inputs only. |
 | Native-library advisory coverage | Exact 68-APK and 339 Node package identities reviewed, but bundled copies and exhaustive reachability/advisory coverage remain incomplete. Authenticated network-restricted trusted testing only; no additional known risk preapproved. |
 
-The [#64 evidence](https://github.com/borotj/Nootion/issues/6#issuecomment-7340247249), [independent review](https://github.com/borotj/Nootion/pull/68#issuecomment-7342773742) and [owner decision](https://github.com/borotj/Nootion/issues/67#issuecomment-7342068588) support these bounded dispositions and reviewed runtime/vendor fingerprints. They are not suppressions of future findings.
+The reviewed fingerprints and restrictions are bound to the [exact authorized policy merge](https://github.com/borotj/Nootion/pull/68#issuecomment-7344527050), [native independent review](https://github.com/borotj/Nootion/pull/68#pullrequestreview-6150121017) and [verified native publication](https://github.com/borotj/Nootion/actions/runs/46878674882/attempts/1) with complete [audit](https://github.com/borotj/Nootion/actions/runs/46878674882/artifacts/15602611472) and [image evidence](https://github.com/borotj/Nootion/actions/runs/46878674882/artifacts/15600204447). These are not suppressions of future findings.
 
 Reassess on relevant vendor/advisory/KEV, package/base/runtime, exposure/restriction or coverage changes, or failed current monitoring. Require reviewed security record changes when needed, not calendar renewal or a per-image approval. Prefer supported upstream/vendor fixes; no speculative source build or stable/edge mixing. Preserve complete fresh reports; do not make new delivery depend on expired historical artifacts. Prior security decisions and evidence remain in #2, #6 and [immutable pre-transition history](https://github.com/borotj/Nootion/blob/937e6fcdd929817df98fcabbe89d6ee3d4de013e/docs/downstream/SECURITY-REVIEW.md).
