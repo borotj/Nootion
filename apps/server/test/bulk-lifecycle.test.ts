@@ -112,3 +112,16 @@ it("refuses missing, internal, held and overlapping launch state without touchin
     expect(fs.readdirSync(data)).toEqual([]);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+// Optional receipt configuration must never prevent native service startup.
+it("keeps normal application routes available when bulk receipt initialization fails", async () => {
+  const app = await makeApp(undefined, { BULK_RECEIPT_RETENTION_DAYS: "0" });
+  try {
+    expect((await app.inject("/api/health")).statusCode).toBe(200);
+    const admin = await setupAdmin(app);
+    expect(await admin.createPage(await admin.personalWorkspace(), "Synthetic normal page")).toBeTruthy();
+    const discovery = await admin.get("/api/databases?includeBulkContract=true");
+    expect(discovery.statusCode).toBe(200);
+    expect(discovery.json().bulkContract.admissionMode).toBe("closed");
+  } finally { await app.close(); app.db.$client.close(); }
+});
