@@ -48,8 +48,10 @@ const SOURCE_IDS: Record<string, string> = {
 export function fakeNotion() {
   let withViews = false;
   let changedViews = false;
+  let linkedMode: "available" | "unavailable" | "incomplete" | "mixed" = "available";
+  let singleLinkedView = false;
   const versions = new Set<string>();
-  const savedViews = () => viewFixture.views.map(v => changedViews
+  const savedViews = () => viewFixture.views.filter(v => !singleLinkedView || v.parent.database_id !== fidelityLinkedId || v.name === "Mixed linked table").map(v => changedViews
     ? { ...v, filter: { property: "score", number: { greater_than: 4 } } } : v);
   let notesEdited = "2024-01-02T10:00:00.000Z";
   let notesText = "First notes.";
@@ -71,6 +73,7 @@ export function fakeNotion() {
   type Gate = { enter: () => void; released: Promise<void> };
   let searchGate: Gate | undefined;
   let fileGate: Gate | undefined;
+  let contentFileGate: Gate | undefined;
   function pause() {
     let enter!: () => void;
     let release!: () => void;
@@ -387,6 +390,11 @@ export function fakeNotion() {
       res.end(JSON.stringify(data));
     };
     if (url.pathname === "/files/pic.png") {
+      if (url.searchParams.get("X-Amz") === "1" && contentFileGate) {
+        const gate = contentFileGate;
+        contentFileGate = undefined;
+        gate.enter(); await gate.released;
+      }
       if (url.searchParams.has("X-Amz")) {
         const gate = fileGate;
         fileGate = undefined;
@@ -443,8 +451,12 @@ export function fakeNotion() {
     if (m && !modern) return send(200, list(m[1] === IDS.tasks ? [...tasksRows(), wiki()] : m[1] === IDS.wiki ? [] : m[1] === fidelityDbId && withViews ? fidelityRows() : projectRows(), cursor));
     m = /^\/v1\/databases\/([^/]+)$/.exec(p);
     if (m && modern) {
-      if (withViews && m[1] === fidelityLinkedId) return send(200, { object: "database", id: fidelityLinkedId,
-        parent: { type: "page_id", page_id: IDS.home }, in_trash: false, data_sources: [] });
+      if (withViews && m[1] === fidelityLinkedId) {
+        if (linkedMode === "unavailable") return send(404, { code: "object_not_found", message: "Synthetic linked source unavailable" });
+        return send(200, { object: "database", id: fidelityLinkedId,
+          parent: { type: "page_id", page_id: IDS.home }, in_trash: false, data_sources: linkedMode === "mixed"
+            ? [{ id: SOURCE_IDS[fidelityDbId] }, { id: SOURCE_IDS[IDS.tasks] }] : [] });
+      }
       const found = databases().find(d => d.id === m![1]);
       if (found) return send(200, modernContainer(found));
     }
@@ -461,6 +473,7 @@ export function fakeNotion() {
     if (modern && p === "/v1/views") {
       const containerId = url.searchParams.get("database_id");
       const sourceId = url.searchParams.get("data_source_id");
+      if (containerId === fidelityLinkedId && linkedMode === "incomplete") return send(200, { object: "list", results: [], has_more: true, next_cursor: null });
       const views = withViews ? savedViews().filter(v => containerId ? v.parent.database_id === containerId : v.data_source_id === sourceId) : [];
       return send(200, list(views.map(v => ({ object: "view", id: v.id, parent: v.parent, type: v.type })), cursor));
     }
@@ -498,7 +511,13 @@ export function fakeNotion() {
       fileGate = gate;
       return control;
     },
-    enableViews() { withViews = true; },
+    enableViews(single = false) { withViews = true; singleLinkedView = single; },
+    linkedAvailability(mode: typeof linkedMode) { linkedMode = mode; },
+    pauseContentFile() {
+      const { gate, ...control } = pause();
+      contentFileGate = gate;
+      return control;
+    },
     editViews() { changedViews = true; },
     observedVersions() { return [...versions]; },
     addPage() { added = true; },
