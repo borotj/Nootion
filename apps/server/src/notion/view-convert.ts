@@ -1,5 +1,5 @@
 import {
-  VIEW_TYPES, canGroupBy, viewConfigSchema, type DatabaseProperty, type FilterOperator,
+  VIEW_TYPES, canGroupBy, isRelationIdentityValue, viewConfigSchema, type DatabaseProperty, type FilterOperator,
   type ViewConfig, type ViewFilter, type ViewSort, type ViewType,
 } from "@nootion/shared";
 
@@ -32,12 +32,24 @@ const text = (v: unknown): v is string => typeof v === "string" && v.length > 0;
 const unique = <T>(values: T[]): T | undefined => values.length === 1 ? values[0] : undefined;
 const dateTypes = ["date", "created_time", "last_edited_time"];
 const numberTypes = ["number", "currency", "percent"];
+const textTypes = ["title", "text", "url", "email", "phone"];
 
 /** Notion resolves IDs before names. A missing or ambiguous source mapping never falls back to a local name. */
 function property(ctx: ViewConversionContext, key: unknown): ViewPropertyBinding | undefined {
   if (!text(key)) return undefined;
   const ids = ctx.properties.filter(p => p.source.id === key);
   return ids.length ? unique(ids) : unique(ctx.properties.filter(p => p.source.name === key));
+}
+
+function compatibleType(p: ViewPropertyBinding): boolean {
+  switch (p.source.type) {
+    case "number": return numberTypes.includes(p.local.type);
+    case "rich_text": return p.local.type === "text";
+    case "phone_number": return p.local.type === "phone";
+    case "people": return p.local.type === "person";
+    case "files": return p.local.type === "file";
+    default: return p.source.type === p.local.type;
+  }
 }
 
 function option(p: ViewPropertyBinding, value: unknown): string | undefined {
@@ -59,7 +71,7 @@ function predicate(raw: unknown, ctx: ViewConversionContext): ViewFilter | undef
   const f = object(raw);
   if (!f || Object.keys(f).length !== 2) return undefined;
   const p = property(ctx, f.property);
-  if (!p) return undefined;
+  if (!p || !compatibleType(p)) return undefined;
   const kind = Object.keys(f).find(k => k !== "property")!;
   const condition = object(f[kind]);
   if (!condition || Object.keys(condition).length !== 1 || kind !== p.source.type) return undefined;
@@ -70,8 +82,9 @@ function predicate(raw: unknown, ctx: ViewConversionContext): ViewFilter | undef
   if (kind === "number" && numberTypes.includes(type)) {
     if ((op === "is_empty" || op === "is_not_empty") && value === true) return make(op);
     if (typeof value !== "number" || !Number.isFinite(value) || !Object.hasOwn(numberOps, op)) return undefined;
-    const number = type === "percent" ? Math.round(value * 100 * 1e6) / 1e6 : value;
-    return Number.isFinite(number) ? make(numberOps[op]!, number) : undefined;
+    // Imported percent values are rounded to six decimals; exact threshold semantics are not established.
+    if (type === "percent") return undefined;
+    return make(numberOps[op]!, value);
   }
   if (kind === "checkbox" && type === "checkbox" && (op === "equals" || op === "does_not_equal") && typeof value === "boolean") {
     return make((op === "equals" ? value : !value) ? "checked" : "unchecked");
@@ -83,11 +96,12 @@ function predicate(raw: unknown, ctx: ViewConversionContext): ViewFilter | undef
     if (kind === "multi_select") return op === "contains" ? make("contains", id) : op === "does_not_contain" ? make("not_contains", id) : undefined;
     return Object.hasOwn(optionOps, op) ? make(optionOps[op]!, id) : undefined;
   }
-  if (kind === "relation" && type === "relation" && text(value)) {
+  if (kind === "relation" && type === "relation" && p.local.config.databaseId && text(value)) {
     if (op !== "contains" && op !== "does_not_contain") return undefined;
     const rowId = ctx.relationRowId?.(p.local, value);
-    return rowId ? make(op === "contains" ? "contains_id" : "not_contains_id", rowId) : undefined;
+    return isRelationIdentityValue(rowId) ? make(op === "contains" ? "contains_id" : "not_contains_id", rowId) : undefined;
   }
+  if ((textTypes.includes(type) || type === "date") && (op === "is_empty" || op === "is_not_empty") && value === true) return make(op);
   // Timestamp/time-zone, relative periods and text collation are not assumed equivalent.
   if (kind === "date" && type === "date" && typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && Object.hasOwn(dateOps, op)) {
     const d = new Date(value);
@@ -173,7 +187,7 @@ export function convertNotionView(raw: unknown, ctx: ViewConversionContext): Con
     else for (const [i, rawSort] of v.sorts.entries()) {
       const sort = object(rawSort);
       const p = sort && property(ctx, sort.property);
-      if (!p || !sort || (sort.direction !== "ascending" && sort.direction !== "descending") || sorts.length >= 20 ||
+      if (!p || !compatibleType(p) || !sort || (sort.direction !== "ascending" && sort.direction !== "descending") || sorts.length >= 20 ||
           ["formula", "rollup", "file", "relation", "person", "button", "plugin"].includes(p.local.type)) {
         note("sorts." + i, "unsupported_sort");
         continue;
@@ -227,7 +241,7 @@ export function convertNotionView(raw: unknown, ctx: ViewConversionContext): Con
       if (c.group_by != null) {
         const group = object(c.group_by);
         const p = group && property(ctx, group.property_id);
-        if (group && p && canGroupBy(p.local.type) && group.type === p.source.type) {
+        if (group && p && compatibleType(p) && canGroupBy(p.local.type) && group.type === p.source.type) {
           config.groupBy = p.local.id;
           const equivalentMode = group.group_by === undefined ||
             (p.local.type === "status" && group.group_by === "option") ||
@@ -242,7 +256,7 @@ export function convertNotionView(raw: unknown, ctx: ViewConversionContext): Con
     if (type === "calendar" || type === "timeline") {
       known.add("date_property_id");
       const p = property(ctx, c.date_property_id);
-      if (p && dateTypes.includes(p.local.type)) config.dateProperty = p.local.id;
+      if (p && compatibleType(p) && dateTypes.includes(p.local.type)) config.dateProperty = p.local.id;
       else note("configuration.date_property_id", "unresolved_date_property");
     }
     if (type === "calendar") {
@@ -266,7 +280,7 @@ export function convertNotionView(raw: unknown, ctx: ViewConversionContext): Con
       else if (c.cover != null) {
         const cover = object(c.cover);
         const p = cover && property(ctx, cover.property_id);
-        if (cover?.type === "property" && p?.local.type === "file") {
+        if (cover?.type === "property" && p?.source.type === "files" && p.local.type === "file") {
           config.showPreview = true;
           config.previewPropertyId = p.local.id;
         } else if (cover?.type === "page_cover" || cover?.type === "page_content") {

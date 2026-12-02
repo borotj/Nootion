@@ -18,10 +18,10 @@ describe("Notion fidelity discovery contract", () => {
       calls.push(path);
       if (path.startsWith("/views?")) {
         const query = new URLSearchParams(path.split("?")[1]);
-        expect(query.get("database_id")).toBe(notionObjectId(linked));
+        expect(query.get("database_id")).toBe(linked);
         return query.has("start_cursor") ? list([calendar.id]) : list([gallery.id], "next");
       }
-      return path.endsWith(notionObjectId(gallery.id)!) ? gallery : calendar;
+      return path.endsWith(gallery.id) ? gallery : calendar;
     });
     expect(FIDELITY_NOTION_VERSION).toBe("2026-03-11");
     expect(await reader.views({ databaseId: linked })).toEqual([gallery, calendar]);

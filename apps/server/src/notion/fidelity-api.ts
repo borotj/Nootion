@@ -18,6 +18,12 @@ function requireId(value: unknown): string {
   return id;
 }
 
+/** Keep canonical UUID syntax on the wire; normalization is for internal comparisons. */
+function apiId(value: unknown): string {
+  const id = requireId(value);
+  return [id.slice(0, 8), id.slice(8, 12), id.slice(12, 16), id.slice(16, 20), id.slice(20)].join("-");
+}
+
 function verifyObject(value: unknown, type: string, expectedId: string): Obj {
   const o = record(value);
   if (!o || o.object !== type || notionObjectId(o.id) !== requireId(expectedId)) {
@@ -72,29 +78,29 @@ export class FidelityReader {
   }
 
   async database(id: string) {
-    return verifyObject(await this.request("GET", "/databases/" + requireId(id)), "database", id);
+    return verifyObject(await this.request("GET", "/databases/" + apiId(id)), "database", id);
   }
 
   async dataSource(id: string) {
-    return verifyObject(await this.request("GET", "/data_sources/" + requireId(id)), "data_source", id);
+    return verifyObject(await this.request("GET", "/data_sources/" + apiId(id)), "data_source", id);
   }
 
   queryDataSource(id: string) {
-    const path = "/data_sources/" + requireId(id) + "/query";
-    return readAll(cursor => this.request("POST", path, { page_size: 100, ...(cursor ? { start_cursor: cursor } : {}) }), ["page", "database", "data_source"]);
+    const path = "/data_sources/" + apiId(id) + "/query";
+    return readAll(cursor => this.request("POST", path, { page_size: 100, ...(cursor ? { start_cursor: cursor } : {}) }), ["page", "data_source"]);
   }
 
   async views(scope: { databaseId: string } | { dataSourceId: string }) {
     const byDatabase = "databaseId" in scope;
     const id = requireId(byDatabase ? scope.databaseId : scope.dataSourceId);
     const refs = await readAll(cursor => this.request("GET", "/views?" + new URLSearchParams({
-      [byDatabase ? "database_id" : "data_source_id"]: id,
+      [byDatabase ? "database_id" : "data_source_id"]: apiId(id),
       page_size: "100", ...(cursor ? { start_cursor: cursor } : {}),
     })), ["view"]);
     const views: Obj[] = [];
     for (const ref of refs) {
       const viewId = requireId(ref.id);
-      const v = verifyObject(await this.request("GET", "/views/" + viewId), "view", viewId);
+      const v = verifyObject(await this.request("GET", "/views/" + apiId(viewId)), "view", viewId);
       const parent = record(v.parent);
       if (parent?.type !== "database_id" || !notionObjectId(parent.database_id) ||
           (byDatabase ? notionObjectId(parent.database_id) !== id : notionObjectId(v.data_source_id) !== id)) {

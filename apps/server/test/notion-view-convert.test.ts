@@ -70,6 +70,19 @@ describe("Notion saved view conversion", () => {
     ] } });
   });
 
+  it("does not infer filter or sort semantics after a local property type change", () => {
+    const changed: ViewConversionContext = { properties: ctx.properties.map(p => p.source.id === "score"
+      ? { ...p, local: { ...p.local, type: "text" } }
+      : p) };
+    const v = convertNotionView(viewFixture.views[0], changed);
+    expect(v).toMatchObject({ outcome: "degraded", issues: [
+      { path: "filter", mayShowMoreRows: true }, { path: "sorts.0", reason: "unsupported_sort" },
+    ] });
+    if (v.outcome === "omitted") throw new Error("Table was omitted");
+    expect(v.config.filters).toBeUndefined();
+    expect(v.config.sorts).toBeUndefined();
+  });
+
   it("reports native width limits and never converts dashboard widgets into standalone tabs", () => {
     const v = convertNotionView({ ...viewFixture.views[0], configuration: { type: "table", properties: [
       { property_id: "score", visible: false, width: 1500 },
