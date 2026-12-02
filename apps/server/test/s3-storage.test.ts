@@ -7,7 +7,7 @@ import yauzl from "yauzl";
 import { authorization, presign, s3SettingsFromEnv } from "../src/s3.js";
 import { FolderStore, S3Store, fileStore, moveFiles, uploadsDir } from "../src/files.js";
 import { cleanOrphanFiles } from "../src/attachments.js";
-import { Client, makeApp, setupAdmin } from "./helpers.js";
+import { ADMIN, Client, makeApp, setupAdmin } from "./helpers.js";
 import { writeContent } from "../src/collab.js";
 import { fakeS3Env, startFakeS3, type FakeS3 } from "./s3-fake.js";
 
@@ -260,47 +260,53 @@ describe("private gallery previews", () => {
         // The same server/store remains usable after cancellation.
         expect((await admin.get(url(last))).rawPayload).toEqual(png);
 
-        // Send only four prefix bytes; revoke membership while read(12) is waiting for the remainder.
-        let partial: http.ServerResponse | undefined;
-        let reading!: () => void;
-        const prefixReading = new Promise<void>(resolve => { reading = resolve; });
-        s3.getOverride = (key, res, data, headers) => {
-          if (key !== image) return false;
-          partial = res;
-          res.writeHead(200, headers);
-          res.write(data.subarray(0, 4));
-          return true;
-        };
-        let prefixStream: Awaited<ReturnType<typeof store.open>>;
-        const observedPrefix = vi.spyOn(store, "open").mockImplementationOnce(async (...args) => {
-          prefixStream = await open(...args);
-          const input = prefixStream!.stream;
-          const read = input.read.bind(input);
-          // Observe the actual bounded read without changing its behavior or supplying bytes.
-          vi.spyOn(input, "read").mockImplementation((size?: number) => {
-            const value = read(size);
-            if (size === 12 && value === null && input.readableLength === 4) reading();
-            return value;
+        // Send only four prefix bytes; revoke membership or the session while read(12) is waiting.
+        for (const revoke of ["membership", "session"] as const) {
+          const reader = revoke === "membership" ? admin : new Client(app);
+          if (reader !== admin) expect((await reader.post("/api/auth/login", { email: ADMIN.email, password: ADMIN.password })).statusCode).toBe(200);
+          const proof = revision(await reader.get(base));
+          let partial: http.ServerResponse | undefined;
+          let reading!: () => void;
+          const prefixReading = new Promise<void>(resolve => { reading = resolve; });
+          s3.getOverride = (key, res, data, headers) => {
+            if (key !== image) return false;
+            partial = res;
+            res.writeHead(200, headers);
+            res.write(data.subarray(0, 4));
+            return true;
+          };
+          let prefixStream: Awaited<ReturnType<typeof store.open>>;
+          const observedPrefix = vi.spyOn(store, "open").mockImplementationOnce(async (...args) => {
+            prefixStream = await open(...args);
+            const input = prefixStream!.stream;
+            const read = input.read.bind(input);
+            // Observe the actual bounded read without changing its behavior or supplying bytes.
+            vi.spyOn(input, "read").mockImplementation((size?: number) => {
+              const value = read(size);
+              if (size === 12 && value === null && input.readableLength === 4) reading();
+              return value;
+            });
+            return prefixStream;
           });
-          return prefixStream;
-        });
-        const prefixRequest = admin.get(url(last));
-        try {
-          await deadline(prefixReading);
-          expect(partial!.writableEnded).toBe(false);
-          await set([]);
-          partial!.end(png.subarray(4));
-          const response = await deadline(prefixRequest);
-          expect(response.statusCode).toBe(404);
-          expect(response.headers["content-type"]).not.toBe("image/png");
-          expect(prefixStream!.stream.destroyed).toBe(true);
-        } finally {
-          partial?.destroy();
-          s3.getOverride = undefined;
-          observedPrefix.mockRestore();
-          await deadline(prefixRequest);
+          const prefixRequest = reader.get(url(proof));
+          try {
+            await deadline(prefixReading);
+            expect(partial!.writableEnded).toBe(false);
+            if (revoke === "membership") await set([]);
+            else expect((await reader.post("/api/auth/logout")).statusCode).toBe(200);
+            partial!.end(png.subarray(4));
+            const response = await deadline(prefixRequest);
+            expect(response.statusCode).toBe(404);
+            expect(response.headers["content-type"]).not.toBe("image/png");
+            expect(prefixStream!.stream.destroyed).toBe(true);
+          } finally {
+            partial?.destroy();
+            s3.getOverride = undefined;
+            observedPrefix.mockRestore();
+            await deadline(prefixRequest);
+          }
+          if (revoke === "membership") await set([image]);
         }
-        await set([image]);
       }
       // A session revoked during asynchronous storage open must never receive original bytes.
       let revokeEntered!: () => void;
