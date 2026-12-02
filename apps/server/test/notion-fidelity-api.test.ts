@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FidelityReader, notionObjectId, ownedSourcePair, linkedSourceId, linkedPlacement, FIDELITY_NOTION_VERSION } from "../src/notion/fidelity-api.js";
+import { FidelityReader, notionObjectId, ownedSourcePair, linkedSourceId, linkedPlacement, unsupportedLinkedContainer, FIDELITY_NOTION_VERSION } from "../src/notion/fidelity-api.js";
 import { viewFixture } from "./notion-view-fixture.js";
 
 const [ordinary, gallery, calendar] = viewFixture.views;
@@ -59,6 +59,17 @@ describe("Notion fidelity discovery contract", () => {
     expect(linkedPlacement({ ...input, container: { ...container, data_sources: [{ id: db }] } })).toBeNull();
     expect(linkedPlacement({ ...input, views: [gallery, gallery] })).toBeNull();
     expect(linkedPlacement({ ...input, views: [gallery, { ...calendar, data_source_id: db }] })).toBeNull();
+    const otherSource = "30000000-0000-4000-8000-000000000002";
+    expect(unsupportedLinkedContainer(input)).toBeNull();
+    expect(unsupportedLinkedContainer({ ...input, views: [] })).toBeNull();
+    expect(unsupportedLinkedContainer({ ...input, views: [gallery, { ...calendar, data_source_id: otherSource }] })).toBe("unsupported_mixed_source_views");
+    const multi = { ...input, container: { ...container, data_sources: [{ id: ds }, { id: otherSource }] } };
+    expect(unsupportedLinkedContainer(multi)).toBe("unsupported_multi_source_container");
+    expect(unsupportedLinkedContainer({ ...multi, block: { ...block, in_trash: true } })).toBeNull();
+    expect(unsupportedLinkedContainer({ ...multi, block: { ...block, parent: { type: "page_id", page_id: db } } })).toBeNull();
+    expect(unsupportedLinkedContainer({ ...input, container: { ...container, data_sources: [{ id: ds }, { id: ds }] } })).toBeNull();
+    expect(unsupportedLinkedContainer({ ...input, views: [gallery, { ...calendar, data_source_id: null }] })).toBeNull();
+
   });
 
   it("does not infer ownership or treat mixed or absent sources as a single one", async () => {
