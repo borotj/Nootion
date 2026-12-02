@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {planDelivery,invocationId,verifyBuildJobs,acceptanceStatus,requireChannelIdentity,requirePreviousChannel,verifyCopyPreview} from './native-delivery.mjs';
+import {planDelivery,invocationId,verifyBuildJobs,acceptanceStatus,channelAcceptance,historicalMetadata,requireChannelIdentity,requirePreviousChannel,verifyCopyPreview} from './native-delivery.mjs';
 const source='a'.repeat(40), base={source,current:source,actor:'owner',trigger:'owner',owner:'owner',protectedRef:true,event:'push',transition:false,channel:{},exact:null};
 test('bootstrap, retry and ordinary delivery distinguish absent and incomplete channels',()=>{
   const exact={source,digest:'sha256:'+'1'.repeat(64),platform_digest:'sha256:'+'2'.repeat(64),config:'sha256:'+'3'.repeat(64)};
@@ -70,4 +70,37 @@ test('historical acceptance is never invented from absent or failed runs',()=>{
   assert.equal(acceptanceStatus([{run:{conclusion:'success'},jobs}]),'accepted');
   assert.equal(acceptanceStatus([{run:{conclusion:'success'},jobs:jobs.slice(2)}]),'incomplete');
   assert.equal(acceptanceStatus([{run:{conclusion:'success'},jobs:[{name:'delivery',conclusion:'skipped'}]}]),'unavailable');
+});
+
+test('historical attempt or job absence is unavailable, not acceptance or an outage waiver',()=>{
+  const prior='b'.repeat(40);
+  const channel={source:prior};
+  const run={id:10,run_attempt:1,head_sha:prior,head_branch:'develop',path:'.github/workflows/ci.yml',
+    repository:{full_name:'borotj/Nootion'},event:'push',status:'completed',conclusion:'success'};
+  const absent=endpoint=>Object.assign(Error('gh failed'),{status:1,stderr:'gh: Not Found (HTTP 404)\n',
+    stdout:JSON.stringify({message:'Not Found',status:'404',documentation_url:'https://docs.github.com/rest/actions/'+endpoint})});
+  const list=records=>path=>[{workflow_runs:path.endsWith('event=push')?records:[]}];
+  const missingJobs=()=>{throw absent('workflow-jobs#list-jobs-for-a-workflow-run-attempt');};
+  const missingAttempt=()=>{throw absent('workflow-runs#get-a-workflow-run-attempt');};
+  for(const [record,read] of [[run,missingJobs],[{...run,run_attempt:2},missingAttempt]]){
+    const acceptance=channelAcceptance(prior,read,list([record]));
+    assert.equal(acceptance,'unavailable');
+    assert.equal(planDelivery({...base,channel,acceptance}),'build');
+  }
+  const jobs=['test','delivery','verify','channel'].map(name=>({name,conclusion:'success'}));
+  assert.equal(channelAcceptance(prior,()=>({total_count:4,jobs}),list([run])),'accepted');
+  assert.equal(channelAcceptance(prior,()=>({total_count:4,jobs}),list([{...run,conclusion:'failure'}])),'incomplete');
+  assert.throws(()=>channelAcceptance(prior,()=>({total_count:5,jobs}),list([run])));
+  assert.throws(()=>channelAcceptance(prior,()=>({total_count:4,jobs}),list([{...run,head_sha:source}])));
+  for(const error of [
+    Object.assign(absent('workflow-runs'),{stderr:'gh: Forbidden (HTTP 403)'}),
+    Object.assign(absent('workflow-runs'),{stderr:'gh: Server Error (HTTP 500)'}),
+    Object.assign(absent('workflow-runs'),{stdout:'not JSON'}),
+    Object.assign(absent('workflow-runs'),{stdout:'{"message":"Not Found","status":"404"}'}),
+    Object.assign(absent('workflow-runs'),{code:'ETIMEDOUT',status:null})
+  ])assert.throws(()=>channelAcceptance(prior,()=>{throw error;},list([run])));
+  assert.throws(()=>channelAcceptance(prior,missingJobs,()=>{throw absent('workflow-runs');}));
+  assert.equal(historicalMetadata('historical',missingJobs),null);
+  // A missing original build is never accepted by the exact-current reuse path.
+  assert.throws(()=>verifyBuildJobs({run:null,jobs:[],source,runId:'10',attempt:'1'}));
 });

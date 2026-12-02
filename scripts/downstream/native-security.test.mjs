@@ -47,3 +47,33 @@ test('image report requires both inventories and preserves every severity',()=>{
   assert.throws(()=>imageFindings({...s,Results:s.Results.slice(0,1)}));
   assert.throws(()=>imageFindings({...s,Results:[{...s.Results[0],Vulnerabilities:{}},s.Results[1]]}));
 });
+
+test('Trivy status and fixed version jointly determine native HIGH disposition',()=>{
+  const finding={VulnerabilityID:id,PkgName:'fixture',InstalledVersion:'1',Severity:'HIGH'};
+  const scan=v=>({ArtifactType:'container_image',Metadata:{ImageID:'sha256:'+'a'.repeat(64)},Results:[
+    {Type:'alpine',Packages:[{}],Vulnerabilities:[{...finding,...v}]},{Type:'node-pkg',Packages:[{}]}]});
+  for(const [fields,fixed,disposition] of [
+    [{Status:'affected'},false,'monitor'],
+    [{Status:'affected',FixedVersion:''},false,'monitor'],
+    [{Status:'will_not_fix'},false,'monitor'],
+    [{Status:'fix_deferred'},false,'monitor'],
+    [{Status:'fixed',FixedVersion:'2'},true,'block'],
+    [{},null,'block'],
+    [{FixedVersion:'2'},null,'block'],
+    [{Status:'fixed'},null,'block'],
+    [{Status:'affected',FixedVersion:'2'},null,'block'],
+    [{Status:'affected',FixedVersion:' '},null,'block'],
+    [{Status:'unknown'},null,'block'],
+    [{Status:'under_investigation'},null,'block'],
+    [{Status:'not_affected'},null,'block'],
+    [{Status:'end_of_life'},null,'block'],
+    [{Status:'unrecognized'},null,'block']
+  ]){
+    const normalized=imageFindings(scan(fields))[0];
+    assert.equal(normalized.fixed,fixed,JSON.stringify(fields));
+    assert.equal(run(normalized),disposition);
+    assert.equal(run(normalized,[],[],true),'block');
+    assert.equal(run(normalized,[id]),'block');
+  }
+  assert.throws(()=>imageFindings(scan({Status:'affected',FixedVersion:3})));
+});

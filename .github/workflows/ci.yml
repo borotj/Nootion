@@ -130,6 +130,32 @@ jobs:
           cache: pnpm
       - run: node --test scripts/downstream/*.test.mjs
       - run: pnpm install --frozen-lockfile
+      - name: Evaluate immutable base semantics (Schema 3 transition only)
+        if: github.event_name == 'pull_request' && github.base_ref == 'develop' && steps.revision.outputs.mode == 'strict'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          git merge-base --is-ancestor "$BASE" "$HEAD_SHA"
+          # Reuse the installed TypeScript only if its locked dependency inputs match.
+          git diff --exit-code "$BASE" "$HEAD_SHA" -- package.json pnpm-lock.yaml pnpm-workspace.yaml apps/web/package.json
+          legacy="$RUNNER_TEMP/schema3-base"
+          git worktree add --detach "$legacy" "$BASE"
+          trap 'git worktree remove --force "$legacy"' EXIT
+          test "$(git -C "$legacy" rev-parse HEAD)" = "$BASE"
+          ln -s "$GITHUB_WORKSPACE/apps/web/node_modules" "$legacy/apps/web/node_modules"
+          (
+            cd "$legacy"
+            node scripts/downstream/trusted-pr-classifier.mjs "$BASE" "$HEAD_SHA" | tee "$RUNNER_TEMP/schema3-classification"
+            test "$(cat "$RUNNER_TEMP/schema3-classification")" = elevated
+            node --test scripts/downstream/semantic-classifier.postinstall.mjs
+            node scripts/downstream/semantic-classifier.mjs "$BASE" "$HEAD_SHA" | tee "$RUNNER_TEMP/schema3-semantics.json"
+            jq -e 'type == "object" and (keys == ["authorization_unchanged","complete","execution_unchanged","interface_unchanged","security_tests_preserved","sensitive_inputs_unchanged"]) and all(.[]; type == "boolean")' "$RUNNER_TEMP/schema3-semantics.json" >/dev/null
+          )
+          printf 'Schema 3 semantic evaluation: base %s head %s\n' "$BASE" "$HEAD_SHA" >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/schema3-semantics.json" >> "$GITHUB_STEP_SUMMARY"
       - name: Complete production audit and policy gate
         env:
           MODE: ${{ steps.revision.outputs.mode }}

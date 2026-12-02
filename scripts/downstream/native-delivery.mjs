@@ -10,6 +10,21 @@ const need=(v,m)=>{if(!v)throw Error(m);};
 const exec=(cmd,args)=>execFileSync(cmd,args,{encoding:'utf8',timeout:60000,maxBuffer:16*1024*1024}).trim();
 const git=(...args)=>exec('git',args);
 const api=path=>JSON.parse(exec('gh',['api',path]));
+ // Only an already-listed historical run/attempt may disappear during retrieval.
+ // Never use this adapter for current build evidence or registry/provenance checks.
+export function historicalMetadata(path,call=api){
+  try{return call(path);}
+  catch(error){
+    if(error.status!==1||!/^gh: Not Found \(HTTP 404\)\s*$/.test(String(error.stderr||'').trim()))throw error;
+    let body;
+    try{body=JSON.parse(String(error.stdout||''));}catch{throw error;}
+    if(body?.message!=='Not Found'||String(body.status??404)!=='404'||
+      typeof body.documentation_url!=='string'||
+      !body.documentation_url.startsWith('https://docs.github.com/rest/actions/'))throw error;
+    return null;
+  }
+}
+
 export function planDelivery({event,purpose,current,source,actor,trigger,owner,protectedRef,transition,channel,exact,acceptance,attempt='1'}){
   need(sha.test(source)&&source===current&&actor===owner&&trigger===owner&&protectedRef&&attempt==='1',
     'Untrusted, stale or rerun develop delivery; use a fresh exact-head dispatch');
@@ -111,24 +126,26 @@ export async function verifyProvenance(identity, requireBuild=false){
   }
   return {run,attempt};
 }
-function channelAcceptance(source){
+export function channelAcceptance(source,read=api,list=(path)=>JSON.parse(exec('gh',['api','--paginate','--slurp',path]))){
   const path='repos/'+repo+'/actions/workflows/ci.yml/runs?head_sha='+source+'&branch=develop&per_page=100';
   const history=[];
   // Only writer events; native writes are restricted to attempt 1. Do not
   // substitute inherited rerun results or make historical report age a gate.
   for(const event of ['push','workflow_dispatch']){
-    const pages=JSON.parse(exec('gh',['api','--paginate','--slurp',path+'&event='+event]));
+    const pages=list(path+'&event='+event);
     need(Array.isArray(pages)&&pages.length>0&&pages.every(p=>Array.isArray(p.workflow_runs)),'Incomplete channel history listing');
     for(const run of pages.flatMap(p=>p.workflow_runs)){
       need(run.head_sha===source&&run.head_branch==='develop'&&run.path===workflow&&
         run.repository?.full_name===repo&&run.event===event,'Conflicting channel run identity');
       const root='repos/'+repo+'/actions/runs/'+run.id+'/attempts/1';
-      const original=run.run_attempt===1?run:api(root);
+      const original=run.run_attempt===1?run:historicalMetadata(root,read);
+      if(original===null)continue;
       need(original.id===run.id&&original.run_attempt===1&&original.head_sha===source&&
         original.head_branch==='develop'&&original.path===workflow&&original.repository?.full_name===repo&&original.event===event,
         'Conflicting original channel attempt');
       if(original.status!=='completed')continue;
-      const jobs=api(root+'/jobs?per_page=100');
+      const jobs=historicalMetadata(root+'/jobs?per_page=100',read);
+      if(jobs===null)continue;
       need(jobs.total_count===jobs.jobs?.length,'Incomplete channel job history');
       history.push({run:original,jobs:jobs.jobs});
       if(acceptanceStatus(history)==='accepted')return 'accepted';

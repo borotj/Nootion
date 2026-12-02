@@ -62,11 +62,17 @@ export function imageFindings(scan) {
     return (vulnerabilities || []).map(v => {
       need([v.VulnerabilityID,v.PkgName,v.InstalledVersion].every(text), 'Invalid image finding identity');
       need(v.FixedVersion === undefined || typeof v.FixedVersion === 'string', 'Invalid fix metadata');
+      // Trivy 0.69.3 emits fixed for a nonempty FixedVersion and affected
+      // for an unknown advisory status with no reported fix. Missing Status
+      // is not evidence that the finding is known unfixed.
+      const fixed = v.Status === 'fixed' && text(v.FixedVersion) ? true :
+        ['affected','will_not_fix','fix_deferred'].includes(v.Status) &&
+        (v.FixedVersion === undefined || v.FixedVersion === '') ? false : null;
       const aliases = [...(Array.isArray(v.VendorIDs) ? v.VendorIDs : []),
         ...(Array.isArray(v.References) ? v.References.flatMap(x => typeof x === 'string' ? x.match(/CVE-\d{4}-\d{4,}/g) || [] : []) : [])];
       return { scanner: 'image:' + type, id: v.VulnerabilityID, component: v.PkgName,
         version: v.InstalledVersion, severity: severity(v.Severity),
-        fixed: text(v.FixedVersion), aliases, known: v.KnownExploited === true };
+        fixed, aliases, known: v.KnownExploited === true };
     });
   });
 }

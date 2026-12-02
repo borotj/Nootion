@@ -13,7 +13,7 @@ Owner: #2. The native policy in [security-review.json](security-review.json) app
 | LOW/MEDIUM/INFO not known exploited | Report and monitor |
 | Unknown severity | Block pending reviewed disposition |
 
-Apply one policy to complete pnpm production audit and Trivy image reports; no scanner-level exclusions or ignore-unfixed shortcut. CISA KEV and GitHub advisory aliases supplement findings; installed Alpine origins, watched recipes and OCR releases supplement vendor coverage. Tool/feed failures block. Unknown critical applicability is not a waiver. Exact exceptions bind scanner, advisory, component, installed version, severity, fix and exploitation state, evidence, restrictions and explicit owner approval; changed findings no longer match. No blanket future acceptance. The exception list is empty.
+Apply one policy to complete pnpm production audit and Trivy image reports; no scanner-level exclusions or ignore-unfixed shortcut. CISA KEV and GitHub advisory aliases supplement findings; installed Alpine origins, watched recipes and OCR releases supplement vendor coverage. Tool/feed failures block. For [Trivy 0.69.3](https://github.com/aquasecurity/trivy/blob/6fb20c8edd70745d6b34bff0387b53b03c8a760a/pkg/vulnerability/vulnerability.go), only an explicit affected/will_not_fix/fix_deferred status without a fixed version means no reported fix; absent, unknown or contradictory status/version is unknown-fix, not unfixed. Unknown critical applicability is not a waiver. Exact exceptions bind scanner, advisory, component, installed version, severity, fix and exploitation state, evidence, restrictions and explicit owner approval; changed findings no longer match. No blanket future acceptance. The exception list is empty.
 
 ## Current reviewed residual risks
 

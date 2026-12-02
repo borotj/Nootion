@@ -63,3 +63,11 @@ test('native writers require a fresh run, not inherited failed-job reruns',()=>{
   for(const name of ['delivery','channel'])assert.match(job(name),/github\.run_attempt == 1/);
   assert.match(job('delivery-plan'),/test "\$GITHUB_RUN_ATTEMPT" = 1/);
 });
+
+test('transition semantics execute trusted base only, after matching locked dependency inputs',()=>{
+  const body=job('test');
+  assert.match(body,/name: Evaluate immutable base semantics \(Schema 3 transition only\)\n\s+if: github\.event_name == 'pull_request' && github\.base_ref == 'develop' && steps\.revision\.outputs\.mode == 'strict'/);
+  assert.match(body,/git worktree add --detach "\$legacy" "\$BASE"/);
+  assert.match(body,/git diff --exit-code "\$BASE" "\$HEAD_SHA" -- package\.json pnpm-lock\.yaml/);
+  assert.match(body,/cd "\$legacy"[\s\S]*node --test scripts\/downstream\/semantic-classifier\.postinstall\.mjs[\s\S]*node scripts\/downstream\/semantic-classifier\.mjs "\$BASE" "\$HEAD_SHA"/);
+});
