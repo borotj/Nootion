@@ -156,7 +156,8 @@ A database is a page of kind `database`; its rows are pages of kind `row`, with 
 | `POST /api/databases/:id/templates` | Creates an empty row template. |
 | `PUT /api/databases/:id/default-template` | Sets/clears the default row template. |
 | `POST /api/databases/:id/views` | Creates a native view. |
-| `PATCH /api/databases/:id/views/:viewId` | Updates native view settings. |
+| `PATCH /api/databases/:id/views/:viewId` | Updates native view settings. Use `configPatch` for an atomic shallow merge or legacy `config` for replacement (mutually exclusive). |
+| `GET /api/databases/:id/views/:viewId/rows/:rowId/preview?revision=…` | Streams the current selected original raster using fresh private session-scoped database evidence. Not available to API tokens or public pages. |
 | `DELETE /api/databases/:id/views/:viewId` | Removes a native view (REST only). |
 | `GET /api/databases/:id/export` | Exports authorized database/view rows. |
 | `POST /api/databases/:id/import` | Imports CSV under native editor/structure validation. |
@@ -380,3 +381,5 @@ res = requests.post(f"{API}/databases/{db}/query", headers=headers, json={
 for row in res.json()["rows"]:
     print(row["title"])
 ```
+
+Gallery views support optional `previewPropertyId` (a file property ID, or `null` for the legacy cover/content preview). In explicit file mode, the first eligible owned PNG, JPEG, GIF or WebP in file order is selected; missing, invalid, inaccessible or unsupported content shows a placeholder. File previews are private, online-only and uncached. Ordinary and linked local views retain independent configuration. `configPatch` preserves omitted fields and replaces arrays; `config` retains its historical replacement semantics.

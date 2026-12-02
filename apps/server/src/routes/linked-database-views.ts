@@ -11,7 +11,7 @@ import { assertUnlocked } from "../locks.js";
 import { notFound, parseBody, requireUser } from "../http.js";
 import { recordAgentVersion } from "../history.js";
 import { linkedCreate, linkedAdd, linkedUpdate } from "../linked-view-contract.js";
-import { viewSettings, viewSettingsError } from "../view-settings.js";
+import { viewSettings, viewSettingsError, validatePreviewSelection } from "../view-settings.js";
 import { pageBlocks, placementTarget, checkNestedRetry, contentRevision, conflict, invalid, type BlockAddress } from "../dashboard-blocks.js";
 
 import { visibleLayoutBlock } from "../dashboard-layout-access.js";
@@ -139,6 +139,7 @@ export const linkedDatabaseViewRoutes: FastifyPluginAsync = async (app) => {
       const first = listViews(db, databaseId)[0];
       const config = { ...first?.config, ...input.config };
       checkIdentityConfig(user.id, data, config);
+      validatePreviewSelection(data.properties, input.type ?? first?.type ?? "table", input.config?.previewPropertyId);
       return { id: viewId(databaseId, owner, "", true), name: input.name ?? first?.name ?? t("view.defaultTable"), type: input.type ?? first?.type ?? "table", config, position: 0 };
     };
     assertUnlocked(host(user.id, pageId, true).page);
@@ -199,6 +200,7 @@ export const linkedDatabaseViewRoutes: FastifyPluginAsync = async (app) => {
     const { data } = context(user.id, databaseId, owner);
     checkOwner(databaseId, owner);
     checkIdentityConfig(user.id, data, config);
+    validatePreviewSelection(data.properties, type, config.previewPropertyId);
     const views = owned(databaseId, owner);
     const id = viewId(databaseId, owner, requestId, false);
     const existing = views.find(v => v.id === id);
@@ -226,6 +228,7 @@ export const linkedDatabaseViewRoutes: FastifyPluginAsync = async (app) => {
     const merged = { ...view.config, ...config };
     parseBody(viewConfigSchema, merged);
     checkIdentityConfig(user.id, data, merged);
+    validatePreviewSelection(data.properties, type ?? view.type, config?.previewPropertyId);
     db.update(databaseViews).set({ ...(name !== undefined ? { name } : {}), ...(type !== undefined ? { type } : {}), config: merged }).where(eq(databaseViews.id, id)).run();
     return projected(user.id, databaseId, owned(databaseId, owner)).find(v => v.id === id)!;
   });

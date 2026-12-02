@@ -1,4 +1,6 @@
 import type { FastifyReply } from "fastify";
+import { Readable } from "node:stream";
+import { notFound } from "./http.js";
 import type { Db } from "./db/index.js";
 import { attachments } from "./db/schema.js";
 import { t } from "@nootion/shared";
@@ -56,6 +58,97 @@ export async function sendAttachment(reply: FastifyReply, dataDir: string, a: At
     .header("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
     .header("cache-control", "private, max-age=3600");
   return reply.send(opened.stream);
+}
+
+
+export type GalleryAttachment = Pick<AttachmentRow, "id" | "pageId" | "filename" | "mimeType" | "size">;
+
+export const GALLERY_RASTER_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+
+function rasterSignature(mime: string, prefix: Buffer): boolean {
+  if (prefix.length !== 12) return false;
+  switch (mime) {
+    case "image/png": return prefix.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+    case "image/jpeg": return prefix[0] === 255 && prefix[1] === 216 && prefix[2] === 255;
+    case "image/gif": return prefix.subarray(0, 6).equals(Buffer.from("GIF87a")) || prefix.subarray(0, 6).equals(Buffer.from("GIF89a"));
+    case "image/webp": return prefix.subarray(0, 4).equals(Buffer.from("RIFF")) && prefix.subarray(8, 12).equals(Buffer.from("WEBP"));
+    default: return false;
+  }
+}
+
+/** Consume only a bounded prefix, keeping the native stream paused for final authorization. */
+function rasterPrefix(stream: Readable): Promise<Buffer | null> {
+  return new Promise((resolve, reject) => {
+    const cleanup = () => {
+      stream.off("readable", readable);
+      stream.off("end", ended);
+      stream.off("close", ended);
+      stream.off("error", failed);
+    };
+    const ended = () => { cleanup(); resolve(null); };
+    const failed = (error: Error) => { cleanup(); reject(error); };
+    const readable = () => {
+      const value = stream.read(12) as Buffer | null;
+      if (value !== null) { cleanup(); resolve(value); }
+    };
+    stream.on("readable", readable);
+    stream.once("end", ended);
+    stream.once("close", ended);
+    stream.once("error", failed);
+    if (stream.destroyed || stream.readableEnded) ended();
+    else readable();
+  });
+}
+
+/** Stream an original raster without ranges, storage redirects or reusable cached authorization. */
+export async function sendGalleryPreview(reply: FastifyReply, dataDir: string, a: GalleryAttachment, authorized: () => boolean) {
+  reply.header("cache-control", "private, no-store");
+  let source: Readable | undefined;
+  const controller = new AbortController();
+  let handedOff = false;
+  const cancel = () => { controller.abort(); source?.destroy(); };
+  reply.raw.once("close", cancel);
+  try {
+    if (!GALLERY_RASTER_TYPES.has(a.mimeType)) throw notFound();
+    if (reply.raw.destroyed) cancel();
+    controller.signal.throwIfAborted();
+    const opened = await fileStore(dataDir).open(a.id, undefined, controller.signal);
+    if (!opened) throw notFound();
+    source = opened.stream;
+    // Keep a storage failure between prefix validation and stream consumption from becoming an unhandled event.
+    source.on("error", () => {});
+    if (controller.signal.aborted || reply.raw.destroyed || opened.size !== a.size || opened.size < 12) throw notFound();
+    const prefix = await rasterPrefix(source);
+    if (!prefix || !rasterSignature(a.mimeType, prefix) || controller.signal.aborted || source.destroyed || !authorized()) throw notFound();
+    const stream = source;
+    const output = Readable.from((async function* () {
+      try {
+        yield prefix;
+        for await (const chunk of stream) yield chunk;
+      } finally { stream.destroy(); }
+    })(), { objectMode: false });
+    output.once("close", () => {
+      stream.destroy();
+      reply.raw.off("close", cancel);
+    });
+    reply
+      .header("content-type", a.mimeType)
+      .header("content-length", opened.size)
+      .header("content-disposition", `inline; filename*=UTF-8''${encodeURIComponent(a.filename)}`)
+      .header("x-content-type-options", "nosniff")
+      .header("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox");
+    handedOff = true;
+    return reply.send(output);
+  } catch (error) {
+    if (!controller.signal.aborted) throw error;
+    // The transport is already gone; do not try to serialize an error response.
+    reply.hijack();
+  } finally {
+    if (!handedOff) {
+      source?.destroy();
+      reply.raw.off("close", cancel);
+    }
+  }
 }
 
 const notFoundFile = (reply: FastifyReply) => reply.status(404).send({ error: "not_found", message: t("error.fileNotFound") });

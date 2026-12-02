@@ -171,6 +171,8 @@ describe("relation identity filters through native REST and MCP", () => {
     const headers = { authorization: `Bearer ${scopedWriter}` };
     const roundtrip = await scoped.request("PATCH", `/api/databases/${source.id}/views/${viewId}`, { config: projected.views[0]!.config }, headers);
     expect(roundtrip.statusCode).toBe(400);
+    const partial = await scoped.request("PATCH", `/api/databases/${source.id}/views/${viewId}`, { configPatch: { cardSize: "large" } }, headers);
+    expect(partial.statusCode).toBe(400);
     expect((await admin.get(`/api/databases/${source.id}`)).json().database.views[0].config.filters).toEqual([known]);
     expect((await admin.patch(`/api/databases/${source.id}/views/${viewId}`, { config: { filters: [filter(p.id, null)] } })).statusCode).toBe(400);
 

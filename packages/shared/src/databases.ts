@@ -247,6 +247,8 @@ export interface ViewConfig {
   timelineScale?: "day" | "week" | "month";
   /** Gallery: shows the row's cover or first image at the top of its card (default true). */
   showPreview?: boolean;
+  /** Gallery: null/omitted keeps the legacy preview; a file property selects original images. */
+  previewPropertyId?: string | null;
   /** Gallery: how wide the cards are (default medium); there are as many in a row as fit. */
   cardSize?: "small" | "medium" | "large";
 }
@@ -268,6 +270,7 @@ export const viewConfigSchema = z
     calendarMode: z.enum(["month", "week"]).optional(),
     timelineScale: z.enum(["day", "week", "month"]).optional(),
     showPreview: z.boolean().optional(),
+    previewPropertyId: z.string().min(1).max(64).nullable().optional(),
     cardSize: z.enum(["small", "medium", "large"]).optional(),
   })
   .passthrough();
@@ -304,6 +307,8 @@ export interface DatabaseData {
   properties: DatabaseProperty[];
   views: DatabaseViewInfo[];
   rows: DatabaseRow[];
+  /** Fresh private session evidence, never persisted or included in public responses. */
+  galleryPreviews?: { accountId: string; sessionEpoch: string; views: Record<string, Record<string, string>> };
   /** Live, authorized targets of saved relation identity predicates, scoped to their property. */
   relationIdentityTargets?: Record<string, readonly string[]>;
   /** Names of the people referenced by person / created_by cells. */
@@ -382,8 +387,9 @@ export const updateViewInput = z.object({
   name: z.string().trim().min(1).max(100).optional(),
   type: z.enum(VIEW_TYPES).optional(),
   config: viewConfigSchema.optional(),
+  configPatch: viewConfigSchema.strict().optional(),
   position: z.number().int().min(0).optional(),
-});
+}).refine(input => !(input.config !== undefined && input.configPatch !== undefined), "Supply config or configPatch, not both.");
 
 /** Where a linked view is: the page showing the database, and its block's `linkId` there. */
 export const viewOwnerSchema = z.object({ pageId: z.string().min(1).max(100), blockId: z.string().min(1).max(100) });

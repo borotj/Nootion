@@ -247,6 +247,7 @@ export async function buildApp(opts: { db: Db; config: Config; logger?: boolean;
 
   const https = opts.config.appUrl.startsWith("https://");
   app.addHook("onRequest", async (req, reply) => {
+    if (req.routeOptions.url === "/api/databases/:id/views/:viewId/rows/:rowId/preview") reply.header("cache-control", "private, no-store");
     // Browsers: don't guess types, don't show Nootion inside another site (clickjacking), don't tell other sites
     // which page a link was followed from (public links hold their secret in the address), stay on HTTPS.
     reply.header("x-content-type-options", "nosniff").header("referrer-policy", "same-origin");

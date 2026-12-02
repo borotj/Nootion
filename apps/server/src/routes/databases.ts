@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomUUID } from "node:crypto";
 import type { FastifyPluginAsync, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
@@ -38,6 +38,12 @@ import { CAN_CREATE_ROOT_PAGES, getPageRole, requirePageRole, requireWorkspaceRo
 import { nextPosition } from "../pages.js";
 import { copyTree } from "../templates.js";
 import { readContent, writeContent } from "../collab.js";
+import { pageBlocks } from "../dashboard-blocks.js";
+import { validatePreviewSelection } from "../view-settings.js";
+import { findSessionUser, SESSION_COOKIE } from "../auth/sessions.js";
+import { guestsAllowed, isGuest } from "../guests.js";
+import { fileGallery, galleryPreviewManifest, selectGalleryPreview } from "../gallery-previews.js";
+import { sendGalleryPreview } from "../attachments.js";
 import { recordAgentVersion } from "../history.js";
 import { parseMarkdown } from "../markdown-in.js";
 import {
@@ -170,6 +176,22 @@ function afterRoleLinks(tx: DbLike, properties: DatabaseProperty[], rowId: strin
 
 export const databaseRoutes: FastifyPluginAsync = async (app) => {
   const db = app.db;
+
+  // A proof is tied to the current native session, not a reusable credential or a storage URL.
+  const previewSession = (req: FastifyRequest) => {
+    const token = req.cookies[SESSION_COOKIE];
+    if (!req.user || req.headers.authorization !== undefined || req.tokenScope || !token) return null;
+    const user = findSessionUser(db, token);
+    if (!user || user.id !== req.user.id || (isGuest(user) && !guestsAllowed(db))) return null;
+    return { accountId: user.id, sessionEpoch: createHmac("sha256", app.config.appSecret).update("gallery-preview:" + token).digest("base64url") };
+  };
+  const liveOwner = (userId: string, databaseId: string, owner: ViewOwner) => {
+    const host = requirePageRole(db, userId, owner.pageId, "viewer");
+    if (host.page.kind === "database" || host.page.kind === "block") throw notFound();
+    const matches = pageBlocks(readContent(app.collab, db, owner.pageId)).filter(({ node }) =>
+      node.type === "databaseBlock" && node.attrs?.linked === true && node.attrs?.linkId === owner.blockId);
+    if (matches.length !== 1 || matches[0]!.node.attrs?.pageId !== databaseId) throw notFound();
+  };
   const lifecycle = () => {
     if (!app.bulkLifecycle) throw new HttpError(409, "bulk_admission_closed", "Bulk admission is closed.");
     return app.bulkLifecycle;
@@ -326,10 +348,50 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
     const currentViews = listViews(db, page.id, linked);
     const identity = currentViews.some(v => hasRelationIdentityFilters(v.config)) ||
       (!!linked && !currentViews.length && listViews(db, page.id).some(v => hasRelationIdentityFilters(v.config)));
-    if (!identity && req.headers["if-none-match"] === version) return reply.code(304).send();
-    if (identity) reply.header("cache-control", "private, no-store");
-    return { database: loadDatabase(db, page, role, canRead, linked) };
+    const session = previewSession(req);
+    const fileMode = !!session && (currentViews.some(fileGallery) ||
+      (!!linked && !currentViews.length && listViews(db, page.id).slice(0, 1).some(fileGallery)));
+    if (!identity && !fileMode && req.headers["if-none-match"] === version) return reply.code(304).send();
+    if (identity || fileMode) reply.header("cache-control", "private, no-store");
+    const database = loadDatabase(db, page, role, canRead, linked);
+    if (fileMode && session) {
+      // A stale linked block can still have a saved native view, but it cannot certify file previews.
+      let live = true;
+      if (linked) {
+        try { liveOwner(user.id, page.id, linked); } catch { live = false; }
+      }
+      if (live) database.galleryPreviews = galleryPreviewManifest(db, database, session, canRead);
+    }
+    return { database };
   });
+
+  // Only the selected original, as witnessed by a current private native database snapshot.
+  app.get<{ Params: { id: string; viewId: string; rowId: string }; Querystring: { revision?: string } }>(
+    "/:id/views/:viewId/rows/:rowId/preview", { exposeHeadRoute: false }, async (req, reply) => {
+      reply.header("cache-control", "private, no-store");
+      const { id, viewId, rowId } = req.params;
+      const revision = req.query.revision;
+      if (typeof revision !== "string" || !/^[a-f0-9]{64}$/.test(revision)) throw notFound();
+      const resolve = () => {
+        const session = previewSession(req);
+        if (!session) throw notFound();
+        requireDatabase(db, session.accountId, id, "viewer");
+        requireRow(db, session.accountId, id, rowId, "viewer");
+        const row = getRowPage(db, id, rowId);
+        const view = db.select().from(databaseViews).where(and(eq(databaseViews.databaseId, id), eq(databaseViews.id, viewId))).get();
+        if (!row || !view || !fileGallery(view) || !!view.ownerPageId !== !!view.ownerBlockId) throw notFound();
+        const owner = ownerOf(view);
+        if (owner) liveOwner(session.accountId, id, owner);
+        const propertyId = view.config.previewPropertyId as string;
+        if (!listProperties(db, id).some(p => p.id === propertyId && p.type === "file")) throw notFound();
+        const candidate = selectGalleryPreview(db, row.props?.[propertyId], { ...session, databaseId: id, owner, viewId, rowId, propertyId });
+        if (!candidate || candidate.revision !== revision) throw notFound();
+        return candidate.attachment;
+      };
+      const attachment = resolve();
+      return sendGalleryPreview(reply, app.config.dataDir, attachment, () => resolve().id === attachment.id);
+    }
+  );
 
   // Rows filtered and sorted (by a view's settings, or by the ones given), a page at a time. For the API.
   app.post<{ Params: { id: string } }>("/:id/query", async (req) => {
@@ -917,12 +979,22 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
       .get();
     requireViewEditor(db, user.id, req.params.id, ownerOf(view));
     if (!view) throw notFound();
-    if (input.config) validateIdentityConfig(db, listProperties(db, req.params.id), input.config, canReadAs(db, user.id));
+    const owner = ownerOf(view);
+    if (owner && (input.configPatch !== undefined || input.config?.previewPropertyId !== undefined)) {
+      const matches = pageBlocks(readContent(app.collab, db, owner.pageId)).filter(({ node }) =>
+        node.type === "databaseBlock" && node.attrs?.linked === true && node.attrs?.linkId === owner.blockId);
+      if (matches.length !== 1 || matches[0]!.node.attrs?.pageId !== req.params.id) throw notFound();
+    }
+    const properties = listProperties(db, req.params.id);
+    const config = input.configPatch === undefined ? input.config : { ...view.config, ...input.configPatch };
+    if (input.configPatch !== undefined) validatePreviewSelection(properties, input.type ?? view.type, input.configPatch.previewPropertyId);
+    else if (input.config?.previewPropertyId !== view.config.previewPropertyId) validatePreviewSelection(properties, input.type ?? view.type, input.config?.previewPropertyId);
+    if (config !== undefined) validateIdentityConfig(db, properties, config, canReadAs(db, user.id));
     db.update(databaseViews)
       .set({
         ...(input.name ? { name: input.name } : {}),
         ...(input.type ? { type: input.type } : {}),
-        ...(input.config ? { config: input.config } : {}),
+        ...(config !== undefined ? { config } : {}),
         ...(input.position !== undefined ? { position: input.position } : {}),
       })
       .where(eq(databaseViews.id, view.id))

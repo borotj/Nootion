@@ -89,7 +89,7 @@ export function ViewBar({
   const close = () => setMenu(null);
   const [automations, setAutomations] = useState(false);
   const config = view.config;
-  const save = (patch: Partial<ViewConfig>) => actions?.updateView.mutate({ viewId: view.id, config: { ...config, ...patch } });
+  const save = (patch: Partial<ViewConfig>) => actions?.updateView.mutate({ viewId: view.id, config: patch });
   // The chip whose popover is open, for the view it belongs to.
   const [focused, setFocused] = useState<{ viewId: string; focus: FilterFocus }>({ viewId: view.id, focus: null });
   const filterFocus = focused.viewId === view.id ? focused.focus : null;
@@ -302,6 +302,18 @@ export function ViewBar({
             <label className={`${menuItem} cursor-pointer`}>
               <input type="checkbox" className="accent-blue-600" checked={config.showPreview !== false} onChange={(e) => save({ showPreview: e.target.checked })} />
               {t("view.showPreview")}
+            </label>
+          )}
+          {view.type === "gallery" && (
+            <label className="block px-2 py-1.5 text-xs text-neutral-500">
+              {t("view.previewSource")}
+              <select className="mt-1 block w-full rounded border border-neutral-200 bg-transparent p-1.5 text-sm dark:border-neutral-700"
+                value={config.previewPropertyId ?? ""} onChange={e => save({ previewPropertyId: e.target.value || null })}>
+                <option value="">{t("view.previewLegacy")}</option>
+                {config.previewPropertyId && !data.properties.some(p => p.id === config.previewPropertyId && p.type === "file") &&
+                  <option value={config.previewPropertyId} disabled>{t("view.previewUnavailable")}</option>}
+                {data.properties.filter(p => p.type === "file").map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
             </label>
           )}
           {view.type === "gallery" && (

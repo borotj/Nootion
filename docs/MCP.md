@@ -182,3 +182,5 @@ The server speaks MCP's Streamable HTTP transport, without sessions: `POST /mcp`
 
 The tools call the [REST API](API.md) as the token's user, so they follow the same permissions and the same rate
 limit (300 requests a minute, `API_RATE_LIMIT`).
+
+For gallery views, `update_database_view` and linked view settings accept `previewPropertyId` as an optional file property ID, or `null` to restore legacy cover/content previews. Omitted settings are preserved; file previews render only in authenticated online native UI sessions. No new MCP tool or attachment access is granted.

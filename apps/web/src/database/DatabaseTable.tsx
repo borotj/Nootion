@@ -110,7 +110,7 @@ export function DatabaseViews(props: ViewProps) {
           {t("filter.identityUnavailable")}
           {view && viewsEditable && online && removable && (
             <button className="ml-2 underline" onClick={() => actions?.updateView.mutate({ viewId: view.id, config: {
-              ...view.config, filters: (view.config.filters ?? []).filter(valid), simpleFilters: (view.config.simpleFilters ?? []).filter(valid),
+              filters: (view.config.filters ?? []).filter(valid), simpleFilters: (view.config.simpleFilters ?? []).filter(valid),
             } })}>{t("filter.removeUnavailableIdentity")}</button>
           )}
         </div>
@@ -178,7 +178,7 @@ export function TableView({
   const toggleGroup = (key: string) => {
     if (!view || !actions || !structure) return;
     const next = collapsed.has(key) ? [...collapsed].filter((k) => k !== key) : [...collapsed, key];
-    actions.updateView.mutate({ viewId: view.id, config: { ...view.config, collapsedGroups: next } });
+    actions.updateView.mutate({ viewId: view.id, config: { collapsedGroups: next } });
   };
   const addRow = (group?: { prop: DatabaseProperty; key: string }) => actions!.addRow.mutate(initialValues(ctx, view?.config ?? {}, group));
   const columns = useMemo(() => orderedColumns(data.properties, view?.config.columns), [data.properties, view?.config.columns]);
@@ -249,7 +249,7 @@ export function TableView({
   const widthOf = (c: { prop: DatabaseProperty; col: ViewColumn }) => widths[c.prop.id] ?? c.col.width ?? (c.prop.type === "title" ? TITLE_WIDTH : DEFAULT_WIDTH);
 
   function saveColumns(next: ViewColumn[]) {
-    if (view && actions && structure) actions.updateView.mutate({ viewId: view.id, config: { ...view.config, columns: next } });
+    if (view && actions && structure) actions.updateView.mutate({ viewId: view.id, config: { columns: next } });
   }
   const currentColumns = () => columns.map((c) => ({ ...c.col, width: widths[c.prop.id] ?? c.col.width }));
   const setColumn = (propId: string, patch: Partial<ViewColumn>) => saveColumns(currentColumns().map((c) => (c.propertyId === propId ? { ...c, ...patch } : c)));
@@ -694,7 +694,7 @@ export function TableView({
                   const calculations = { ...(view.config.calculations ?? {}) };
                   if (fn) calculations[calcMenu.propId] = fn;
                   else delete calculations[calcMenu.propId];
-                  actions.updateView.mutate({ viewId: view.id, config: { ...view.config, calculations } });
+                  actions.updateView.mutate({ viewId: view.id, config: { calculations } });
                   setCalcMenu(null);
                 }}
                 className="flex w-full items-center rounded px-2 py-1.5 text-left hover:bg-neutral-100 dark:hover:bg-neutral-800"
