@@ -25,7 +25,11 @@ const keyWhere = (key: Key) => and(eq(bulkRowReceipts.userId, key.userId), eq(bu
 const stateWhere = eq(bulkReceiptState.id, stateId);
 const terminal = sql`${bulkRowReceipts.phase} in ('committed','conflict','closed_unknown')`;
 
-/** One authority per exclusive server boot. The signing key never leaves process memory. */
+export const receiptContract = (admissionMode: "v2_only" | "closed") => ({
+  contractVersion: 2, admissionMode, legacyReplay: "retained_only", identityFormat: "server_issued_v2", maxItems: 30,
+} as const);
+
+/** Native single-instance server. SQLite serializes reservations; the signer stays in memory. */
 export class BulkLifecycle {
   private secret: Buffer = randomBytes(32);
   private generation = random();
@@ -40,9 +44,8 @@ export class BulkLifecycle {
   private draining = false;
 
   constructor(private readonly db: Db, readonly retentionDays = 90, readonly maintenanceEnabled = false,
-    private readonly monotonic: () => number = () => performance.now(), initialRetentionFloorMs = 0) {
+    private readonly monotonic: () => number = () => performance.now()) {
     if (!Number.isInteger(retentionDays) || retentionDays < 1 || retentionDays > 3650) throw new Error("Invalid receipt retention policy");
-    if (!safe(initialRetentionFloorMs)) throw new Error("Invalid initial receipt retention floor");
     this.duration = retentionDays * ADMISSION_MS;
     this.origin = this.lastSample = this.generationStart = monotonic();
     if (!Number.isFinite(this.origin) || this.origin < 0) throw new Error("Invalid receipt clock");
@@ -56,8 +59,8 @@ export class BulkLifecycle {
       if (!safe(policyVersion) || !safe(row.watermark + this.duration)) throw new Error("Receipt clock overflow");
       // The additive migration cannot know when legacy terminal receipts resolved.
       if (row.policyVersion === 0) {
-        const floor = row.watermark + Math.max(this.duration, initialRetentionFloorMs);
-        if (!safe(floor)) throw new Error("Initial receipt retention overflow");
+        // Keep any longer deadline already persisted by an earlier version.
+        const floor = row.watermark + this.duration;
         const bad = tx.get<{ n: number }>(sql`select count(*) as n from bulk_row_receipts where phase in ('committed','conflict','closed_unknown') and
           (identity_version!=1 or resolved_at is not null or policy_version is not null
            or (deadline is not null and (typeof(deadline)!='integer' or deadline<0 or deadline>9007199254740991)))`);
@@ -117,20 +120,13 @@ export class BulkLifecycle {
   }
 
   private rotateIfDue() {
-    // Install in-memory authority only after the durable rotation transaction commits.
-    let next: { generation: string; secret: Buffer; start: number } | undefined;
-    try {
-      this.db.transaction(tx => {
-        const { sample } = this.clock(tx, true);
-        if (sample - this.generationStart >= ADMISSION_MS) {
-          next = { generation: random(), secret: randomBytes(32), start: sample };
-          tx.update(bulkReceiptState).set({ generation: next.generation }).where(stateWhere).run();
-        }
-      }, { behavior: "immediate" });
-    } catch (error) {
-      this.faulted = true;
-      throw error;
-    }
+    const next = this.db.transaction(tx => {
+      const { sample } = this.clock(tx, true);
+      if (sample - this.generationStart < ADMISSION_MS) return undefined;
+      const authority = { generation: random(), secret: randomBytes(32), start: sample };
+      tx.update(bulkReceiptState).set({ generation: authority.generation }).where(stateWhere).run();
+      return authority;
+    }, { behavior: "immediate" });
     if (next) {
       this.secret.fill(0);
       this.generation = next.generation;
@@ -144,9 +140,10 @@ export class BulkLifecycle {
   close() { this.faulted = true; this.secret.fill(0); }
 
   contract() {
-    let admissionMode: "v2_only" | "closed" = "v2_only";
-    try { this.clock(this.db, false); if (this.draining) admissionMode = "closed"; } catch { admissionMode = "closed"; }
-    return { contractVersion: 2, admissionMode, legacyReplay: "retained_only", identityFormat: "server_issued_v2", maxItems: 30 } as const;
+    try {
+      this.clock(this.db, false);
+      return receiptContract(this.draining ? "closed" : "v2_only");
+    } catch { return receiptContract("closed"); }
   }
 
   private mac(generation: string, nonce: string, scope: Scope, target: Target) {
@@ -231,7 +228,7 @@ export class BulkLifecycle {
     }, { behavior: "immediate" });
   }
 
-  closeUnknown(actorId: string, key: Key, evidenceRef: string, reason: string) {
+  closeUnknown(actorId: string, key: Key, reason: string) {
     if (this.draining) throw closed();
     return this.db.transaction(tx => {
       const receipt = tx.select().from(bulkRowReceipts).where(keyWhere(key)).get();
@@ -239,7 +236,7 @@ export class BulkLifecycle {
         throw new HttpError(409, "receipt_closure_refused", "Receipt is not pending from a prior stopped boot.");
       }
       this.resolve(tx, key, "closed_unknown");
-      this.audit(tx, actorId, { operation: "receipt_closed_unknown", reason, evidenceRef, receiptRef: createHash("sha256").update(JSON.stringify([key.userId, key.databaseId, key.operationId])).digest("hex"), phase: receipt.phase });
+      this.audit(tx, actorId, { operation: "receipt_closed_unknown", reason, receiptRef: createHash("sha256").update(JSON.stringify([key.userId, key.databaseId, key.operationId])).digest("hex"), phase: receipt.phase });
       return { status: "indeterminate", code: "operation_reconciled_unknown", retryable: false } as const;
     }, { behavior: "immediate" });
   }

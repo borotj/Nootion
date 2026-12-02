@@ -10,7 +10,6 @@ import { bulkId, operationId, normalizeOperationId } from "../bulk-row-contract.
 const closure = z.object({
   userId: bulkId, databaseId: bulkId, operationId,
   reason: z.enum(["outcome_unverifiable", "partial_effects_reconciled"]),
-  evidenceRef: z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/),
   acknowledgeUnknownEffects: z.literal(true),
   priorExecutorStopped: z.literal(true),
 }).strict();
@@ -46,6 +45,6 @@ export const bulkReceiptAdminRoutes: FastifyPluginAsync = async app => {
       const current = requirePageRole(app.db, admin.id, row.id, "editor").page;
       if (current.kind !== "row" || current.parentId !== key.databaseId || current.template) throw notFound();
     }
-    return lifecycle().closeUnknown(admin.id, key, input.evidenceRef, input.reason);
+    return lifecycle().closeUnknown(admin.id, key, input.reason);
   });
 };

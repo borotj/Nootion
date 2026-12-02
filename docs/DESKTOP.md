@@ -51,18 +51,6 @@ The window first shows `launcher/`, then loads the chosen server's address.
 **On this computer**, the app runs Nootion's own server (`apps/server`) with a Node binary it ships, in the
 background (`src/local.rs`):
 
-Downstream receipt lifecycle V2 uses `local/receipt-launch.json` beside, not inside, `local/data`.
-The native launcher passes this fixed absolute path to the bundled server. Choosing local mode for a genuinely
-new installation (empty data, no existing settings or lock) creates the normal record with maintenance disabled.
-Existing data/settings without a record require explicit, stopped-process enrollment; no automatic upgrade approval.
-After the qualified transition decision and consistent backup, the authorized integrator provisions that file
-with `{"contractVersion":2,"mode":"normal","evidenceRef":"<approved-reference>","maintenanceAllowed":false}`,
-substituting the actual evidence reference. Keep it outside every restore set. The launcher never overwrites an
-existing record or clears a lock; a held/invalid record or conflicting lock is refused by the server. Follow the
-[receipt lifecycle procedure](downstream/RECEIPT-LIFECYCLE.md) for recovery and old-binary exclusion.
-Remote server profiles are unchanged.
-
-
 - It listens on `127.0.0.1` only, on a port chosen at the first launch and kept: the web app's session and offline
   data belong to that address.
 - Its data (database and files) lives in `local/data` in the app's data folder (`%APPDATA%\app.nootion.desktop`,

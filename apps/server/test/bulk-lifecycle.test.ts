@@ -1,12 +1,8 @@
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { expect, it } from "vitest";
 import { BulkLifecycle, ADMISSION_MS } from "../src/bulk-lifecycle.js";
 import { openDb } from "../src/db/index.js";
 import { findReceipt, reserveReceipt, completeReceipt } from "../src/bulk-row-receipts.js";
-import { acquireReceiptLaunch } from "../src/receipt-launch.js";
 import { makeApp, setupAdmin } from "./helpers.js";
 
 const scope = { userId: "synthetic-principal", databaseId: "synthetic-database" };
@@ -60,7 +56,7 @@ it("retains unresolved receipts, retires old identities, closes only prior-boot 
     expect(reserveReceipt(db, first, life).fresh).toBe(false);
     expect(reserveReceipt(db, uncertain, life).fresh).toBe(true);
     db.transaction(tx => completeReceipt(tx, first, "a".repeat(64), life));
-    expect(() => life.closeUnknown(actorId, uncertain, "synthetic", "outcome_unverifiable")).toThrow();
+    expect(() => life.closeUnknown(actorId, uncertain, "outcome_unverifiable")).toThrow();
     now = ADMISSION_MS - 1;
     expect(life.compact(actorId).removed).toBe(0);
     now = ADMISSION_MS;
@@ -76,41 +72,16 @@ it("retains unresolved receipts, retires old identities, closes only prior-boot 
     expect(findReceipt(db, uncertain)?.phase).toBe("reserved");
     life.close();
     life = new BulkLifecycle(db, 2, true, () => now);
-    expect(life.closeUnknown(actorId, uncertain, "synthetic", "outcome_unverifiable")).toMatchObject({ status: "indeterminate", retryable: false });
+    expect(life.closeUnknown(actorId, uncertain, "outcome_unverifiable")).toMatchObject({ status: "indeterminate", retryable: false });
     const closed = findReceipt(db, uncertain)!;
     expect(closed.phase).toBe("closed_unknown");
     expect(closed.deadline! - closed.resolvedAt!).toBe(2 * ADMISSION_MS);
-    expect(() => life.closeUnknown(actorId, uncertain, "synthetic", "outcome_unverifiable")).toThrow();
+    expect(() => life.closeUnknown(actorId, uncertain, "outcome_unverifiable")).toThrow();
     expect(findReceipt(db, uncertain)?.deadline).toBe(closed.deadline);
     now += 2 * ADMISSION_MS;
     expect(life.compact(actorId).removed).toBe(1);
     expect(() => reserveReceipt(db, uncertain, life)).toThrow();
   } finally { if (db.$client.open) db.$client.close(); }
-});
-
-it("refuses missing, internal, held and overlapping launch state without touching the database", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nootion-receipt-launch-"));
-  const data = path.join(dir, "data");
-  const state = path.join(dir, "launch.json");
-  const write = (mode: "normal" | "hold") => fs.writeFileSync(state, JSON.stringify({ contractVersion: 2, mode, evidenceRef: "synthetic", maintenanceAllowed: false }));
-  try {
-    expect(() => acquireReceiptLaunch(data, undefined, "normal")).toThrow();
-    expect(() => acquireReceiptLaunch(data, state, "normal")).toThrow();
-    fs.mkdirSync(data);
-    expect(() => acquireReceiptLaunch(data, path.join(data, "state.json"), "normal")).toThrow();
-    write("hold");
-    expect(() => acquireReceiptLaunch(data, state, "normal")).toThrow();
-    const hold = acquireReceiptLaunch(data, state, "hold");
-    expect(() => acquireReceiptLaunch(data, state, "hold")).toThrow();
-    hold.release();
-    fs.writeFileSync(state, "{}");
-    expect(() => acquireReceiptLaunch(data, state, "normal")).toThrow();
-    write("normal");
-    const launch = acquireReceiptLaunch(data, state, "normal");
-    expect(() => acquireReceiptLaunch(data, state, "normal")).toThrow();
-    launch.release();
-    expect(fs.readdirSync(data)).toEqual([]);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 // Optional receipt configuration must never prevent native service startup.

@@ -160,14 +160,22 @@ export async function buildApp(opts: { db: Db; config: Config; logger?: boolean;
     bodyLimit: 5 * 1024 * 1024,
   });
   app.decorate("db", opts.db);
-  const lifecycle = opts.bulkLifecycle === undefined ? new BulkLifecycle(opts.db, opts.config.bulkRetentionDays, opts.config.bulkMaintenance) : opts.bulkLifecycle;
+  // Receipt failures affect bulk admission/maintenance, not native application startup.
+  const lifecycle = (() => {
+    if (opts.bulkLifecycle !== undefined) return opts.bulkLifecycle;
+    try {
+      return new BulkLifecycle(opts.db, opts.config.bulkRetentionDays, opts.config.bulkMaintenance);
+    } catch (err) {
+      app.log.error({ err }, "Bulk receipt initialization failed; new bulk admission disabled");
+      return null;
+    }
+  })();
   app.decorate("bulkLifecycle", lifecycle);
-  // Production initializes authority before buildApp. In-process synthetic apps own their isolated authority.
   if (lifecycle) {
     const timer = setInterval(() => {
-      try { lifecycle.checkpoint(); } catch { app.log.error("Receipt lifecycle checkpoint failed; admission closed"); }
+      try { lifecycle.checkpoint(); } catch { app.log.warn("Bulk receipt checkpoint failed"); }
     }, 60_000).unref();
-    app.addHook("onClose", async () => { clearInterval(timer); });
+    app.addHook("onClose", async () => { clearInterval(timer); lifecycle.close(); });
   }
   // Texts say the name administrators gave the app ("Administration › Branding").
   loadAppName(opts.db);
