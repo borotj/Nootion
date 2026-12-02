@@ -76,6 +76,11 @@ export function importFingerprint(value: unknown): string {
   return "v1:" + createHash("sha256").update(json).digest("hex");
 }
 
+export const viewFingerprint = (view: { name: string; type: string; config: unknown; position: number; databaseId: string;
+  ownerPageId: string | null; ownerBlockId: string | null; orphanedAt: number | null }) =>
+  importFingerprint({ name: view.name, type: view.type, config: view.config, position: view.position,
+    databaseId: view.databaseId, ownerPageId: view.ownerPageId, ownerBlockId: view.ownerBlockId, orphanedAt: view.orphanedAt });
+
 const validFingerprint = (value: string) => /^v1:[a-f0-9]{64}$/.test(value);
 
 /** A decision is not a write permit. Resolve identity (including tombstones), check permissions,

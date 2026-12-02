@@ -1,3 +1,4 @@
+import { describeImportedViews } from "../notion/view-diagnostics.js";
 import { createHash, createHmac, randomUUID } from "node:crypto";
 import type { FastifyPluginAsync, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -329,7 +330,7 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
   });
 
   // `page` and `block`: shown in a linked view, with that block's own views.
-  app.get<{ Params: { id: string }; Querystring: { page?: string; block?: string } }>("/:id", async (req, reply) => {
+  app.get<{ Params: { id: string }; Querystring: { page?: string; block?: string; importDiagnostics?: string } }>("/:id", async (req, reply) => {
     const user = requireUser(req);
     const { page, role } = requireDatabase(db, user.id, req.params.id, "viewer");
     const canRead = canReadAs(db, user.id);
@@ -351,9 +352,13 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
     const session = previewSession(req);
     const fileMode = !!session && (currentViews.some(fileGallery) ||
       (!!linked && !currentViews.length && listViews(db, page.id).slice(0, 1).some(fileGallery)));
-    if (!identity && !fileMode && req.headers["if-none-match"] === version) return reply.code(304).send();
-    if (identity || fileMode) reply.header("cache-control", "private, no-store");
+    const imported = currentViews.some(v => v.importState !== undefined) || (!!linked && !currentViews.length && listViews(db, page.id).some(v => v.importState !== undefined));
+    if (!identity && !fileMode && !imported && req.query.importDiagnostics !== "1" && req.headers["if-none-match"] === version) return reply.code(304).send();
+    if (identity || fileMode || imported || req.query.importDiagnostics === "1") reply.header("cache-control", "private, no-store");
     const database = loadDatabase(db, page, role, canRead, linked);
+    if (!linked && req.query.importDiagnostics === "1" && atLeast(role, "editor")) {
+      database.views = describeImportedViews(db, page.id, database.views, database.properties);
+    }
     if (fileMode && session) {
       // A stale linked block can still have a saved native view, but it cannot certify file previews.
       let live = true;

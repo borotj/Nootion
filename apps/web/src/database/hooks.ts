@@ -263,7 +263,8 @@ export function useActiveView(databaseId: string, views: DatabaseViewInfo[], lin
       return null;
     }
   });
-  const view = views.find((v) => v.id === picked) ?? views[0];
+  const view = views.find((v) => v.id === picked) ?? views.find(v => v.importState === "converted")
+    ?? views.find(v => v.importState !== "degraded" && v.importState !== "locally_modified") ?? views[0];
   const select = (viewId: string) => {
     setPicked(viewId);
     try {

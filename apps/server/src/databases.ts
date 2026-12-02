@@ -48,7 +48,8 @@ import {
   isActiveFilter,
 } from "@nootion/shared";
 import type { Db, DbLike } from "./db/index.js";
-import { attachments, databaseProperties, databaseViews, pages, users } from "./db/schema.js";
+import { attachments, databaseProperties, databaseViews, notionViewLinks, pages, users } from "./db/schema.js";
+import { importedViewState } from "./notion/view-diagnostics.js";
 import { HttpError } from "./http.js";
 import { getPageRole } from "./permissions.js";
 import type { PageMeta } from "./pages.js";
@@ -88,11 +89,15 @@ export const viewScope = (databaseId: string, owner?: ViewOwner | null) =>
 /** The views of a database, or with `owner` those of one of its linked views, in their order. */
 export function listViews(db: DbLike, databaseId: string, owner?: ViewOwner | null): DatabaseViewInfo[] {
   return db
-    .select()
+    .select({ view: databaseViews, link: notionViewLinks })
     .from(databaseViews)
+    .leftJoin(notionViewLinks, eq(notionViewLinks.viewId, databaseViews.id))
     .where(viewScope(databaseId, owner))
     .all()
-    .map(toViewInfo)
+    .map(({ view, link }) => {
+      const state = importedViewState(view, link);
+      return { ...toViewInfo(view), ...(state ? { importState: state } : {}) };
+    })
     .sort((a, b) => a.position - b.position);
 }
 
@@ -350,9 +355,11 @@ export function loadDatabase(db: Db, page: PageMeta, role: PageRole, canRead: Ca
   const protectedViews = views.some(v => hasRelationIdentityFilters(v.config));
   const identity = protectedViews
     ? projectIdentityViews(db, properties, views, canRead, { rows: rawRows, related: {} }) : undefined;
-  const rows = protectedViews ? rawRows.filter(row => canRead(row.id)) : rawRows;
+  // Degraded source expressions may broaden only the set of authorized rows, never native access.
+  const restrictedRows = protectedViews || views.some(v => v.importState !== undefined);
+  const rows = restrictedRows ? rawRows.filter(row => canRead(row.id)) : rawRows;
   if (views.some((v) => v.type === "gallery")) addImagePreviews(db, rows);
-  const { related, rollupTargets } = enrichRows(db, properties, rows, canRead, protectedViews);
+  const { related, rollupTargets } = enrichRows(db, properties, rows, canRead, restrictedRows);
   const people = collectPeople(db, properties, rows, rollupTargets);
   const templates = listRowTemplates(db, page.id);
   const defaultTemplateId = templates.some((t) => t.id === page.defaultTemplateId) ? page.defaultTemplateId : null;

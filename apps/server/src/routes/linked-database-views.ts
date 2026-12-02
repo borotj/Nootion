@@ -1,3 +1,4 @@
+import { describeImportedViews } from "../notion/view-diagnostics.js";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { FastifyPluginAsync } from "fastify";
@@ -102,7 +103,8 @@ export const linkedDatabaseViewRoutes: FastifyPluginAsync = async (app) => {
     return { ...block, views: projected(userId, databaseId, owned(databaseId, owner)) };
   };
 
-  app.get<{ Params: { id: string } }>("/:id/linked-database-views", async (req) => {
+  app.get<{ Params: { id: string }; Querystring: { importDiagnostics?: string } }>("/:id/linked-database-views", async (req, reply) => {
+    if (req.query.importDiagnostics === "1") reply.header("cache-control", "private, no-store");
     const user = requireUser(req);
     const { id } = req.params;
     const target = host(user.id, id, false);
@@ -119,7 +121,11 @@ export const linkedDatabaseViewRoutes: FastifyPluginAsync = async (app) => {
         if (!atLeast(role, "viewer")) return [];
         const access = requirePageRole(db, user.id, block.databaseId, "viewer");
         if (access.page.kind !== "database") return [];
-        const views = projected(user.id, block.databaseId, owned(block.databaseId, { pageId: id, blockId: block.linkId }));
+        const owner = { pageId: id, blockId: block.linkId };
+        const projectedViews = projected(user.id, block.databaseId, owned(block.databaseId, owner));
+        const views = req.query.importDiagnostics === "1" && atLeast(target.role, "editor")
+          ? describeImportedViews(db, block.databaseId, projectedViews, listProperties(db, block.databaseId), owner)
+          : projectedViews;
         return [{ ...block, views, initialized: views.length > 0, canEditViews: !target.page.locked && (atLeast(access.role, "editor") || atLeast(target.role, "editor")) }];
       }),
     };

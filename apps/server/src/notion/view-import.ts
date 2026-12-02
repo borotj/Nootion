@@ -6,15 +6,11 @@ import { readContent } from "../collab.js";
 import { pageBlocks } from "../dashboard-blocks.js";
 import { viewSettingsError, validatePreviewSelection } from "../view-settings.js";
 import { ImportGuard, ImportWriteConflict, complete, type ImportTarget } from "./import-guard.js";
-import { decideImportMutation, importFingerprint, type ImportDiagnostic, type ImportIdentity } from "./provenance.js";
+import { decideImportMutation, importFingerprint, viewFingerprint, type ImportDiagnostic, type ImportIdentity } from "./provenance.js";
 import { convertNotionView, type ViewConversionContext } from "./view-convert.js";
 import { notionObjectId } from "./fidelity-api.js";
 
-type NativeView = typeof databaseViews.$inferSelect;
 type SourceView = Record<string, unknown>;
-export const viewFingerprint = (view: Pick<NativeView, "name" | "type" | "config" | "position" | "databaseId" | "ownerPageId" | "ownerBlockId" | "orphanedAt">) =>
-  importFingerprint({ name: view.name, type: view.type, config: view.config, position: view.position,
-    databaseId: view.databaseId, ownerPageId: view.ownerPageId, ownerBlockId: view.ownerBlockId, orphanedAt: view.orphanedAt });
 
 export interface ViewImportScope {
   database: ImportTarget;

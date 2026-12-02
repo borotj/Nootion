@@ -105,6 +105,11 @@ export function DatabaseViews(props: ViewProps) {
   return (
     <div>
       {view && <ViewBar data={data} view={view} onSelect={select} actions={actions} editable={viewsEditable} rowsEditable={editable} />}
+      {(view?.importState === "degraded" || view?.importState === "locally_modified") && (
+        <div role="alert" data-import-view-warning className="py-2 text-sm text-amber-700 dark:text-amber-300">
+          {t(view.importState === "degraded" ? "view.importDegraded" : "view.importLocallyModified")}
+        </div>
+      )}
       {rows === null ? (
         <div role="alert" data-relation-filter-unavailable className="py-4 text-sm text-neutral-500">
           {t("filter.identityUnavailable")}

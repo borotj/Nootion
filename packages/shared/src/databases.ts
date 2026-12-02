@@ -281,6 +281,8 @@ export interface DatabaseViewInfo {
   type: ViewType;
   config: ViewConfig;
   position: number;
+  /** Non-sensitive indication from native import provenance; never an authorization decision. */
+  importState?: "converted" | "degraded" | "locally_modified";
 }
 
 export interface DatabaseRow {
