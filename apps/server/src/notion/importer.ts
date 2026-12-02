@@ -237,6 +237,7 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
   // --- 1. What the integration can see ---------------------------------------------------------
   step("discover", 0);
   const found = (await client.search()).filter((x) => !x.archived && !x.in_trash);
+  for (const issue of client.discoveryIssues) note("unresolved", { where: t("common.untitled"), item: "data source", info: issue.reason });
   const items = new Map<string, Item>();
   for (const x of found) {
     const id = normId(x.id);
@@ -290,6 +291,7 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
     for (let p = parent, hops = 0; hops < 50; hops++) {
       if (p.type === "page_id") return items.has(normId(p.page_id)) ? normId(p.page_id) : null;
       if (p.type === "database_id") return items.has(normId(p.database_id)) ? normId(p.database_id) : null;
+      if (p.type === "data_source_id") return undefined;
       if (p.type !== "block_id") return null;
       const id = normId(p.block_id);
       if (items.has(id)) return id;
@@ -570,8 +572,9 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
     const dbId = target.get(normId(database.id))!.id;
     for (const p of schemaOf(database)) {
       if (p.type !== "relation" || !p.relation) continue;
-      const other = target.get(normId(p.relation.database_id));
-      if (!other || items.get(normId(p.relation.database_id))?.kind !== "database") {
+      const otherKey = client.relationDatabase(p.relation);
+      const other = otherKey ? target.get(otherKey) : undefined;
+      if (!other || !otherKey || items.get(otherKey)?.kind !== "database") {
         note("relationNotShared", at(normId(database.id), { item: p.name }));
         continue;
       }
@@ -586,8 +589,9 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
       if (!twin || !mine) continue;
       const plan = pendingTwins.get(mine.id);
       if (!plan) continue;
-      const theirs = columns.get(normId(p.relation!.database_id))?.get(twin) ?? columns.get(normId(p.relation!.database_id))?.get(decodeURIComponent(twin));
-      const other = target.get(normId(p.relation!.database_id));
+      const otherKey = client.relationDatabase(p.relation);
+      const theirs = otherKey ? columns.get(otherKey)?.get(twin) ?? columns.get(otherKey)?.get(decodeURIComponent(twin)) : undefined;
+      const other = otherKey ? target.get(otherKey) : undefined;
       if (!theirs || !other || guard.reason(other, false)) {
         conflict(plan.owner.key, "schema: " + p.name, "incomplete_source");
         continue;
@@ -616,7 +620,7 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
   // A column of the database, or for current.prop(…) a column of a database it is related to.
   const nameOf = (dbNotionId: string) => (notionPropId: string, related: boolean) => {
     const own = propsOf(dbNotionId);
-    const sources = related ? [...own.flatMap((p) => (p.type === "relation" && p.relation ? [propsOf(normId(p.relation.database_id))] : [])), own] : [own];
+    const sources = related ? [...own.flatMap((p) => (p.type === "relation" && client.relationDatabase(p.relation) ? [propsOf(client.relationDatabase(p.relation)!)] : [])), own] : [own];
     for (const props of sources) {
       const name = props.find((p) => p.id === notionPropId)?.name;
       if (name !== undefined) return name;
@@ -631,7 +635,8 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
       if (p.type === "rollup" && p.rollup) {
         const relation = cols.get(p.rollup.relation_property_id);
         const relSchema = Object.values(database.properties).find((x) => x.id === p.rollup!.relation_property_id);
-        const targetCols = relSchema?.relation ? columns.get(normId(relSchema.relation.database_id)) : undefined;
+        const relatedKey = client.relationDatabase(relSchema?.relation);
+        const targetCols = relatedKey ? columns.get(relatedKey) : undefined;
         const targetProp = targetCols?.get(p.rollup.rollup_property_id);
         const fn = ROLLUP_FUNCTIONS[p.rollup.function];
         const source = `${p.rollup.relation_property_name} › ${p.rollup.rollup_property_name}`;

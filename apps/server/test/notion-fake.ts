@@ -35,6 +35,12 @@ export const IDS = {
 
 const titleProp = (text: string) => ({ id: "title", type: "title", title: [rt(text)] });
 
+const SOURCE_IDS: Record<string, string> = {
+  [IDS.tasks]: "33333333-3333-4333-8333-333333333331",
+  [IDS.projects]: "44444444-4444-4444-8444-444444444441",
+  [IDS.wiki]: "88888888-8888-4888-8888-888888888881",
+};
+
 export function fakeNotion() {
   let notesEdited = "2024-01-02T10:00:00.000Z";
   let notesText = "First notes.";
@@ -305,6 +311,37 @@ export function fakeNotion() {
     return { object: "list", results: slice, has_more: start + 2 < results.length, next_cursor: start + 2 < results.length ? String(start + 2) : null };
   };
 
+  // Both representations come from the same mutable semantic fixture. The historical baseline uses
+  // the legacy header and endpoints; the candidate must use the current source endpoints.
+  function modernParent(value: unknown) {
+    const p = value as { type?: string; database_id?: string };
+    return p?.type === "database_id" && p.database_id && SOURCE_IDS[p.database_id]
+      ? { type: "data_source_id", data_source_id: SOURCE_IDS[p.database_id], database_id: p.database_id } : value;
+  }
+  function modernPage<T extends { parent: unknown; archived: boolean }>(value: T) {
+    const { archived, ...rest } = value;
+    return { ...rest, parent: modernParent(value.parent), in_trash: archived };
+  }
+  function modernContainer(value: ReturnType<typeof database>) {
+    const { properties: _properties, archived, ...rest } = value;
+    return { ...rest, parent: modernParent(value.parent), in_trash: archived, data_sources: [{ id: SOURCE_IDS[value.id], name: value.title[0]?.plain_text }] };
+  }
+  function modernSource(value: ReturnType<typeof database>) {
+    const properties = Object.fromEntries(Object.entries(value.properties as Record<string, Record<string, unknown>>).map(([name, property]) => {
+      const relation = property.relation as { database_id: string } | undefined;
+      return [name, relation ? { ...property, relation: { ...relation, data_source_id: SOURCE_IDS[relation.database_id] } } : property];
+    }));
+    return { object: "data_source", id: SOURCE_IDS[value.id], parent: { type: "database_id", database_id: value.id },
+      database_parent: modernParent(value.parent), created_time: value.created_time, last_edited_time: value.last_edited_time,
+      in_trash: value.archived, title: value.title, properties };
+  }
+  const databases = () => [
+    database(IDS.tasks, { type: "page_id", page_id: IDS.home }, "Tasks", tasksSchema, true),
+    { ...database(IDS.projects, { type: "workspace", workspace: true }, "Projects", projectsSchema, false),
+      icon: { type: "file", file: { url: `${base}/files/pic.png?icon=1` } }, description: [rt("Every project, "), rt("by client.")] },
+    wiki(),
+  ];
+
   const server = http.createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const c of req) chunks.push(c as Buffer);
@@ -325,6 +362,9 @@ export function fakeNotion() {
       return res.end(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]));
     }
     if (req.headers.authorization !== "Bearer secret_good_token") return send(401, { code: "unauthorized", message: "API token is invalid." });
+    const version = req.headers["notion-version"];
+    if (version !== "2022-06-28" && version !== "2026-03-11") return send(400, { code: "invalid_version", message: "Unexpected API version" });
+    const modern = version === "2026-03-11";
     const p = url.pathname;
     const cursor = body.start_cursor ?? url.searchParams.get("start_cursor");
     if (p === "/v1/users/me") return send(200, { object: "user", id: "bot", type: "bot", bot: {} });
@@ -356,13 +396,29 @@ export function fakeNotion() {
             wiki(),
             ...tasksRows(),
             ...(added ? [page("99999999-9999-9999-9999-999999999999", { type: "workspace", workspace: true }, "Incremental page", "2024-02-01T10:00:00.000Z")] : []),
-          ].filter((x) => !omitted || x.id !== IDS.notes),
+          ].filter((x) => !omitted || x.id !== IDS.notes).map(x => !modern ? x : x.object === "database"
+            ? modernSource(x as ReturnType<typeof database>) : modernPage(x)),
           cursor,
         ),
       );
     }
     let m = /^\/v1\/databases\/([^/]+)\/query$/.exec(p);
-    if (m) return send(200, list(m[1] === IDS.tasks ? [...tasksRows(), wiki()] : m[1] === IDS.wiki ? [] : projectRows(), cursor));
+    if (m && !modern) return send(200, list(m[1] === IDS.tasks ? [...tasksRows(), wiki()] : m[1] === IDS.wiki ? [] : projectRows(), cursor));
+    m = /^\/v1\/databases\/([^/]+)$/.exec(p);
+    if (m && modern) {
+      const found = databases().find(d => d.id === m![1]);
+      if (found) return send(200, modernContainer(found));
+    }
+    m = /^\/v1\/data_sources\/([^/]+)(\/query)?$/.exec(p);
+    if (m && modern) {
+      const found = databases().find(d => SOURCE_IDS[d.id] === m![1]);
+      if (found) {
+        if (!m[2]) return send(200, modernSource(found));
+        const rows = found.id === IDS.tasks ? [...tasksRows().map(modernPage), modernSource(wiki())]
+          : found.id === IDS.projects ? projectRows().map(modernPage) : [];
+        return send(200, list(rows, cursor));
+      }
+    }
     m = /^\/v1\/blocks\/([^/]+)\/children$/.exec(p);
     if (m && breakContent) return send(400, { code: "validation_error", message: "Broken on purpose." });
     if (m) return send(200, list(blocksOf(m[1]!).map(strip), cursor));
