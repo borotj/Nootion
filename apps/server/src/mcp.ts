@@ -11,7 +11,7 @@ import { viewSettings, viewSettingsError } from "./view-settings.js";
 import { linkedCreate, linkedAdd, linkedUpdate } from "./linked-view-contract.js";
 import { widgetCreate, widgetUpdate } from "./dashboard-widget-contract.js";
 
-import { columnGroupCreate } from "./dashboard-layout-contract.js";
+import { columnGroupCreate, columnGroupResize } from "./dashboard-layout-contract.js";
 import { bulkId, bulkCreateItem, bulkUpdateItem, conflictPolicy, bytes, itemLimitError, issuanceTargets, normalizeOperationId, identityStop, nonRetryableTail, BULK_BUDGET_MS, MAX_BULK_BYTES, MAX_BULK_ROWS, type BulkResult } from "./bulk-row-contract.js";
 
 const VERSION = "1.3.0";
@@ -542,6 +542,17 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
       annotations: write,
     },
     async ({ pageId, ...body }) => json(await call("POST", "/pages/" + encodeURIComponent(pageId) + "/dashboard-layout", body)),
+  );
+
+  tool(
+    "resize_dashboard_column_group",
+    {
+      title: "Resize an existing native dashboard column group",
+      description: "Change only existing native column widths in place. Supply group ID, all ordered column IDs, fresh revision and width fractions or null to reset. Stale requests refuse; list and reconcile. No relocation or legacy adoption.",
+      inputSchema: { pageId: id("host page"), ...columnGroupResize.shape },
+      annotations: write,
+    },
+    async ({ pageId, ...body }) => json(await call("PATCH", "/pages/" + encodeURIComponent(pageId) + "/dashboard-layout", body)),
   );
 
   tool(

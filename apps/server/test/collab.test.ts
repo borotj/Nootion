@@ -156,7 +156,18 @@ describe("real-time editing", { timeout: 15000 }, () => {
     const stale = await boris.post(linked, { databaseId, linkId: "stale-layout", placement: { parentColumnId: columnIds[0], index: 1, expectedRevision: before.revision } });
     expect(stale.statusCode, stale.body).toBe(409);
     const current = (await boris.get(endpoint)).json();
-    const args = { databaseId, linkId: "live-layout", placement: { parentColumnId: columnIds[0], index: 1, expectedRevision: current.revision } };
+    const resize = { blockId: groupId, columnIds, widths: [0.25, 0.75], expectedRevision: before.revision };
+    expect((await boris.patch(endpoint, resize)).statusCode).toBe(409);
+    const identity = (el: Y.XmlElement) => Y.createRelativePositionFromTypeIndex(el, 0).type;
+    const groupIdentity = identity(aGroup), leftIdentity = identity(aColumn), rightIdentity = identity(bColumn);
+    expect(groupIdentity).not.toBeNull();
+    const resized = await boris.patch(endpoint, { ...resize, expectedRevision: current.revision });
+    expect(resized.statusCode, resized.body).toBe(200);
+    await expect.poll(() => [aGroup.get(0), bGroup.get(1)].map(c => (c as Y.XmlElement).getAttribute("width"))).toEqual([0.25, 0.75]);
+    expect(identity(getGroup(a.doc))).toEqual(groupIdentity);
+    expect(identity(getGroup(a.doc).get(0) as Y.XmlElement)).toEqual(leftIdentity);
+    expect(identity(getGroup(b.doc).get(1) as Y.XmlElement)).toEqual(rightIdentity);
+    const args = { databaseId, linkId: "live-layout", placement: { parentColumnId: columnIds[0], index: 1, expectedRevision: resized.json().revision } };
     expect((await alice.post(linked, args)).statusCode).toBe(404);
     const inserted = await boris.post(linked, args);
     expect(inserted.statusCode, inserted.body).toBe(200);
@@ -173,6 +184,10 @@ describe("real-time editing", { timeout: 15000 }, () => {
     await wait(400);
     expect(textOf(b.doc)).toContain("Keep offline column text");
     expect(textOf(b.doc)).toContain("Keep concurrent column text");
+    expect(identity(getGroup(b.doc))).toEqual(groupIdentity);
+    expect(identity(getGroup(b.doc).get(0) as Y.XmlElement)).toEqual(leftIdentity);
+    expect(identity(getGroup(b.doc).get(1) as Y.XmlElement)).toEqual(rightIdentity);
+    expect((getGroup(b.doc).get(1) as Y.XmlElement).getAttribute("width")).toBe(0.75);
     expect(getGroup(a.doc)).toBe(aGroup);
     expect(aGroup.get(0)).toBe(aColumn);
     // A user with host access but not source access cannot discover the linked block or anchor to it.
