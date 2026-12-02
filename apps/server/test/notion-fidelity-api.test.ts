@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FidelityReader, notionObjectId, ownedSourcePair, linkedSourceId, FIDELITY_NOTION_VERSION } from "../src/notion/fidelity-api.js";
+import { FidelityReader, notionObjectId, ownedSourcePair, linkedSourceId, linkedPlacement, FIDELITY_NOTION_VERSION } from "../src/notion/fidelity-api.js";
 import { viewFixture } from "./notion-view-fixture.js";
 
 const [ordinary, gallery, calendar] = viewFixture.views;
@@ -36,6 +36,29 @@ describe("Notion fidelity discovery contract", () => {
     await expect(cycle.views({ databaseId: db })).rejects.toThrow("continuation");
     const duplicate = new FidelityReader(async () => list([ordinary.id, notionObjectId(ordinary.id)!]));
     await expect(duplicate.views({ databaseId: db })).rejects.toThrow("Duplicate");
+  });
+
+  it("requires an observed child block and matching container parent and source for linked placement", async () => {
+    const host = "40000000-0000-4000-8000-000000000001";
+    const parent = { type: "page_id" as const, page_id: host };
+    const block = { object: "block", id: linked, type: "child_database", in_trash: false, parent, child_database: { title: "Same name" } };
+    const container = { object: "database", id: linked, in_trash: false, parent, data_sources: [] };
+    const owner = { object: "database", id: db, in_trash: false, data_sources: [{ id: ds }] };
+    const source = { object: "data_source", id: ds, in_trash: false, parent: { type: "database_id", database_id: db }, properties: {} };
+    const input = { block, container, owner, source, parent: { type: "page_id" as const, id: host }, views: [gallery, calendar] };
+    const reader = new FidelityReader(async (method, path) => {
+      expect(method).toBe("GET");
+      expect(path).toBe("/blocks/" + host + "/children?page_size=100");
+      return { object: "list", results: [block], has_more: false, next_cursor: null };
+    });
+    expect(await reader.children(host)).toEqual([block]);
+    expect(linkedPlacement(input)).toEqual({ containerId: notionObjectId(linked), databaseId: notionObjectId(db), dataSourceId: notionObjectId(ds) });
+    expect(linkedPlacement({ ...input, block: { ...block, id: db } })).toBeNull();
+    expect(linkedPlacement({ ...input, block: { ...block, type: "unsupported" } })).toBeNull();
+    expect(linkedPlacement({ ...input, container: { ...container, parent: { type: "page_id", page_id: db } } })).toBeNull();
+    expect(linkedPlacement({ ...input, container: { ...container, data_sources: [{ id: db }] } })).toBeNull();
+    expect(linkedPlacement({ ...input, views: [gallery, gallery] })).toBeNull();
+    expect(linkedPlacement({ ...input, views: [gallery, { ...calendar, data_source_id: db }] })).toBeNull();
   });
 
   it("does not infer ownership or treat mixed or absent sources as a single one", async () => {

@@ -5,7 +5,7 @@ import {
 
 /** A verified source property and its already resolved native counterpart. */
 export interface ViewPropertyBinding {
-  source: { id: string; name: string; type: string; options?: readonly { id: string; name: string }[] };
+  source: { id: string; name: string; type: string; options?: readonly { id: string; name: string }[]; groups?: readonly { name: string }[] };
   local: DatabaseProperty;
 }
 
@@ -54,6 +54,9 @@ function compatibleType(p: ViewPropertyBinding): boolean {
 
 function option(p: ViewPropertyBinding, value: unknown): string | undefined {
   if (!text(value)) return undefined;
+  // 2026-03-11 status equals/not-equals can also name a group. Require known group metadata
+  // and a non-ambiguous individual option, rather than invent group membership semantics.
+  if (p.source.type === "status" && (!p.source.groups || p.source.groups.some(g => g.name === value))) return undefined;
   const source = unique((p.source.options ?? []).filter(o => o.name === value));
   return source && unique((p.local.config.options ?? []).filter(o => o.id === source.id))?.id;
 }
@@ -209,7 +212,7 @@ export function convertNotionView(raw: unknown, ctx: ViewConversionContext): Con
         for (const [i, rawColumn] of c.properties.entries()) {
           const path = "configuration.properties." + i;
           const column = object(rawColumn);
-          const p = column && property(ctx, column.property_id);
+          const p = column && unique(ctx.properties.filter(p => p.source.id === column.property_id));
           if (!column || !p || seen.has(p.local.id) || columns.length >= 500) {
             note(path, "unresolved_or_duplicate_column");
             continue;
@@ -226,7 +229,7 @@ export function convertNotionView(raw: unknown, ctx: ViewConversionContext): Con
           }
           if (p.local.type === "title" && columns.length) note(path, "native_title_first");
           for (const key of Object.keys(column)) {
-            if (!["property_id", "visible", "width"].includes(key) && column[key] != null) note(path + "." + key, "unsupported_column_setting");
+            if (!["property_id", "visible", "width"].includes(key) && column[key] != null) note(path, "unsupported_column_setting");
           }
           columns.push(converted);
         }
@@ -290,7 +293,7 @@ export function convertNotionView(raw: unknown, ctx: ViewConversionContext): Con
         } else note("configuration.cover", "unsupported_preview");
       }
     }
-    for (const key of Object.keys(c)) if (!known.has(key) && c[key] != null) note("configuration." + key, "unsupported_setting");
+    for (const key of Object.keys(c)) if (!known.has(key) && c[key] != null) note("configuration", "unsupported_setting");
   }
   const parsed = viewConfigSchema.safeParse(config);
   if (!parsed.success) {

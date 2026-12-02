@@ -3,7 +3,7 @@ export const viewFixture = {
   properties: [
     { id: "title", name: "Name", type: "title" },
     { id: "score", name: "Score", type: "number" },
-    { id: "status", name: "Status", type: "status", options: [{ id: "todo", name: "Todo" }, { id: "done", name: "Done" }] },
+    { id: "status", name: "Status", type: "status", options: [{ id: "todo", name: "Todo" }, { id: "done", name: "Done" }], groups: [{ name: "To-do" }, { name: "Complete" }] },
     { id: "date", name: "Due", type: "date" },
     { id: "files", name: "Images", type: "files" },
   ],

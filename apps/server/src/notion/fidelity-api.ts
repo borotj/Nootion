@@ -90,6 +90,14 @@ export class FidelityReader {
     return readAll(cursor => this.request("POST", path, { page_size: 100, ...(cursor ? { start_cursor: cursor } : {}) }), ["page", "data_source"]);
   }
 
+  /** Child block traversal is separate from source discovery: view metadata alone is not placement evidence. */
+  children(parentId: string) {
+    const path = "/blocks/" + apiId(parentId) + "/children?";
+    return readAll(cursor => this.request("GET", path + new URLSearchParams({
+      page_size: "100", ...(cursor ? { start_cursor: cursor } : {}),
+    })), ["block"]);
+  }
+
   async views(scope: { databaseId: string } | { dataSourceId: string }) {
     const byDatabase = "databaseId" in scope;
     const id = requireId(byDatabase ? scope.databaseId : scope.dataSourceId);
@@ -131,13 +139,48 @@ export function linkedSourceId(containerId: string, views: readonly unknown[]): 
   const container = notionObjectId(containerId);
   if (!container || !views.length) return null;
   const sources = new Set<string>();
+  const viewIds = new Set<string>();
   for (const raw of views) {
     const v = record(raw);
     const parent = record(v?.parent);
     if (!v || v.object !== "view" || !notionObjectId(v.id) || parent?.type !== "database_id" || notionObjectId(parent.database_id) !== container) return null;
+    const viewId = notionObjectId(v.id)!;
+    if (viewIds.has(viewId)) return null;
+    viewIds.add(viewId);
     const id = notionObjectId(v.data_source_id);
     if (!id) return null; // Mixed-source/dashboard containers are not inferred.
     sources.add(id);
   }
   return sources.size === 1 ? [...sources][0]! : null;
+}
+
+/** Use an observed physical child block, not a matching display name or a source view URL.
+ * Nested placement is supported only when the caller has independently verified the enclosing path.
+ * The caller must still check native host and source authorization at persistence time. */
+export function linkedPlacement(input: {
+  block: unknown;
+  parent: { type: "page_id" | "block_id"; id: string };
+  container: unknown;
+  views: readonly unknown[];
+  owner: unknown;
+  source: unknown;
+}): { containerId: string; databaseId: string; dataSourceId: string } | null {
+  const block = record(input.block);
+  const container = record(input.container);
+  const pair = ownedSourcePair(input.owner, input.source);
+  const parentId = notionObjectId(input.parent.id);
+  const blockId = notionObjectId(block?.id);
+  const blockParent = record(block?.parent);
+  const containerParent = record(container?.parent);
+  if (!pair || !parentId || !blockId || !container ||
+      container.object !== "database" || container.in_trash !== false ||
+      block?.object !== "block" || block.type !== "child_database" || block.in_trash !== false ||
+      notionObjectId(container.id) !== blockId || blockId === pair.databaseId ||
+      blockParent?.type !== input.parent.type || notionObjectId(blockParent[input.parent.type]) !== parentId ||
+      containerParent?.type !== input.parent.type || notionObjectId(containerParent[input.parent.type]) !== parentId ||
+      linkedSourceId(blockId, input.views) !== pair.dataSourceId) return null;
+  // A container can report no locally owned sources. Never allow a second or conflicting source.
+  if (!Array.isArray(container.data_sources) || container.data_sources.length > 1 ||
+      (container.data_sources.length === 1 && notionObjectId(record(container.data_sources[0])?.id) !== pair.dataSourceId)) return null;
+  return { containerId: blockId, ...pair };
 }

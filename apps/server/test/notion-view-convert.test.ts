@@ -70,6 +70,28 @@ describe("Notion saved view conversion", () => {
     ] } });
   });
 
+  it("does not mistake a 2026-03-11 status group name for an individual option", () => {
+    const changed: ViewConversionContext = { properties: ctx.properties.map(p => p.source.id === "status"
+      ? { ...p, source: { ...p.source, groups: [{ name: "Todo" }] } }
+      : p) };
+    const v = convertNotionView(viewFixture.views[0], changed);
+    expect(v).toMatchObject({ outcome: "degraded", issues: [{ path: "filter", mayShowMoreRows: true }] });
+    if (v.outcome === "omitted") throw new Error("Table was omitted");
+    expect(v.config.filters).toBeUndefined();
+  });
+
+  it("does not echo unknown configuration keys into diagnostic paths or match a property ID by name", () => {
+    const v = convertNotionView({ ...viewFixture.views[0], configuration: { type: "table", properties: [
+      { property_id: "Score", visible: true },
+    ], "https://example.org/private": "private-value" } }, ctx);
+    expect(v).toMatchObject({ outcome: "degraded", issues: [
+      { path: "configuration.properties.0", reason: "unresolved_or_duplicate_column" },
+      { path: "configuration", reason: "unsupported_setting" },
+    ] });
+    expect(JSON.stringify(v)).not.toContain("example.org");
+    expect(JSON.stringify(v)).not.toContain("private-value");
+  });
+
   it("does not infer filter or sort semantics after a local property type change", () => {
     const changed: ViewConversionContext = { properties: ctx.properties.map(p => p.source.id === "score"
       ? { ...p, local: { ...p.local, type: "text" } }
