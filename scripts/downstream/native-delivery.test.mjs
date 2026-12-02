@@ -1,16 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {planDelivery,invocationId,verifyBuildJobs,requireChannelIdentity,requirePreviousChannel,verifyCopyPreview} from './native-delivery.mjs';
+import {planDelivery,invocationId,verifyBuildJobs,acceptanceStatus,requireChannelIdentity,requirePreviousChannel,verifyCopyPreview} from './native-delivery.mjs';
 const source='a'.repeat(40), base={source,current:source,actor:'owner',trigger:'owner',owner:'owner',protectedRef:true,event:'push',transition:false,channel:{},exact:null};
-test('first native publication is explicitly dispatched, normal push is automatic',()=>{
-  assert.equal(planDelivery(base),'build');
-  assert.equal(planDelivery({...base,exact:{}}),'reuse');
+test('bootstrap, retry and ordinary delivery distinguish absent and incomplete channels',()=>{
+  const exact={source,digest:'sha256:'+'1'.repeat(64),platform_digest:'sha256:'+'2'.repeat(64),config:'sha256:'+'3'.repeat(64)};
+  const prior={...exact,source:'b'.repeat(40)};
+  assert.equal(planDelivery({...base,channel:prior,acceptance:'unavailable'}),'build');
+  assert.equal(planDelivery({...base,channel:prior,exact,acceptance:'accepted'}),'reuse');
   assert.equal(planDelivery({...base,transition:true,channel:null}),'validate');
-  assert.equal(planDelivery({...base,event:'workflow_dispatch',purpose:'bootstrap',transition:true,channel:null}),'build');
+  const bootstrap={...base,event:'workflow_dispatch',purpose:'bootstrap',transition:true,channel:null};
+  assert.equal(planDelivery(bootstrap),'build');
+  assert.equal(planDelivery({...bootstrap,exact,acceptance:'incomplete'}),'reuse');
+  assert.equal(planDelivery({...bootstrap,purpose:'retry',exact,acceptance:'incomplete'}),'reuse');
+  assert.equal(planDelivery({...bootstrap,channel:exact,exact,acceptance:'incomplete'}),'reuse');
+  assert.equal(planDelivery({...base,event:'workflow_dispatch',purpose:'retry',channel:exact,exact,acceptance:'incomplete'}),'reuse');
+  assert.throws(()=>planDelivery({...bootstrap,exact,acceptance:'accepted'}));
+  assert.throws(()=>planDelivery({...bootstrap,channel:exact,exact,acceptance:'accepted'}));
   assert.throws(()=>planDelivery({...base,channel:null}));
-  assert.throws(()=>planDelivery({...base,event:'workflow_dispatch',purpose:'bootstrap',transition:true,channel:null,exact:{}}));
-  assert.throws(()=>planDelivery({...base,event:'workflow_dispatch',purpose:'retry',channel:null}));
+  assert.throws(()=>planDelivery({...base,event:'workflow_dispatch',purpose:'retry',channel:null,exact}));
+  assert.throws(()=>planDelivery({...base,channel:prior,acceptance:'incomplete'}));
+  assert.throws(()=>planDelivery({...base,channel:exact,exact:{...exact,digest:'wrong'},acceptance:'accepted'}));
+  assert.throws(()=>planDelivery({...base,attempt:'2'}));
 });
 test('stale, unprotected, untrusted, or unsupported events cannot publish',()=>{
   for(const change of [{current:'b'.repeat(40)},{protectedRef:false},{actor:'bot'},{trigger:'other'},{event:'pull_request'},{event:'schedule'},{event:'workflow_dispatch',purpose:'validate'}])
@@ -24,14 +35,15 @@ test('native provenance binds exact subject and single invocation',()=>{
   assert.throws(()=>invocationId([{verificationResult:{statement}}],'sha256:'+'c'.repeat(64)));
   assert.throws(()=>invocationId([],digest));
 });
-test('native proof requires exact successful jobs and live evidence',()=>{
+test('native reuse requires original successful jobs, not historical artifact retention',()=>{
   const r={run:{id:10,run_attempt:1,head_sha:source,head_branch:'develop',path:'.github/workflows/ci.yml',
     repository:{full_name:'borotj/Nootion'},event:'push'},source,runId:'10',attempt:'1',
     jobs:[{name:'test',conclusion:'success'},{name:'delivery',conclusion:'success'}],
     artifacts:['audit-1','image-security-1'].map(name=>({name,expired:false,size_in_bytes:1,workflow_run:{id:10,head_sha:source}}))};
   verifyBuildJobs(r);
   assert.throws(()=>verifyBuildJobs({...r,jobs:r.jobs.slice(0,1)}));
-  assert.throws(()=>verifyBuildJobs({...r,artifacts:r.artifacts.slice(0,1)}));
+  verifyBuildJobs({...r,artifacts:[]});
+  verifyBuildJobs({...r,artifacts:r.artifacts.map(a=>({...a,expired:true}))});
   assert.throws(()=>verifyBuildJobs({...r,run:{...r.run,head_sha:'b'.repeat(40)}}));
 });
 
@@ -48,4 +60,12 @@ test('concurrent channel changes and nonidentical root copies stop',()=>{
   verifyCopyPreview(raw,digest);
   verifyCopyPreview(Buffer.concat([raw,Buffer.from('\n')]),digest);
   assert.throws(()=>verifyCopyPreview(Buffer.from('{"schemaVersion":2,"manifests":[]}'),digest));
+});
+
+test('historical acceptance is never invented from absent or failed runs',()=>{
+  const jobs=['test','delivery','verify','channel'].map(name=>({name,conclusion:'success'}));
+  assert.equal(acceptanceStatus([]),'unavailable');
+  assert.equal(acceptanceStatus([{run:{conclusion:'failure'},jobs}]),'incomplete');
+  assert.equal(acceptanceStatus([{run:{conclusion:'success'},jobs}]),'accepted');
+  assert.equal(acceptanceStatus([{run:{conclusion:'success'},jobs:[{name:'delivery',conclusion:'skipped'}]}]),'unavailable');
 });

@@ -1,9 +1,7 @@
 // Small native delivery guards. No approval envelope or manifest protocol.
 import {execFileSync} from 'node:child_process';
-import {appendFileSync,readFileSync,mkdtempSync,rmSync} from 'node:fs';
+import {appendFileSync,readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {inspectManifest,requireLocalIdentity} from './registry-manifest.mjs';
 const repo='borotj/Nootion', image='ghcr.io/borotj/nootion', workflow='.github/workflows/ci.yml';
@@ -12,21 +10,26 @@ const need=(v,m)=>{if(!v)throw Error(m);};
 const exec=(cmd,args)=>execFileSync(cmd,args,{encoding:'utf8',timeout:60000,maxBuffer:16*1024*1024}).trim();
 const git=(...args)=>exec('git',args);
 const api=path=>JSON.parse(exec('gh',['api',path]));
-export function planDelivery({event,purpose,current,source,actor,trigger,owner,protectedRef,transition,channel,exact}){
-  need(sha.test(source)&&source===current&&actor===owner&&trigger===owner&&protectedRef,'Untrusted or stale develop delivery');
+export function planDelivery({event,purpose,current,source,actor,trigger,owner,protectedRef,transition,channel,exact,acceptance,attempt='1'}){
+  need(sha.test(source)&&source===current&&actor===owner&&trigger===owner&&protectedRef&&attempt==='1',
+    'Untrusted, stale or rerun develop delivery; use a fresh exact-head dispatch');
+  if(channel?.source===source) requireChannelIdentity(channel,exact);
   if(event==='push'){
     if(!channel){
       need(transition&&!exact,'Missing established develop channel or partial bootstrap; explicit reconciliation required');
       return 'validate';
     }
-    need(!transition,'Unexpected existing channel at transition');
-  } else {
+    need(!transition&&acceptance!=='incomplete','Incomplete channel; owner retry required');
+  }else{
     need(event==='workflow_dispatch'&&['bootstrap','retry'].includes(purpose),'Invalid native delivery event');
-    if(purpose==='bootstrap'){
-      need(transition&&!channel&&!exact,'Bootstrap is allowed once on the exact transition merge before any native tag exists');
-      return 'build';
+    if(!channel){
+      need(transition&&acceptance!=='accepted','Missing established develop channel; explicit reconciliation required');
+      need(purpose==='bootstrap'||exact,'No partial native image to retry');
+    }else if(purpose==='bootstrap'){
+      need(transition&&channel.source===source&&acceptance==='incomplete','Channel already initialized');
     }
-    need(channel,'Retry requires initialized channel; partial bootstrap needs reconciliation');
+    if(acceptance==='incomplete')
+      need(exact&&(!channel||channel.source===source),'Only the exact incomplete current image may be retried');
   }
   return exact?'reuse':'build';
 }
@@ -57,15 +60,24 @@ export function invocationId(verified,sourceDigest){
   need(ids.size===1,'Ambiguous build provenance');
   const [run,attempt]=[...ids][0].split('/');return {run,attempt};
 }
-export function verifyBuildJobs({run,jobs,artifacts,source,runId,attempt}){
+// Reusing an exact image requires its original successful build/test jobs, not
+// expiring ZIPs. Every current delivery separately checks fresh full reports.
+export function verifyBuildJobs({run,jobs,source,runId,attempt}){
   need(String(run?.id)===runId&&String(run.run_attempt)===attempt&&run.head_sha===source&&
     run.head_branch==='develop'&&run.path===workflow&&run.repository?.full_name===repo&&
     ['push','workflow_dispatch'].includes(run.event),'Wrong build run identity');
   need(Array.isArray(jobs)&&['test','delivery'].every(name=>jobs.filter(j=>j.name===name&&j.conclusion==='success').length===1),
     'Missing successful native test or delivery job');
-  need(Array.isArray(artifacts)&&['audit-','image-security-'].every(prefix=>artifacts.filter(a=>
-    a.name===prefix+attempt&&!a.expired&&a.size_in_bytes>0&&String(a.workflow_run?.id)===runId&&a.workflow_run?.head_sha===source).length===1),
-    'Native security evidence missing or expired');
+}
+export function acceptanceStatus(history){
+  let incomplete=false;
+  for(const {run,jobs} of history){
+    const successful=name=>jobs.filter(j=>j.name===name&&j.conclusion==='success').length===1;
+    if(run.conclusion==='success'&&successful('verify')&&successful('channel'))return 'accepted';
+    if(jobs.some(j=>['delivery','verify','channel'].includes(j.name)&&!['skipped','cancelled',null].includes(j.conclusion)))
+      incomplete=true;
+  }
+  return incomplete?'incomplete':'unavailable';
 }
 function checkHead(source){
   need(sha.test(source)&&git('rev-parse','HEAD')===source&&
@@ -84,41 +96,49 @@ function ownerIntegration(source,owner){
   const p=api('repos/'+repo+'/pulls/'+merged[0].number);
   need(p.merged===true&&p.merged_by?.login===owner&&p.merge_commit_sha===source,'Integration was not merged by owner');
 }
-export async function verifyProvenance(identity){
+export async function verifyProvenance(identity, requireBuild=false){
   need(identity&&digest.test(identity.digest)&&sha.test(identity.source),'Invalid image identity');
   const verified=JSON.parse(exec('gh',['attestation','verify','oci://'+image+'@'+identity.digest,
     '--repo',repo,'--signer-workflow',repo+'/'+workflow,'--source-ref','refs/heads/develop',
     '--source-digest',identity.source,'--deny-self-hosted-runners','--predicate-type','https://slsa.dev/provenance/v1','--format','json']));
   const {run,attempt}=invocationId(verified,identity.digest);
-  const root='repos/'+repo+'/actions/runs/'+run;
-  const metadata=api(root+'/attempts/'+attempt), jobList=api(root+'/attempts/'+attempt+'/jobs?per_page=100'),
-    artifactList=api(root+'/artifacts?per_page=100');
-  need(jobList.total_count===jobList.jobs?.length&&artifactList.total_count===artifactList.artifacts?.length,'Incomplete native evidence listing');
-  verifyBuildJobs({run:metadata,jobs:jobList.jobs,artifacts:artifactList.artifacts,source:identity.source,runId:run,attempt});
+  if(requireBuild){
+    const root='repos/'+repo+'/actions/runs/'+run;
+    const metadata=api(root+'/attempts/'+attempt), jobList=api(root+'/attempts/'+attempt+'/jobs?per_page=100');
+    need(jobList.total_count===jobList.jobs?.length,'Incomplete native build evidence');
+    verifyBuildJobs({run:metadata,jobs:jobList.jobs,source:identity.source,runId:run,attempt});
+  }
   return {run,attempt};
 }
-function verifyChannelAcceptance(source){
-  const list=api('repos/'+repo+'/actions/workflows/ci.yml/runs?head_sha='+source+'&branch=develop&status=success&per_page=100');
-  need(Array.isArray(list.workflow_runs)&&list.total_count===list.workflow_runs.length,'Incomplete channel acceptance history');
+function channelAcceptance(source){
+  const list=api('repos/'+repo+'/actions/workflows/ci.yml/runs?head_sha='+source+'&branch=develop&per_page=100');
+  need(Array.isArray(list.workflow_runs)&&list.total_count===list.workflow_runs.length,'Incomplete channel history listing');
+  const history=[];
   for(const run of list.workflow_runs){
-    if(run.head_sha!==source||run.head_branch!=='develop'||run.path!==workflow||run.repository?.full_name!==repo||
-      run.conclusion!=='success'||!['push','workflow_dispatch'].includes(run.event))continue;
+    need(run.head_sha===source&&run.head_branch==='develop'&&run.path===workflow&&
+      run.repository?.full_name===repo,'Conflicting channel run identity');
+    if(!['push','workflow_dispatch'].includes(run.event)||run.status!=='completed')continue;
     const jobs=api('repos/'+repo+'/actions/runs/'+run.id+'/attempts/'+run.run_attempt+'/jobs?per_page=100');
     need(jobs.total_count===jobs.jobs?.length,'Incomplete channel job history');
-    if(['verify','channel'].every(name=>jobs.jobs.filter(j=>j.name===name&&j.conclusion==='success').length===1))return;
+    history.push({run,jobs:jobs.jobs});
   }
-  throw Error('Channel has no independently verified successful native advance; explicit reconciliation required');
+  return acceptanceStatus(history);
 }
 async function channelState(source){
   const channel=await inspectManifest('develop');
   if(channel){
+    // Historical ordering uses durable signed provenance, not old job/artifact retention.
     await verifyProvenance(channel);
-    verifyChannelAcceptance(channel.source);
     git('merge-base','--is-ancestor',channel.source,source);
-    const exact=await inspectManifest('develop-'+channel.source);
-    need(exact?.digest===channel.digest,'Channel is not bound to its immutable tag');
+    requireChannelIdentity(channel,await inspectManifest('develop-'+channel.source));
   }
   return channel;
+}
+function plannedMode(source,channel,exact,acceptance){
+  return planDelivery({event:process.env.GITHUB_EVENT_NAME,purpose:process.env.PURPOSE,current:source,source,
+    actor:process.env.GITHUB_ACTOR,trigger:process.env.TRIGGERING_ACTOR,owner:process.env.OWNER,
+    protectedRef:process.env.PROTECTED_REF==='true',transition:transition(source),channel,exact,acceptance,
+    attempt:process.env.GITHUB_RUN_ATTEMPT});
 }
 const output=values=>appendFileSync(process.env.GITHUB_OUTPUT,Object.entries(values).map(([k,v])=>k+'='+v+'\n').join(''));
 async function main(){
@@ -128,42 +148,38 @@ async function main(){
     const owner=process.env.OWNER;
     ownerIntegration(source,owner);
     const channel=await channelState(source), exact=await inspectManifest('develop-'+source);
-    const mode=planDelivery({event:process.env.GITHUB_EVENT_NAME,purpose:process.env.PURPOSE,current:source,source,
-      actor:process.env.GITHUB_ACTOR,trigger:process.env.TRIGGERING_ACTOR,owner,protectedRef:process.env.PROTECTED_REF==='true',
-      transition:transition(source),channel,exact});
-    if(mode==='reuse')await verifyProvenance(exact);
+    const acceptance=channelAcceptance(channel?.source||source);
+    const mode=plannedMode(source,channel,exact,acceptance);
+    if(channel&&acceptance==='unavailable')console.warn('Historical channel acceptance unavailable; verified provenance and ancestry only');
+    if(mode==='reuse')await verifyProvenance(exact,true);
     output({mode,digest:exact?.digest||'',config:exact?.config||'',platform:exact?.platform_digest||'',channel:channel?.digest||''});
   }else if(command==='verify'){
     const exact=await inspectManifest('develop-'+source);
     need(exact?.digest===expectedDigest&&exact.config===expectedConfig,'Published image identity differs from tested image');
     requireLocalIdentity(expectedLocal,exact);
-    const provenance=await verifyProvenance(exact);
+    const provenance=await verifyProvenance(exact,true);
     output({digest:exact.digest,config:exact.config,run:provenance.run,attempt:provenance.attempt});
     console.log(JSON.stringify({...exact,...provenance}));
   }else if(command==='monitor'){
     const channel=await channelState(source);
     need(channel,'No accepted native channel; qualification or reconciliation required');
-    const proof=await verifyProvenance(channel);
-    const dir=mkdtempSync(join(tmpdir(),'nootion-native-monitor-'));
-    try{
-      exec('gh',['run','download',proof.run,'--repo',repo,'--name','image-security-'+proof.attempt,'--dir',dir]);
-      const previous=JSON.parse(readFileSync(join(dir,'normalized.json'),'utf8'));
-      const current=JSON.parse(readFileSync('security-evidence/normalized.json','utf8'));
-      requireLocalIdentity(previous.image_id,channel);
-      need(previous.source_sha===channel.source&&
-        /^[a-f0-9]{64}$/.test(previous.runtime_sha256)&&current.runtime_sha256===previous.runtime_sha256,
-        'Scheduled runtime drift or missing native evidence; review required');
-      const policy=JSON.parse(readFileSync('docs/downstream/security-review.json','utf8'));
-      const vendor=JSON.parse(readFileSync('security-evidence/vendor.json','utf8'));
-      need(vendor.sha256===policy.native_policy?.reviewed_vendor_sha256,'Installed vendor security evidence changed');
-      console.log('Runtime unchanged from accepted '+channel.digest);
-    }finally{rmSync(dir,{recursive:true,force:true});}
+    const acceptance=channelAcceptance(channel.source);
+    need(acceptance!=='incomplete','Native channel has an incomplete publication; owner reconciliation required');
+    if(acceptance==='unavailable')console.warn('Historical channel acceptance unavailable; provenance verified, not a historical pass');
+    const policy=JSON.parse(readFileSync('docs/downstream/security-review.json','utf8'));
+    const current=JSON.parse(readFileSync('security-evidence/normalized.json','utf8'));
+    const vendor=JSON.parse(readFileSync('security-evidence/vendor.json','utf8'));
+    need(current.source_sha===source&&current.runtime_sha256===policy.native_policy?.reviewed_runtime_sha256&&
+      vendor.sha256===policy.native_policy?.reviewed_vendor_sha256,'Current runtime or installed vendor evidence changed');
+    console.log('Fresh current-source runtime matches reviewed security baseline; channel provenance verified: '+channel.digest);
   }else if(command==='advance'){
     const exact=await inspectManifest('develop-'+source);
     need(exact?.digest===expectedDigest&&exact.config===expectedConfig,'Exact image changed before channel update');
     const before=await channelState(source);
     requirePreviousChannel(before,process.env.PREVIOUS_CHANNEL);
-    await verifyProvenance(exact);
+    const acceptance=channelAcceptance(before?.source||source);
+    plannedMode(source,before,exact,acceptance);
+    await verifyProvenance(exact,true);
     checkHead(source);
     if(before?.digest!==exact.digest){
       const args=['buildx','imagetools','create','--prefer-index=false','--tag',image+':develop',image+'@'+exact.digest];

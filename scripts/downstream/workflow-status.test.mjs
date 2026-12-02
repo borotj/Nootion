@@ -58,3 +58,8 @@ test('native identity distinguishes tested local image from registry config and 
   assert.match(job('verify'),/\.Metadata\.ImageID security-evidence\/trivy\.json\)" = "\$LOCAL_ID"/);
   assert.match(composite,/no-cache-filters: runtime/);
 });
+
+test('native writers require a fresh run, not inherited failed-job reruns',()=>{
+  for(const name of ['delivery','channel'])assert.match(job(name),/github\.run_attempt == 1/);
+  assert.match(job('delivery-plan'),/test "\$GITHUB_RUN_ATTEMPT" = 1/);
+});

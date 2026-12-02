@@ -47,9 +47,9 @@ test("CI dispatch is idempotent and failures require review rather than blind re
 });
 
 test("new upstream releases invalidate earlier publication approval", () => {
-  const review = nextReview({ status: "approved", blockers: [], evidence_run: 123 }, release().tag_name);
+  const review = nextReview({ status: "approved", blockers: [], native_policy: { evidence: 'reviewed' } }, release().tag_name);
   assert.equal(review.status, "open");
-  assert.equal(review.evidence_run, null);
+  assert.equal(review.native_policy.evidence, 'reviewed');
   assert.ok(review.blockers.length);
   assert.ok(nextReview({ status: "open", blockers: ["existing"] }, "v4.3.2").blockers.includes("existing"));
 });
