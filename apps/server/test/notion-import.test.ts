@@ -235,6 +235,85 @@ describe("Notion import", () => {
     expect(app.db.select().from(notionLinks).where(eq(notionLinks.pageId, row.id)).get()!.provenance!.cells!.status).toBe("pending");
   });
 
+  it("allocates unique IDs only for valid explicit nulls and retries incomplete source values", async () => {
+    notion.editRef(2, undefined);
+    let result = await runImport();
+    const tasks = await getDb((await tree()).find((p) => p.title === "Tasks")!.id);
+    const ref = prop(tasks, "Ref").id;
+    const paint = tasks.rows.find((r) => r.title === "Buy paint")!;
+    const plumber = tasks.rows.find((r) => r.title === "Call plumber")!;
+    const state = (id: string) => app.db.select().from(notionLinks).where(eq(notionLinks.pageId, id)).get()!.provenance!.cells!;
+    const value = (id: string) => app.db.select().from(pages).where(eq(pages.id, id)).get()!.props?.[ref];
+    expect(value(paint.id)).toBe(7);
+    expect(value(plumber.id)).toBeUndefined();
+    expect(state(plumber.id).status).toBe("pending");
+    expect(result.job.report.details.conflict).toContainEqual(expect.objectContaining({ where: "Call plumber", item: "cells: Ref", info: "incomplete_source" }));
+
+    const explicitNull = { id: "rf", type: "unique_id", unique_id: { prefix: "TASK", number: null } };
+    notion.editRef(2, explicitNull);
+    await runImport({});
+    expect(value(plumber.id)).toBe(8);
+    expect(state(plumber.id).status).toBe("complete");
+
+    for (const property of [undefined, { id: "rf", type: "unique_id" }, { id: "rf", type: "unique_id", unique_id: { prefix: "TASK" } }, { id: "rf", type: "unique_id", unique_id: { prefix: "TASK", number: "bad" } }, { id: "rf", type: "unique_id", unique_id: { prefix: "TASK", number: 1.5 } }]) {
+      notion.editRef(1, property);
+      result = await runImport({});
+      expect(value(paint.id)).toBe(7);
+      expect(state(paint.id).status).toBe("pending");
+      expect(result.job.report.details.conflict).toContainEqual(expect.objectContaining({ where: "Buy paint", item: "cells: Ref", info: "incomplete_source" }));
+    }
+    notion.editRef(1, explicitNull);
+    await runImport({});
+    expect(value(paint.id)).toBe(7);
+    expect(state(paint.id).status).toBe("complete");
+  });
+
+  it("preserves a numeric formula snapshot on incompatible results and retries explicit nulls", async () => {
+    notion.editSnapshot(1, { type: "number", number: 12 });
+    notion.editSnapshot(2, { type: "number", number: 34 });
+    await runImport();
+    const tasks = await getDb((await tree()).find((p) => p.title === "Tasks")!.id);
+    const snapshot = prop(tasks, "Weird");
+    expect(snapshot.type).toBe("number");
+    const row = tasks.rows.find((r) => r.title === "Call plumber")!;
+    const state = () => app.db.select().from(notionLinks).where(eq(notionLinks.pageId, row.id)).get()!.provenance!.cells!;
+    const value = () => app.db.select().from(pages).where(eq(pages.id, row.id)).get()!.props?.[snapshot.id];
+    expect(value()).toBe(34);
+    expect(state().status).toBe("complete");
+    notion.editSnapshot(2, { type: "string", string: "incompatible" });
+    const result = await runImport({});
+    expect(value()).toBe(34);
+    expect(state().status).toBe("pending");
+    expect(result.job.report.details.conflict).toContainEqual(expect.objectContaining({ where: "Call plumber", item: "Weird", info: "incomplete_source" }));
+    notion.editSnapshot(2, { type: "number", number: null });
+    await runImport({});
+    expect(value()).toBeUndefined();
+    expect(state().status).toBe("complete");
+  });
+
+  it("preserves a page cover when omitted and accepts explicit null on retry", async () => {
+    await runImport();
+    const all = await tree();
+    const home = all.find((p) => p.title === "Home")!;
+    const tasks = all.find((p) => p.title === "Tasks")!;
+    const state = (id: string) => app.db.select().from(notionLinks).where(eq(notionLinks.pageId, id)).get()!.provenance!.metadata;
+    const cover = () => app.db.select().from(pages).where(eq(pages.id, home.id)).get()!.cover;
+    const original = cover();
+    expect(original).toMatch(/^\/api\/attachments\//);
+    expect(state(home.id).status).toBe("complete");
+    // Database cover omission is valid in the legacy API shape.
+    expect(state(tasks.id).status).toBe("complete");
+    notion.editHomeCover("omitted");
+    const result = await runImport({});
+    expect(cover()).toBe(original);
+    expect(state(home.id).status).toBe("pending");
+    expect(result.job.report.details.conflict).toContainEqual(expect.objectContaining({ where: "Home", item: "metadata: cover", info: "incomplete_source" }));
+    notion.editHomeCover("empty");
+    await runImport({});
+    expect(cover()).toBeNull();
+    expect(state(home.id).status).toBe("complete");
+  });
+
   it("keeps synced blocks synced: the original and its copies show the same block", async () => {
     await runImport();
     const pagesNow = await tree();

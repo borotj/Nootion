@@ -41,6 +41,14 @@ export function fakeNotion() {
   let notesTitle = "Notes";
   let price: unknown = 120;
   let priceEdited = "2024-01-03T10:00:00.000Z";
+  let task1Ref: unknown = { id: "rf", type: "unique_id", unique_id: { prefix: "TASK", number: 7 } };
+  let task2Ref: unknown = { id: "rf", type: "unique_id", unique_id: { prefix: "TASK", number: null } };
+  let task1Formula: unknown = { type: "string", string: "Buy paint" };
+  let task2Formula: unknown = { type: "string", string: "Call plumber" };
+  let task2Edited = "2024-01-03T10:00:00.000Z";
+  let homeEdited = "2024-01-02T09:00:00.000Z";
+  let homeCover: "file" | "omitted" | "empty" = "file";
+  const nextRevision = (revision: string) => new Date(Date.parse(revision) + 86_400_000).toISOString();
   let added = false;
   let omitted = false;
   let brokenPagination = false;
@@ -166,7 +174,7 @@ export function fakeNotion() {
     id,
     parent: { type: "database_id", database_id: dbId },
     created_time: "2024-01-03T09:00:00.000Z",
-    last_edited_time: id === IDS.task1 ? priceEdited : "2024-01-03T10:00:00.000Z",
+    last_edited_time: id === IDS.task1 ? priceEdited : id === IDS.task2 ? task2Edited : "2024-01-03T10:00:00.000Z",
     created_by: { id: IDS.ada },
     last_edited_by: { id: IDS.ada },
     icon: null,
@@ -195,14 +203,23 @@ export function fakeNotion() {
       Double: { id: "db", type: "formula", formula: { type: "number", number: 240 } },
       Label: { id: "lb", type: "formula", formula: { type: "string", string: "BUY PAINT" } },
       TagList: { id: "tl", type: "formula", formula: { type: "string", string: "paint,urgent" } },
-      Weird: { id: "wd", type: "formula", formula: { type: "string", string: "Buy paint" } },
+      Weird: { id: "wd", type: "formula", formula: task1Formula },
       Link: { id: "ln", type: "url", url: "https://example.org" },
       Created: { id: "cr", type: "created_time", created_time: "2024-01-03T09:00:00.000Z" },
       Phone: { id: "ph", type: "phone_number", phone_number: "+33 6 12 34 56 78" },
-      Ref: { id: "rf", type: "unique_id", unique_id: { prefix: "TASK", number: 7 } },
+      Ref: task1Ref,
     }),
     row(IDS.task2, IDS.tasks, {
       Name: { id: "title", type: "title", title: [rt("Call plumber")] },
+      Status: { id: "st", type: "status", status: null },
+      Tags: { id: "tg", type: "multi_select", multi_select: [] },
+      Due: { id: "du", type: "date", date: null },
+      Progress: { id: "pg", type: "number", number: null },
+      Assignee: { id: "as", type: "people", people: [] },
+      Weird: { id: "wd", type: "formula", formula: task2Formula },
+      Link: { id: "ln", type: "url", url: null },
+      Phone: { id: "ph", type: "phone_number", phone_number: null },
+      Ref: task2Ref,
       Done: { id: "dn", type: "checkbox", checkbox: true },
       Price: { id: "pr", type: "number", number: 80 },
       // More than 25 related rows: Notion sends them on their own.
@@ -322,7 +339,10 @@ export function fakeNotion() {
         200,
         list(
           [
-            page(IDS.home, { type: "workspace", workspace: true }, "Home", "2024-01-02T09:00:00.000Z", { type: "emoji", emoji: "🏠" }, { type: "file", file: { url: `${base}/files/pic.png?cover=1` } }),
+            {
+              ...page(IDS.home, { type: "workspace", workspace: true }, "Home", homeEdited, { type: "emoji", emoji: "🏠" }, { type: "file", file: { url: `${base}/files/pic.png?cover=1` } }),
+              ...(homeCover === "omitted" ? { cover: undefined } : homeCover === "empty" ? { cover: null } : {}),
+            },
             page(IDS.notes, { type: "page_id", page_id: IDS.home }, notesTitle, notesEdited, { type: "external", external: { url: "https://x/i.png" } }, {
               type: "external",
               external: { url: "/images/page-cover/gradients_8.png" },
@@ -376,7 +396,19 @@ export function fakeNotion() {
     omitNotes(value: boolean) { omitted = value; },
     breakPagination(value: boolean) { brokenPagination = value; },
     breakFile(value: boolean) { brokenFile = value; },
-    editPrice(value: number | string) { price = value; priceEdited = new Date(Date.parse(priceEdited) + 86_400_000).toISOString(); },
+    editPrice(value: number | string) { price = value; priceEdited = nextRevision(priceEdited); },
+    editRef(row: 1 | 2, property: unknown) {
+      if (row === 1) { task1Ref = property; priceEdited = nextRevision(priceEdited); }
+      else { task2Ref = property; task2Edited = nextRevision(task2Edited); }
+    },
+    editSnapshot(row: 1 | 2, formula: unknown) {
+      if (row === 1) { task1Formula = formula; priceEdited = nextRevision(priceEdited); }
+      else { task2Formula = formula; task2Edited = nextRevision(task2Edited); }
+    },
+    editHomeCover(value: "file" | "omitted" | "empty") {
+      homeCover = value;
+      homeEdited = nextRevision(homeEdited);
+    },
     editNotes(text: string, title = notesTitle) {
       notesText = text;
       notesTitle = title;
