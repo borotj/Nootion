@@ -725,6 +725,40 @@ describe("formula columns", () => {
     expect(data.views.map((v) => v.name)).toEqual(["Kanban"]);
   });
 
+  it("merges gallery settings atomically while preserving the historical replacement contract", async () => {
+    const d = await createDb(boris);
+    const file = await addProp(boris, d.id, "Image", "file");
+    const path = `/api/databases/${d.id}/views/${d.views[0]!.id}`;
+    const read = async () => (await getDb(boris, d.id)).views[0]!;
+    expect((await boris.patch(path, { type: "gallery", config: { showPreview: true, custom: "preserve" } })).statusCode).toBe(200);
+    const results = await Promise.all([
+      boris.patch(path, { configPatch: { previewPropertyId: file.id } }),
+      boris.patch(path, { configPatch: { cardSize: "large" } }),
+    ]);
+    expect(results.map(r => r.statusCode)).toEqual([200, 200]);
+    const merged = { showPreview: true, custom: "preserve", previewPropertyId: file.id, cardSize: "large" };
+    expect((await read()).config).toEqual(merged);
+    for (const body of [
+      { config: {}, configPatch: {} },
+      { configPatch: { custom: "reject" } },
+      { configPatch: { previewPropertyId: d.properties[0]!.id } },
+      { type: "table", configPatch: { previewPropertyId: file.id } },
+    ]) {
+      expect((await boris.patch(path, body)).statusCode).toBe(400);
+      expect((await read()).config).toEqual(merged);
+    }
+    expect((await boris.patch(path, { type: "table" })).statusCode).toBe(200);
+    expect((await read()).config).toEqual(merged);
+    expect((await boris.patch(path, { type: "gallery" })).statusCode).toBe(200);
+    expect((await boris.delete(`/api/databases/${d.id}/properties/${file.id}`)).statusCode).toBe(200);
+    expect((await boris.patch(path, { configPatch: { cardSize: "small" } })).statusCode).toBe(200);
+    expect((await read()).config).toMatchObject({ previewPropertyId: file.id });
+    expect((await boris.patch(path, { configPatch: { previewPropertyId: null } })).statusCode).toBe(200);
+    expect((await read()).config).toMatchObject({ previewPropertyId: null });
+    expect((await boris.patch(path, { config: { showPreview: false } })).statusCode).toBe(200);
+    expect((await read()).config).toEqual({ showPreview: false });
+  });
+
   it("gallery cards show the row's cover, or else the first image of its content", async () => {
     const d = await createDb(boris);
     const row = async (title: string) => (await boris.post(`/api/databases/${d.id}/rows`, { values: { [d.properties[0].id]: title } })).json().row.id as string;
