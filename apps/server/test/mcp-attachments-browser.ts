@@ -449,6 +449,9 @@ try {
   await visible(rendered);
   console.log("Chromium verified linked gallery request costs, obsolete-response discard, source change, reset and preview suppression.");
 
+  // Close the gallery scenario\'s event streams and paused network work before the existing dashboard scenarios.
+  await stopBrowser();
+  await startBrowser("chrome-dashboards-after-gallery");
   await navigate(base + "/page/" + dashboard.id);
   await visible("(() => { const c = document.querySelector('[data-chart=bar]'); return !!c && /A/.test(c.textContent) && /10/.test(c.textContent) && !/B/.test(c.textContent); })()");
   await call("update_database_row", { databaseId: database.id, rowId: row.id, values: { Score: 13 } });
