@@ -633,7 +633,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
       await call("PATCH", "/databases/" + encodeURIComponent(databaseId) + "/views/" + encodeURIComponent(viewId), {
         ...(name !== undefined ? { name } : {}),
         ...(type !== undefined ? { type } : {}),
-        ...(config ? { config: { ...view.config, ...config } } : {}),
+        ...(config ? { configPatch: config } : {}),
       });
       return json((await readSchema(call, databaseId)).views.find(v => v.id === viewId));
     },

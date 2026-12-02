@@ -195,17 +195,15 @@ export function useDatabaseActions(id: string, owner?: ViewOwner | null) {
   });
 
   const updateView = useMutation({
-    mutationFn: ({ viewId, ...body }: { viewId: string; config?: ViewConfig; name?: string; type?: ViewType }) =>
-      api(`/databases/${id}/views/${viewId}`, { method: "PATCH", body }),
+    mutationFn: ({ viewId, config, ...body }: { viewId: string; config?: ViewConfig; name?: string; type?: ViewType }) =>
+      api(`/databases/${id}/views/${viewId}`, { method: "PATCH", body: { ...body, ...(config !== undefined ? { configPatch: config } : {}) } }),
     onMutate: ({ viewId, ...changes }) => patch(d => {
       const current = d.views.find(v => v.id === viewId);
       // Do not invent authorization evidence for a new or repaired identity predicate.
       if (hasRelationIdentityFilters(current?.config) || hasRelationIdentityFilters(changes.config)) return d;
-      return { ...d, views: d.views.map(v => v.id === viewId ? { ...v, ...changes } : v) };
+      return { ...d, views: d.views.map(v => v.id === viewId ? { ...v, ...changes, config: { ...v.config, ...changes.config } } : v) };
     }),
-    onSuccess: (_result, { config }) => {
-      if (hasRelationIdentityFilters(config) || qc.getQueryData<DatabaseData>(key)?.relationIdentityTargets !== undefined) return refresh();
-    },
+    onSuccess: () => refresh(),
     onError: (err) => {
       alert(err instanceof Error ? err.message : String(err));
       return refresh();

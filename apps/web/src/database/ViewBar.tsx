@@ -89,7 +89,7 @@ export function ViewBar({
   const close = () => setMenu(null);
   const [automations, setAutomations] = useState(false);
   const config = view.config;
-  const save = (patch: Partial<ViewConfig>) => actions?.updateView.mutate({ viewId: view.id, config: { ...config, ...patch } });
+  const save = (patch: Partial<ViewConfig>) => actions?.updateView.mutate({ viewId: view.id, config: patch });
   // The chip whose popover is open, for the view it belongs to.
   const [focused, setFocused] = useState<{ viewId: string; focus: FilterFocus }>({ viewId: view.id, focus: null });
   const filterFocus = focused.viewId === view.id ? focused.focus : null;

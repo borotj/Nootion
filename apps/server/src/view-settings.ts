@@ -1,9 +1,10 @@
 import { z } from "zod";
+import { HttpError } from "./http.js";
 import { viewConfigSchema, isActiveFilter, isRelationIdentityOperator, type DatabaseProperty, type DatabaseRow } from "@nootion/shared";
 
 export const viewSettings = viewConfigSchema.pick({
   columns: true, calculations: true, filters: true, filterMode: true, simpleFilters: true, sorts: true,
-  groupBy: true, dateProperty: true, calendarMode: true, timelineScale: true, showPreview: true, cardSize: true,
+  groupBy: true, dateProperty: true, calendarMode: true, timelineScale: true, showPreview: true, cardSize: true, previewPropertyId: true,
 }).strict();
 
 export function viewSettingsError(database: { properties: DatabaseProperty[]; rows: DatabaseRow[] }, settings: z.infer<typeof viewSettings>) {
@@ -28,4 +29,12 @@ export function viewSettingsError(database: { properties: DatabaseProperty[]; ro
     return "The date property must contain dates.";
   }
   return null;
+}
+
+/** Validate an explicit selection; inherited and stale settings remain dormant. */
+export function validatePreviewSelection(properties: DatabaseProperty[], type: string, selection: unknown) {
+  if (selection === undefined || selection === null) return;
+  if (type !== "gallery" || !properties.some(p => p.id === selection && p.type === "file")) {
+    throw new HttpError(400, "invalid_input", "Select a file property of the gallery database.");
+  }
 }

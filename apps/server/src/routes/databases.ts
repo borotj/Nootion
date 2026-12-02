@@ -38,6 +38,8 @@ import { CAN_CREATE_ROOT_PAGES, getPageRole, requirePageRole, requireWorkspaceRo
 import { nextPosition } from "../pages.js";
 import { copyTree } from "../templates.js";
 import { readContent, writeContent } from "../collab.js";
+import { pageBlocks } from "../dashboard-blocks.js";
+import { validatePreviewSelection } from "../view-settings.js";
 import { recordAgentVersion } from "../history.js";
 import { parseMarkdown } from "../markdown-in.js";
 import {
@@ -917,12 +919,22 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
       .get();
     requireViewEditor(db, user.id, req.params.id, ownerOf(view));
     if (!view) throw notFound();
-    if (input.config) validateIdentityConfig(db, listProperties(db, req.params.id), input.config, canReadAs(db, user.id));
+    const owner = ownerOf(view);
+    if (owner && (input.configPatch !== undefined || input.config?.previewPropertyId !== undefined)) {
+      const matches = pageBlocks(readContent(app.collab, db, owner.pageId)).filter(({ node }) =>
+        node.type === "databaseBlock" && node.attrs?.linked === true && node.attrs?.linkId === owner.blockId);
+      if (matches.length !== 1 || matches[0]!.node.attrs?.pageId !== req.params.id) throw notFound();
+    }
+    const properties = listProperties(db, req.params.id);
+    const config = input.configPatch === undefined ? input.config : { ...view.config, ...input.configPatch };
+    if (input.configPatch !== undefined) validatePreviewSelection(properties, input.type ?? view.type, input.configPatch.previewPropertyId);
+    else if (input.config?.previewPropertyId !== view.config.previewPropertyId) validatePreviewSelection(properties, input.type ?? view.type, input.config?.previewPropertyId);
+    if (config !== undefined) validateIdentityConfig(db, properties, config, canReadAs(db, user.id));
     db.update(databaseViews)
       .set({
         ...(input.name ? { name: input.name } : {}),
         ...(input.type ? { type: input.type } : {}),
-        ...(input.config ? { config: input.config } : {}),
+        ...(config !== undefined ? { config } : {}),
         ...(input.position !== undefined ? { position: input.position } : {}),
       })
       .where(eq(databaseViews.id, view.id))
