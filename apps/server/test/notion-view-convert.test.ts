@@ -178,7 +178,10 @@ describe("Notion saved view conversion", () => {
     expect(ambiguous).toMatchObject({ outcome: "degraded", config: { columns: [] },
       issues: [{ reason: "unresolved_or_duplicate_column" }] });
     const filtered = convertNotionView({ ...viewFixture.views[0], filter: { property: "Score", number: { greater_than: 2 } } }, unmapped);
-    expect(filtered).toMatchObject({ outcome: "degraded", issues: [{ path: "filter", mayShowMoreRows: true }] });
+    expect(filtered).toMatchObject({ outcome: "degraded", issues: [
+      { path: "filter", reason: "unsupported_filter_expression", mayShowMoreRows: true },
+      { path: "configuration.properties.1", reason: "unresolved_or_duplicate_column" },
+    ] });
     if (filtered.outcome === "omitted") throw new Error("Table omitted");
     expect(filtered.config.filters).toBeUndefined();
   });

@@ -755,7 +755,15 @@ describe("Notion import", () => {
     const propertyBindings = app.db.select().from(notionPropertyLinks).all();
     const viewBindings = app.db.select().from(notionViewLinks).all();
     expect(viewBindings).toHaveLength(2);
-    const existingFiles = app.db.select().from(attachments).all();
+    // OCR indexing may complete or fail independently of an import or restart. Compare
+    // immutable attachment metadata and authorized bytes, not asynchronous OCR state.
+    const attachmentIdentity = () => app.db.select().from(attachments).all().map(({ text: _text, textStatus: _status, ...file }) => file);
+    const existingFiles = attachmentIdentity();
+    const existingBytes = await Promise.all(existingFiles.map(async file => {
+      const response = await boris.get("/api/attachments/" + file.id);
+      expect(response.statusCode).toBe(200);
+      return response.rawPayload;
+    }));
     const cookie = boris.cookie;
     await app.close();
     app.db.$client.close();
@@ -783,7 +791,12 @@ describe("Notion import", () => {
     const viewLinks = app.db.select().from(notionViewLinks).all();
     expect(viewLinks).toHaveLength(5);
     expect(viewLinks).toEqual(expect.arrayContaining(viewBindings));
-    expect(app.db.select().from(attachments).all()).toEqual(expect.arrayContaining(existingFiles));
+    expect(attachmentIdentity()).toEqual(expect.arrayContaining(existingFiles));
+    for (const [index, file] of existingFiles.entries()) {
+      const response = await boris.get("/api/attachments/" + file.id);
+      expect(response.statusCode).toBe(200);
+      expect(response.rawPayload).toEqual(existingBytes[index]);
+    }
     const state = app.db.select().from(pages).where(eq(pages.id, home.id)).get()!.contentState;
     await runImport({ refresh: true });
     expect((await boris.get("/api/pages/" + home.id + "/linked-database-views")).json().blocks).toEqual(linked);
