@@ -640,8 +640,33 @@ try {
   // a manually fabricated marker. One linked tab is intentionally the entire linked fixture.
   const importAdmin = new Client(app);
   importAdmin.cookie = cookie;
-  const importStarted = await importAdmin.post("/api/import/notion", { workspaceId, token: "secret_good_token" });
-  assert.equal(importStarted.statusCode, 200, importStarted.body);
+  const gate = notion.pauseViews();
+  const reportStatus = async () => (await importAdmin.get("/api/import/notion?workspaceId=" + workspaceId)).json().job;
+  const importUiFailures: string[] = [];
+  const checkImportScreen = async (label: string, expression: string) => {
+    try {
+      await visible(expression);
+      console.log("Chromium import screen: " + label + " PASS");
+    } catch {
+      const state = await cdp("Runtime.evaluate", { expression: "({path:location.pathname, screen:!!document.querySelector('#notion'), body:document.body?.innerText.slice(0,200)})", returnByValue: true });
+      console.log("Chromium import screen: " + label + " FAILED", JSON.stringify(state.result.value), JSON.stringify(layoutExceptions.slice(-5)));
+      importUiFailures.push(label);
+    }
+  };
+  await navigate(base + "/account#import");
+  await visible("!!document.querySelector('#notion input[type=password]') && !!document.querySelector('#notion button[type=submit]')");
+  await visible(`(() => {
+    const input = document.querySelector('#notion input[type=password]');
+    if (!input) return false;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'secret_good_token');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    return true;
+  })()`);
+  await visible("(() => { const b = document.querySelector('#notion button[type=submit]'); if (!b || b.disabled) return false; b.click(); return true; })()");
+  try {
+    await eventually(async () => { const j = await reportStatus(); return j?.status === "running" && j.phase === "views" ? true : undefined; }, "Real import did not reach views phase");
+    await checkImportScreen("running views", "!!document.querySelector('#notion [aria-live=polite]') && /views|vues/i.test(document.querySelector('#notion [aria-live=polite]').textContent)");
+  } finally { gate.release(); }
   const importReport = await eventually(async () => {
     const job = (await importAdmin.get("/api/import/notion?workspaceId=" + workspaceId)).json().job;
     if (job.status === "running") return undefined;
@@ -649,6 +674,11 @@ try {
     return job.report;
   }, "Synthetic native import did not complete");
   assert.ok(importReport.notes.degraded > 0);
+  assert.ok(importReport.notes.converted > 0);
+  await checkImportScreen("completed report", "!!document.querySelector('#notion [aria-live=polite]') && /import finished|import terminé/i.test(document.querySelector('#notion [aria-live=polite]').textContent) && /converted|converties/i.test(document.querySelector('#notion [aria-live=polite]').textContent)");
+  await navigate(base + "/account#import");
+  await checkImportScreen("reopened existing report", "!!document.querySelector('#notion [aria-live=polite]') && /import finished|import terminé/i.test(document.querySelector('#notion [aria-live=polite]').textContent)");
+  assert.deepEqual(importUiFailures, [], "Import UI must remain usable while running, after completion and when reopened");
   const importedPages = (await importAdmin.get("/api/workspaces/" + workspaceId + "/pages")).json().pages as { id: string; title: string }[];
   const importedSource = importedPages.find(p => p.title === "Synthetic view source")!;
   const importedHome = importedPages.find(p => p.title === "Home")!;

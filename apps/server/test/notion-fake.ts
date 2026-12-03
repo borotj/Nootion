@@ -73,6 +73,7 @@ export function fakeNotion() {
   let brokenFile = false;
   type Gate = { enter: () => void; released: Promise<void> };
   let searchGate: Gate | undefined;
+  let viewsGate: Gate | undefined;
   let fileGate: Gate | undefined;
   let contentFileGate: Gate | undefined;
   function pause() {
@@ -472,6 +473,9 @@ export function fakeNotion() {
       }
     }
     if (modern && p === "/v1/views") {
+      const gate = viewsGate;
+      viewsGate = undefined;
+      if (gate) { gate.enter(); await gate.released; }
       const containerId = url.searchParams.get("database_id");
       const sourceId = url.searchParams.get("data_source_id");
       if (containerId === fidelityLinkedId && linkedMode === "incomplete") return send(200, { object: "list", results: [], has_more: true, next_cursor: null });
@@ -501,6 +505,11 @@ export function fakeNotion() {
     /** Page contents fail to load, which stops an import halfway. */
     breakContent(broken: boolean) {
       breakContent = broken;
+    },
+    pauseViews() {
+      const { gate, ...control } = pause();
+      viewsGate = gate;
+      return control;
     },
     pauseSearch() {
       const { gate, ...control } = pause();
