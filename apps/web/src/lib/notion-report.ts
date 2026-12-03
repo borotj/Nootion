@@ -76,12 +76,18 @@ export function importDetail(info: string, kind: string): string {
   return t("notion.reason.other");
 }
 
+/** Counts-only historical reports and unknown category keys are both valid inputs. */
+export function importDetails(r: NotionImportReport, kind: string) {
+  const details = r.details && Object.hasOwn(r.details, kind) ? r.details[kind] : undefined;
+  return Array.isArray(details) ? details : [];
+}
+
 export function importReportCsv(r: NotionImportReport): string {
   const header = [t("notion.csv.kind"), t("notion.csv.where"), t("notion.csv.item"), t("notion.csv.info"), t("notion.csv.link"), t("notion.csv.total"), t("notion.csv.listed")];
   const rows: string[][] = [];
   for (const [kind, n] of Object.entries(r.notes)) {
     const label = importOutcome(kind);
-    const details = r.details?.[kind] ?? [];
+    const details = importDetails(r, kind);
     rows.push([label, "", "", n > details.length ? t("notion.details.more", { count: n - details.length }) : "", "", String(n), String(details.length)]);
     for (const d of details) rows.push([label, d.where, d.item ?? "", d.info ? importDetail(d.info, kind) : "", d.url ?? "", "", ""]);
   }

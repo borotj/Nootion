@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from "vitest";
 import { CATALOGUES, LOCALES, NOTION_DETAILS_MAX, setLocaleResolver, tIn, type MessageKey, type NotionImportReport } from "@nootion/shared";
-import { importCompletion, importDetail, importOutcome, importPhase, importReportCsv } from "../src/lib/notion-report";
+import { importCompletion, importDetail, importOutcome, importPhase, importDetails, importReportCsv } from "../src/lib/notion-report";
 
 const report = (patch: Partial<NotionImportReport> = {}): NotionImportReport => ({
   pages: 0, databases: 0, rows: 0, files: 0, updated: 0, unchanged: 0, notes: {}, details: {}, formulas: [], ...patch,
@@ -48,7 +48,7 @@ it("localizes every emitted phase, view outcome and conflict reason in all five 
 
 it("exports full reported counts separately from bounded details and handles unknown outcomes safely", () => {
   const r = report({
-    notes: { converted: 1, degraded: NOTION_DETAILS_MAX + 3, conflict: 2, future: 1 },
+    notes: { converted: 1, degraded: NOTION_DETAILS_MAX + 3, conflict: 2, future: 1, constructor: 1, ["__proto__"]: 1 },
     details: {
       converted: [{ where: "Native", info: "native_view" }],
       degraded: Array.from({ length: NOTION_DETAILS_MAX }, (_, j) => ({ where: j === 0 ? "  =1+1" : "DB " + j, item: 'A "quoted" view', info: "unsupported_filter_expression" })),
@@ -58,6 +58,8 @@ it("exports full reported counts separately from bounded details and handles unk
   });
   for (const locale of LOCALES) {
     setLocaleResolver(() => locale);
+    expect(importDetails(r, "constructor")).toEqual([]);
+    expect(importDetails(r, "__proto__")).toEqual([]);
     const csv = importReportCsv(r);
     const sep = locale === "en" ? "," : ";";
     expect(csv).toContain('"' + tIn(locale, "notion.csv.total") + '"' + sep + '"' + tIn(locale, "notion.csv.listed") + '"');
@@ -68,6 +70,6 @@ it("exports full reported counts separately from bounded details and handles unk
     expect(csv).toContain(tIn(locale, "notion.reason.filter"));
     expect(csv).toContain('"\'  =1+1"');
     expect(csv).toContain('"A ""quoted"" view"');
-    expect(csv.split("\r\n")).toHaveLength(1 + 4 + 1 + NOTION_DETAILS_MAX + 1 + 1);
+    expect(csv.split("\r\n")).toHaveLength(1 + 6 + 1 + NOTION_DETAILS_MAX + 1 + 1);
   }
 });

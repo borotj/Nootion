@@ -12,7 +12,7 @@ import {
 import { api } from "../lib/api";
 import { useRefreshPages, useWorkspaces } from "../lib/queries";
 import { workspaceName } from "../lib/labels";
-import { IMPORT_COUNTS, importCompletion, importPhase, importOutcome, importDetail, importReportCsv } from "../lib/notion-report";
+import { IMPORT_COUNTS, importCompletion, importPhase, importOutcome, importDetail, importDetails, importReportCsv } from "../lib/notion-report";
 import { Button, ErrorText, Field, Rich, Select } from "./ui";
 
 /** Import from Notion, in "My account". */
@@ -190,7 +190,7 @@ function JobView({ job }: { job: NotionImportJob }) {
   const counts = IMPORT_COUNTS.filter((k) => r[k] > 0 || k === "pages");
   const notes = Object.entries(r.notes).filter(([, count]) => count > 0);
   // Reports of an older server have counts only.
-  const hasDetails = Object.values(r.details ?? {}).some((d) => d.length > 0);
+  const hasDetails = notes.some(([kind]) => importDetails(r, kind).length > 0);
   return (
     <section className="space-y-4 rounded-lg border border-neutral-200 p-4 dark:border-neutral-800" aria-live="polite">
       {job.status === "running" ? (
@@ -225,7 +225,7 @@ function JobView({ job }: { job: NotionImportJob }) {
           {hasDetails && <p className="mb-1 text-xs text-neutral-500">{t("notion.details.help")}</p>}
           <ul className="space-y-0.5 text-sm text-neutral-600 dark:text-neutral-400">
             {notes.map(([kind, n]) => {
-              const details = r.details?.[kind] ?? [];
+              const details = importDetails(r, kind);
               const label = `${importOutcome(kind)} (${n})`;
               const coverage = details.length < n ? t("notion.details.listed", { listed: details.length, total: n }) : "";
               return (
