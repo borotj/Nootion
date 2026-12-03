@@ -57,6 +57,40 @@ const getDb = async (id: string): Promise<DatabaseData> => (await boris.get(`/ap
 const prop = (d: DatabaseData, name: string) => d.properties.find((p) => p.name === name) as DatabaseProperty;
 
 describe("Notion import", () => {
+  it("counts distinct ordinary and linked view outcomes even when reasons and host labels match", async () => {
+    notion.enableViews();
+    notion.enableReportCollisions();
+    const { job: { report } } = await runImport();
+    const all = await tree();
+    const source = all.find(p => p.title === "Synthetic view source")!;
+    const home = all.find(p => p.title === "Home")!;
+    const ordinary = (await getDb(source.id)).views.filter(v => v.importState === "degraded");
+    const linked = (await boris.get(`/api/pages/${home.id}/linked-database-views`)).json().blocks;
+    expect(ordinary).toHaveLength(2);
+    expect(linked).toHaveLength(2);
+    expect(linked.flatMap((b: { views: { importState: string }[] }) => b.views).filter((v: { importState: string }) => v.importState === "degraded")).toHaveLength(4);
+    expect.soft(report.notes.degraded).toBe(6);
+    const details = report.details.degraded.filter((d: { info: string }) => d.info === "unsupported_filter_expression");
+    expect.soft(details).toHaveLength(6);
+    expect.soft(new Set(details.map((d: { item: string; url: string }) => JSON.stringify([d.item, d.url]))).size).toBe(6);
+    const unresolved = report.details.unresolved.filter((d: { info: string }) => d.info === "incomplete_view_identity");
+    expect.soft(unresolved).toHaveLength(2);
+    expect.soft(new Set(unresolved.map((d: { item: string }) => d.item)).size).toBe(2);
+    expect(JSON.stringify(report)).not.toContain("30000000-0000-4000-8000-000000000099");
+    expect(JSON.stringify(report)).not.toContain("Unresolved source one");
+    expect(JSON.stringify(report)).not.toContain("Unresolved source two");
+  });
+
+  it("counts same-title row conflicts separately", async () => {
+    notion.duplicateRowTitles();
+    notion.editRef(1, undefined);
+    notion.editRef(2, undefined);
+    const { job: { report } } = await runImport();
+    const conflicts = report.details.conflict.filter((d: { where: string; item: string; info: string }) =>
+      d.where === "Buy paint" && d.item === "cells: Ref" && d.info === "incomplete_source");
+    expect.soft(conflicts).toHaveLength(2);
+    expect.soft(new Set(conflicts.map((d: { url?: string }) => d.url)).size).toBe(2);
+  });
   it.each(["unavailable", "incomplete"] as const)("retries %s linked placement without completing or replacing Yjs", async mode => {
     notion.enableViews();
     notion.linkedAvailability(mode);

@@ -638,10 +638,11 @@ try {
   console.log("Chromium verified signed columns/line, negative donut refusal, nested rollup and computed progress recalculation, unavailable versus legitimate zero.");
 
   // Exercise the real import route and native projections, not an injected browser response or
-  // a manually fabricated marker. One linked tab is intentionally the entire linked fixture.
+  // a manually fabricated marker. Each linked container has one tab, with matching outcomes.
   const importAdmin = new Client(app);
   importAdmin.cookie = cookie;
   notion.enableReportExtras();
+  notion.enableReportCollisions();
   const gate = notion.pauseViews();
   const collectionGate = notion.pauseCollection();
   const linkedGate = notion.pauseLinkedDiscovery();
@@ -692,7 +693,8 @@ try {
     assert.equal(job.status, "done", JSON.stringify(job));
     return job.report;
   }, "Synthetic native import did not complete");
-  assert.ok(importReport.notes.degraded > 0);
+  assert.equal(importReport.notes.degraded, 4);
+  assert.equal(importReport.details.degraded.length, 4);
   assert.ok(importReport.notes.converted > 0);
   assert.ok(importReport.notes.omitted > 0);
   assert.ok(importReport.notes.unresolved > 0);
@@ -706,6 +708,8 @@ try {
   }
   await visible("(() => { const s = Array.from(document.querySelectorAll('#notion summary')).find(e => e.textContent.includes('Vues converties avec limitations')); if (!s) return false; s.click(); return true; })()");
   await visible(importSectionText("Davantage de lignes autorisées peuvent apparaître."));
+  await visible(importSectionText("Vues converties avec limitations (4)"));
+  await visible(importSectionText("Mixed ordinary table 2"));
   const downloadDir = path.join(root, "import-report-download");
   await fs.mkdir(downloadDir);
   await cdp("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: downloadDir });
@@ -716,6 +720,9 @@ try {
   assert.ok(csv.includes('"Total signalé";"Détails listés"'));
   for (const label of ["Vues converties avec succès", "Vues converties avec limitations", "Éléments non pris en charge omis", "Éléments non résolus"]) assert.ok(csv.includes(label));
   assert.ok(csv.includes("Davantage de lignes autorisées peuvent apparaître."));
+  assert.ok(csv.includes('"Vues converties avec limitations";"";"";"";"";"4";"4"'));
+  assert.ok(csv.includes("Mixed ordinary table 2"));
+  assert.equal(csv.split("\r\n").filter(line => line.startsWith('"Vues converties avec limitations";')).length, 5);
   assert.ok(!csv.includes("secret_good_token"));
   console.log("Chromium downloaded the actual import CSV with translated outcome counts and safe diagnostics.");
   const importedPages = (await importAdmin.get("/api/workspaces/" + workspaceId + "/pages")).json().pages as { id: string; title: string }[];
@@ -728,7 +735,7 @@ try {
   assert.equal(faithful.importState, "converted");
   assert.equal(degraded.importState, "degraded");
   const importedLinked = (await call("list_linked_database_views", { pageId: importedHome.id })).blocks;
-  assert.equal(importedLinked.length, 1);
+  assert.equal(importedLinked.length, 2);
   assert.equal(importedLinked[0].views.length, 1);
   assert.equal(importedLinked[0].views[0].importState, "degraded");
 
@@ -758,7 +765,7 @@ try {
   await warningVisible("document", true);
   await visible("Array.from(document.querySelectorAll('[role=tab][aria-selected=true]')).some(t => t.textContent.trim() === 'Scored tasks')");
   await navigate(base + "/page/" + importedHome.id);
-  await visible("document.querySelectorAll('[data-linked-view]').length === 1");
+  await visible("document.querySelectorAll('[data-linked-view]').length === 2");
   await warningVisible("document.querySelector('[data-linked-view]')");
   console.log("Chromium rendered imported ordinary and single-tab linked warnings before rows; local selection and modified-state warning survived reload.");
 
