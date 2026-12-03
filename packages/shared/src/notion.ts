@@ -21,9 +21,9 @@ export interface NotionImportReport {
   updated: number;
   /** Previously imported pages without applied changes, including preserved conflicts. */
   unchanged: number;
-  /** What couldn't be imported as it was, by kind (messages "notion.note.<kind>"). */
+  /** Import outcomes and diagnostics by kind (messages "notion.note.<kind>"), including successful conversions. */
   notes: Record<string, number>;
-  /** The same, one entry per page, column, block or file concerned, so it can be checked in Notion (at most NOTION_DETAILS_MAX per kind). */
+  /** Bounded details (at most NOTION_DETAILS_MAX per kind); some entries have no source URL. */
   details: Record<string, NotionImportDetail[]>;
   /** Formulas Nootion can't compute: their values were kept in a plain column. */
   formulas: { database: string; name: string; reason: string; url?: string }[];
@@ -47,7 +47,7 @@ export interface NotionImportJob {
   id: string;
   workspaceId: string;
   status: "running" | "done" | "failed";
-  /** Step in progress: "discover", "databases", "pages", "rows", "content". */
+  /** Step in progress: "discover", "databases", "pages", "rows", "views", "content". */
   phase: string;
   done: number;
   total: number;
