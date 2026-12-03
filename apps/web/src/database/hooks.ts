@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { CellValue, DatabaseData, DatabaseProperty, DatabaseRow, DatabaseSummary, PropertyConfig, PropertyType, RelatedRow, ViewConfig, ViewType, DatabaseViewInfo, ViewOwner } from "@nootion/shared";
-import { hasRelationIdentityFilters } from "@nootion/shared";
+import { hasRelationIdentityFilters, initialDatabaseView } from "@nootion/shared";
 import { api, apiIfChanged, getConnectivityGeneration } from "../lib/api";
 import { sendOrQueue, useOfflineQueue, withQueuedChanges } from "../lib/offline";
 
@@ -263,7 +263,7 @@ export function useActiveView(databaseId: string, views: DatabaseViewInfo[], lin
       return null;
     }
   });
-  const view = views.find((v) => v.id === picked) ?? views[0];
+  const view = initialDatabaseView(views, picked);
   const select = (viewId: string) => {
     setPicked(viewId);
     try {

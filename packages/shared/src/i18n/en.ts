@@ -2306,6 +2306,8 @@ export const en = {
   "view.copyName": "{name} (copy)",
   "view.dateProperty": "Date",
   "view.defaultTable": "Table",
+  "view.importDegraded": "Some imported view settings could not be reproduced. This view may show more authorized rows. Review its filters and sorts.",
+  "view.importLocallyModified": "This imported view was modified locally. Review its current settings; equivalence to the source is not confirmed.",
   "view.delete": "Delete view",
   "view.duplicate": "Duplicate view",
   "view.exportCsv": "Export this view as CSV",

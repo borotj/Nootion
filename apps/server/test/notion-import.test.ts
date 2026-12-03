@@ -1,9 +1,11 @@
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
-import type { DatabaseData, DatabaseProperty } from "@nootion/shared";
+import { applyView, initialDatabaseView, type DatabaseData, type DatabaseProperty } from "@nootion/shared";
+import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { eq } from "drizzle-orm";
-import { attachments, databaseProperties, notionLinks, notionPropertyLinks, pages } from "../src/db/schema.js";
+import { attachments, databaseProperties, notionLinks, notionPropertyLinks, notionViewLinks, pages } from "../src/db/schema.js";
 import { buildApp } from "../src/app.js";
 import { openDb } from "../src/db/index.js";
 import { editContent, setProsemirrorJSON, type ProseMirrorNode } from "../src/collab.js";
@@ -55,6 +57,269 @@ const getDb = async (id: string): Promise<DatabaseData> => (await boris.get(`/ap
 const prop = (d: DatabaseData, name: string) => d.properties.find((p) => p.name === name) as DatabaseProperty;
 
 describe("Notion import", () => {
+  it.each(["unavailable", "incomplete"] as const)("retries %s linked placement without completing or replacing Yjs", async mode => {
+    notion.enableViews();
+    notion.linkedAvailability(mode);
+    const first = await runImport();
+    const before = await tree();
+    const home = before.find(p => p.title === "Home")!;
+    const notes = before.find(p => p.title === "Notes")!;
+    const source = before.find(p => p.title === "Synthetic view source")!;
+    const provenance = () => app.db.select().from(notionLinks).where(eq(notionLinks.pageId, home.id)).get()!.provenance!.content!;
+    expect(first.job.report.notes.unresolved).toBeGreaterThan(0);
+    expect(provenance().status).toBe("pending");
+    expect(content(home.id)).toBeNull();
+    const otherBefore = app.db.select().from(pages).where(eq(pages.id, notes.id)).get()!.contentState;
+    const idsBefore = before.map(p => p.id).sort();
+    const fileIds = app.db.select().from(attachments).all().map(a => a.id);
+    notion.linkedAvailability("available");
+    await runImport({});
+    expect(provenance().status).toBe("complete");
+    expect(JSON.stringify(content(home.id))).toContain("Welcome");
+    const result = () => boris.get("/api/pages/" + home.id + "/linked-database-views");
+    const links = (await result()).json().blocks;
+    expect(links).toHaveLength(1);
+    expect(links[0]).toMatchObject({ databaseId: source.id });
+    expect(links[0].views).toHaveLength(3);
+    const finished = app.db.select().from(pages).where(eq(pages.id, home.id)).get()!.contentState;
+    await runImport({});
+    await runImport({ refresh: true });
+    expect((await result()).json().blocks).toEqual(links);
+    expect((await tree()).map(p => p.id).sort()).toEqual(idsBefore);
+    expect(app.db.select().from(pages).where(eq(pages.id, home.id)).get()!.contentState).toEqual(finished);
+    expect(app.db.select().from(pages).where(eq(pages.id, notes.id)).get()!.contentState).toEqual(otherBefore);
+    expect(app.db.select().from(attachments).all().map(a => a.id)).toEqual(expect.arrayContaining(fileIds));
+    expect(app.db.select().from(attachments).all()).toHaveLength(3);
+  });
+
+  it("does not certify placement when the source moves after discovery, and never replaces an intervening local document", async () => {
+    notion.enableViews(false, true);
+    const gate = notion.pauseContentFile();
+    let source!: TreePage;
+    let home!: TreePage;
+    try {
+      expect((await boris.post("/api/import/notion", { workspaceId: ws, token: "secret_good_token" })).statusCode).toBe(200);
+      await gate.entered;
+      const all = await tree();
+      source = all.find(p => p.title === "Synthetic view source")!;
+      home = all.find(p => p.title === "Home")!;
+      expect(source.parentId).toBeNull();
+      app.db.update(pages).set({ parentId: all.find(p => p.title === "Notes")!.id }).where(eq(pages.id, source.id)).run();
+    } finally { gate.release(); }
+    const result = await waitImport();
+    expect(result.job.report.notes.conflict).toBeGreaterThan(0);
+    const provenance = () => app.db.select().from(notionLinks).where(eq(notionLinks.pageId, home.id)).get()!.provenance!.content!;
+    expect(provenance().status).toBe("pending");
+    expect(content(home.id)).toBeNull();
+    app.db.update(pages).set({ parentId: source.parentId }).where(eq(pages.id, source.id)).run();
+    await editContent(app.collab, app.db, home.id, doc => setProsemirrorJSON(doc, { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Synthetic local document" }] }] }));
+    const local = app.db.select().from(pages).where(eq(pages.id, home.id)).get()!.contentState;
+    const ids = (await tree()).map(p => p.id).sort();
+    await runImport({});
+    await runImport({ refresh: true });
+    expect(provenance().status).toBe("pending");
+    expect(app.db.select().from(pages).where(eq(pages.id, home.id)).get()!.contentState).toEqual(local);
+    expect(JSON.stringify(content(home.id))).toContain("Synthetic local document");
+    expect((await boris.get("/api/pages/" + home.id + "/linked-database-views")).json().blocks).toEqual([]);
+    expect((await tree()).map(p => p.id).sort()).toEqual(ids);
+  });
+
+  it("reports a definitively multi-source physical container as an omission, not a pending replacement", async () => {
+    notion.enableViews();
+    notion.linkedAvailability("mixed");
+    const first = await runImport();
+    const home = (await tree()).find(p => p.title === "Home")!;
+    expect(first.job.report.details.omitted).toEqual(expect.arrayContaining([expect.objectContaining({ item: "linked view", info: "unsupported_multi_source_container" })]));
+    expect(app.db.select().from(notionLinks).where(eq(notionLinks.pageId, home.id)).get()!.provenance!.content!.status).toBe("complete");
+    expect(JSON.stringify(content(home.id))).toContain("Welcome");
+    expect((await boris.get("/api/pages/" + home.id + "/linked-database-views")).json().blocks).toEqual([]);
+  });
+
+  it("marks initially faithful ordinary and linked views locally modified, without overriding an explicit selection", async () => {
+    notion.enableViews();
+    await runImport();
+    const all = await tree();
+    const source = all.find(p => p.title === "Synthetic view source")!;
+    const home = all.find(p => p.title === "Home")!;
+    const ordinary = (await getDb(source.id)).views;
+    const good = ordinary.find(v => v.name === "Scored tasks")!;
+    const linkedUrl = "/api/pages/" + home.id + "/linked-database-views";
+    const block = (await boris.get(linkedUrl)).json().blocks[0];
+    const schedule = block.views.find((v: { name: string }) => v.name === "Schedule");
+    expect(good.importState).toBe("converted");
+    expect(schedule.importState).toBe("converted");
+    expect(initialDatabaseView(ordinary, null)?.id).toBe(good.id);
+    expect((await boris.patch("/api/databases/" + source.id + "/views/" + good.id, { configPatch: { filters: [] } })).statusCode).toBe(200);
+    expect((await boris.patch(linkedUrl + "/tabs", { databaseId: source.id, linkId: block.linkId, viewId: schedule.id, name: "Local schedule" })).statusCode).toBe(200);
+    const modified = (await getDb(source.id)).views;
+    const linked = (await boris.get(linkedUrl)).json().blocks[0].views;
+    expect.soft(modified.find(v => v.id === good.id)?.importState).toBe("locally_modified");
+    expect.soft(linked.find((v: { id: string }) => v.id === schedule.id).importState).toBe("locally_modified");
+    expect.soft(initialDatabaseView(modified, null)?.id).not.toBe(good.id);
+    expect(initialDatabaseView(modified, good.id)?.id).toBe(good.id);
+    const before = app.db.select().from(notionViewLinks).all();
+    notion.editViews();
+    await runImport({});
+    await runImport({ refresh: true });
+    expect((await getDb(source.id)).views.find(v => v.id === good.id)).toEqual(modified.find(v => v.id === good.id));
+    expect((await boris.get(linkedUrl)).json().blocks[0].views.find((v: { id: string }) => v.id === schedule.id))
+      .toEqual(linked.find((v: { id: string }) => v.id === schedule.id));
+    const after = app.db.select().from(notionViewLinks).all();
+    for (const id of [good.id, schedule.id]) expect(after.find(v => v.viewId === id)).toEqual(before.find(v => v.viewId === id));
+  });
+
+  it("imports modern saved views, exposes authorized degradation diagnostics and preserves MCP repairs", async () => {
+    notion.enableViews();
+    ws = (await boris.post("/api/workspaces", { name: "Synthetic fidelity" })).json().workspace.id;
+    const viewer = await inviteUser(app, boris, { name: "Synthetic viewer", email: "viewer@example.org", password: "viewer-password" });
+    await boris.put(`/api/workspaces/${ws}/members`, { userId: await viewer.id(), role: "viewer" });
+    const outsider = await inviteUser(app, boris, { name: "Synthetic outsider", email: "outsider@example.org", password: "outsider-password" });
+    const status = await runImport();
+    expect(notion.observedVersions()).toEqual(["2026-03-11"]);
+    expect(status.job.report.notes.degraded).toBeGreaterThan(0);
+    const all = await tree();
+    const source = all.find(p => p.title === "Synthetic view source")!;
+    const home = all.find(p => p.title === "Home")!;
+    expect(source.kind).toBe("database");
+    expect(all.filter(p => p.title === "Synthetic view source")).toHaveLength(1);
+    expect(all.some(p => p.title === "Synthetic linked source")).toBe(false);
+    const database = await getDb(source.id);
+    expect(database.rows).toHaveLength(5);
+    expect(database.views.map(v => v.name)).toEqual(["Imported data (local table)", "Scored tasks", "Mixed ordinary table"]);
+    const score = prop(database, "Score").id;
+    const statusId = prop(database, "Status").id;
+    const images = prop(database, "Images").id;
+    const good = database.views.find(v => v.name === "Scored tasks")!;
+    const bad = database.views.find(v => v.name === "Mixed ordinary table")!;
+    expect(good.importState).toBe("converted");
+    expect(bad.importState).toBe("degraded");
+    expect(bad.config.filters).toBeUndefined();
+    expect(applyView(database, bad.config).map(r => r.title)).toEqual(["D", "A", "B", "C", "E"]);
+    expect(database.rows.find(r => r.title === "A")?.values[images]).toEqual([expect.objectContaining({ id: expect.any(String), name: "fixture.png" })]);
+    expect(database.rows.find(r => r.title === "E")?.values[images] ?? null).toBeNull();
+    expect(status.job.report.notes.externalFile).toBeGreaterThan(0);
+
+    const base = await app.listen({ port: 0, host: "127.0.0.1" });
+    const bearer = (await boris.post("/api/tokens", { name: "Synthetic import repair", workspaceIds: [ws], readOnly: false, expiresInDays: null })).json().token;
+    const client = new McpClient({ name: "fixture", version: "1" });
+    await client.connect(new StreamableHTTPClientTransport(new URL(base + "/mcp"), { requestInit: { headers: { authorization: "Bearer " + bearer } } }));
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const result = await client.callTool({ name, arguments: args }) as { isError?: boolean; content: { text: string }[] };
+      expect(result.isError ?? false, result.content[0]?.text).toBe(false);
+      return JSON.parse(result.content[0]!.text);
+    };
+    try {
+      const ordinary = await call("list_database_views", { databaseId: source.id });
+      const diagnostic = ordinary.find((v: { id: string }) => v.id === bad.id).importDiagnostics;
+      expect(diagnostic).toMatchObject({ databaseId: source.id, viewId: bad.id, mayShowMoreAuthorizedRows: true,
+        effectiveFilter: { filters: [], simpleFilters: [] }, issues: [{ reason: "unsupported_filter_expression", sourceConfiguration: { kind: "and" } }] });
+      expect(JSON.stringify(database.views)).not.toContain("sourceConfiguration");
+      const viewerRead = await viewer.get("/api/databases/" + source.id + "?importDiagnostics=1");
+      expect(viewerRead.statusCode).toBe(200);
+      expect(JSON.stringify(viewerRead.json())).not.toContain("sourceConfiguration");
+      expect(viewerRead.json().database.views.find((v: { id: string }) => v.id === bad.id).importState).toBe("degraded");
+      expect((await outsider.get("/api/databases/" + source.id + "?importDiagnostics=1")).statusCode).toBe(404);
+      expect((await outsider.get("/api/pages/" + home.id + "/linked-database-views?importDiagnostics=1")).statusCode).toBe(404);
+      const viewerLinked = await viewer.get("/api/pages/" + home.id + "/linked-database-views?importDiagnostics=1");
+      expect(viewerLinked.statusCode).toBe(200);
+      expect(JSON.stringify(viewerLinked.json())).not.toContain("sourceConfiguration");
+      const viewerToken = (await viewer.post("/api/tokens", { name: "Synthetic read-only", workspaceIds: [ws], readOnly: true, expiresInDays: null })).json().token;
+      const reader = new McpClient({ name: "fixture-reader", version: "1" });
+      await reader.connect(new StreamableHTTPClientTransport(new URL(base + "/mcp"), { requestInit: { headers: { authorization: "Bearer " + viewerToken } } }));
+      try {
+        for (const [name, args] of [["list_database_views", { databaseId: source.id }], ["list_linked_database_views", { pageId: home.id }]] as const) {
+          const result = await reader.callTool({ name, arguments: args });
+          expect(result.isError ?? false).toBe(false);
+          expect(JSON.stringify(result)).not.toContain("sourceConfiguration");
+          expect(JSON.stringify(result)).not.toContain("importDiagnostics");
+        }
+      } finally { await reader.close(); }
+      const linked = await call("list_linked_database_views", { pageId: home.id });
+      expect(linked.blocks).toHaveLength(1);
+      const block = linked.blocks[0];
+      expect(block.databaseId).toBe(source.id);
+      expect(block.views.map((v: { name: string }) => v.name)).toEqual(["Mixed conditions", "Schedule", "Mixed linked table"]);
+      const local = block.views.find((v: { name: string }) => v.name === "Mixed linked table");
+      expect(local.importDiagnostics).toMatchObject({ databaseId: source.id, hostPageId: home.id, linkId: block.linkId,
+        viewId: local.id, mayShowMoreAuthorizedRows: true, effectiveFilter: { filters: [], simpleFilters: [] } });
+      expect(local.config.columns[1]).toMatchObject({ propertyId: score, hidden: true, width: 180 });
+      expect(bad.config.columns?.[1]).toMatchObject({ propertyId: statusId, hidden: true, width: 140 });
+      // Both asymmetric roles may repair the same real local tab, but not plain viewers,
+      // locked hosts, read-only tokens or users missing either side of the native boundary.
+      const linkedUrl = "/api/pages/" + home.id + "/linked-database-views";
+      const share = (pageId: string, userId: string, role: string) => boris.put("/api/pages/" + pageId + "/shares", { userId, role });
+      const sourceEditor = await inviteUser(app, boris, { name: "Source editor", email: "source-editor@example.org", password: "synthetic-password" });
+      const hostEditor = await inviteUser(app, boris, { name: "Host editor", email: "host-editor@example.org", password: "synthetic-password" });
+      const sourceEditorId = await sourceEditor.id();
+      const hostEditorId = await hostEditor.id();
+      expect((await share(source.id, sourceEditorId, "editor")).statusCode).toBe(200);
+      expect((await sourceEditor.get(linkedUrl + "?importDiagnostics=1")).statusCode).toBe(404);
+      // Source is a child of Home, so an editor share on Home would also edit it.
+      // Move only the test source to root after initial import, then restore before reimport.
+      app.db.update(pages).set({ parentId: null }).where(eq(pages.id, source.id)).run();
+      expect((await share(home.id, hostEditorId, "editor")).statusCode).toBe(200);
+      expect((await hostEditor.get(linkedUrl + "?importDiagnostics=1")).json().blocks).toEqual([]);
+      expect((await share(home.id, sourceEditorId, "viewer")).statusCode).toBe(200);
+      expect((await share(source.id, hostEditorId, "viewer")).statusCode).toBe(200);
+      // Workspace viewer membership permits scoped tokens but does not confer either editor role.
+      for (const userId of [sourceEditorId, hostEditorId]) {
+        expect((await boris.put(`/api/workspaces/${ws}/members`, { userId, role: "viewer" })).statusCode).toBe(200);
+      }
+      try {
+        for (const actor of [sourceEditor, hostEditor]) {
+          const read = await actor.get(linkedUrl + "?importDiagnostics=1");
+          expect(read.statusCode).toBe(200);
+          expect(read.headers["cache-control"]).toBe("private, no-store");
+          expect(read.json().blocks[0].canEditViews).toBe(true);
+          expect(read.json().blocks[0].views.find((v: { id: string }) => v.id === local.id).importDiagnostics).toMatchObject({ viewId: local.id, mayShowMoreAuthorizedRows: true });
+          const token = (await actor.post("/api/tokens", { name: "Synthetic asymmetric editor", workspaceIds: [ws], readOnly: false, expiresInDays: null })).json().token;
+          const agent = new McpClient({ name: "fixture-asymmetric", version: "1" });
+          await agent.connect(new StreamableHTTPClientTransport(new URL(base + "/mcp"), { requestInit: { headers: { authorization: "Bearer " + token } } }));
+          try {
+            const response = await agent.callTool({ name: "list_linked_database_views", arguments: { pageId: home.id } }) as { isError?: boolean; content: { text: string }[] };
+            expect(response.isError ?? false).toBe(false);
+            expect(JSON.parse(response.content[0]!.text).blocks[0].views.find((v: { id: string }) => v.id === local.id).importDiagnostics)
+              .toMatchObject({ viewId: local.id, mayShowMoreAuthorizedRows: true });
+            const updated = await agent.callTool({ name: "update_linked_database_view", arguments: { pageId: home.id, databaseId: source.id, linkId: block.linkId, viewId: local.id, name: local.name } });
+            expect(updated.isError ?? false).toBe(false);
+          } finally { await agent.close(); }
+        }
+        app.db.update(pages).set({ locked: true }).where(eq(pages.id, home.id)).run();
+        for (const actor of [sourceEditor, hostEditor]) {
+          const read = await actor.get(linkedUrl + "?importDiagnostics=1");
+          expect(read.json().blocks[0].canEditViews).toBe(false);
+          expect(JSON.stringify(read.json())).not.toContain("sourceConfiguration");
+          expect((await actor.patch(linkedUrl + "/tabs", { databaseId: source.id, linkId: block.linkId, viewId: local.id, name: local.name })).statusCode).not.toBe(200);
+        }
+      } finally {
+        app.db.update(pages).set({ locked: false }).where(eq(pages.id, home.id)).run();
+        app.db.update(pages).set({ parentId: home.id }).where(eq(pages.id, source.id)).run();
+      }
+      const repair = {
+        simpleFilters: [{ propertyId: score, operator: "gt", value: 2 }], filterMode: "or",
+        filters: [{ propertyId: statusId, operator: "is", value: "todo" }, { propertyId: score, operator: "gt", value: 7 }],
+      };
+      await call("update_database_view", { databaseId: source.id, viewId: bad.id, config: repair });
+      await call("update_linked_database_view", { pageId: home.id, databaseId: source.id, linkId: block.linkId, viewId: local.id, config: repair });
+      const repaired = (await getDb(source.id)).views.find(v => v.id === bad.id)!;
+      expect(repaired.importState).toBe("locally_modified");
+      expect(applyView(database, repaired.config).map(r => r.title)).toEqual(["D", "A"]);
+      const repairedLinked = (await call("list_linked_database_views", { pageId: home.id })).blocks[0].views.find((v: { id: string }) => v.id === local.id);
+      expect(applyView(database, repairedLinked.config).map(r => r.title)).toEqual(["A", "D"]);
+      const before = app.db.select().from(notionViewLinks).all();
+      await runImport({});
+      notion.editViews();
+      await runImport({});
+      await runImport({ refresh: true });
+      expect((await getDb(source.id)).views.find(v => v.id === bad.id)?.config).toEqual(repaired.config);
+      const after = (await call("list_linked_database_views", { pageId: home.id })).blocks[0].views.find((v: { id: string }) => v.id === local.id);
+      expect(after.config).toEqual(repairedLinked.config);
+      expect(app.db.select().from(notionViewLinks).all().map(v => v.viewId).sort()).toEqual(before.map(v => v.viewId).sort());
+    } finally {
+      await client.close();
+    }
+  });
+
   it("imports pages, databases, rows and content", async () => {
     const status = await runImport();
     expect(status.connected).toBe(true);

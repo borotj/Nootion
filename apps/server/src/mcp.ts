@@ -464,11 +464,14 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     "list_database_views",
     {
       title: "List database views",
-      description: "Reads the database's native views, including IDs, filters, sorts and layout configuration.",
+      description: "Reads the database's native views, including IDs, filters, sorts, layout configuration and authorized import degradation diagnostics.",
       inputSchema: { databaseId: id("database") },
       annotations: read,
     },
-    async ({ databaseId }) => json((await readSchema(call, databaseId)).views),
+    async ({ databaseId }) => {
+      const { database } = await call<DatabaseAnswer>("GET", "/databases/" + encodeURIComponent(databaseId) + "?importDiagnostics=1");
+      return json(database.views);
+    },
   );
 
   tool(
@@ -506,7 +509,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
       inputSchema: { pageId: id("host page") },
       annotations: read,
     },
-    async ({ pageId }) => json(await call("GET", "/pages/" + encodeURIComponent(pageId) + "/linked-database-views")),
+    async ({ pageId }) => json(await call("GET", "/pages/" + encodeURIComponent(pageId) + "/linked-database-views?importDiagnostics=1")),
   );
 
   tool(

@@ -3,6 +3,7 @@ import type {
   CellValue,
   DatabaseProperty,
   DatabaseRow,
+  DatabaseViewInfo,
   DateValue,
   FileValue,
   PropertyType,
@@ -28,6 +29,12 @@ export function orderedOptions(prop: Pick<DatabaseProperty, "type" | "config">):
 
 export const VIEW_TYPES = ["table", "board", "list", "gallery", "calendar", "timeline"] as const;
 export type ViewType = (typeof VIEW_TYPES)[number];
+
+/** A remembered local choice wins; otherwise prefer an imported view without degradation. */
+export function initialDatabaseView(views: DatabaseViewInfo[], picked: string | null): DatabaseViewInfo | undefined {
+  return views.find(v => v.id === picked) ?? views.find(v => v.importState === "converted")
+    ?? views.find(v => v.importState !== "degraded" && v.importState !== "locally_modified") ?? views[0];
+}
 
 export const FILTER_OPERATORS = [
   "contains",

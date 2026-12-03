@@ -27,6 +27,8 @@ export interface ImportPageProvenance {
   version: 1;
   parentId: string | null;
   kind: "page" | "database" | "row" | "block";
+  /** Bound only after verifying single-source ownership; not a local mutation baseline. */
+  dataSourceId?: string;
   metadata: ImportUnitState;
   cells?: ImportUnitState;
   content?: ImportUnitState;
@@ -73,6 +75,11 @@ export function importFingerprint(value: unknown): string {
   if (json === undefined) throw new Error("Missing import fingerprint value");
   return "v1:" + createHash("sha256").update(json).digest("hex");
 }
+
+export const viewFingerprint = (view: { name: string; type: string; config: unknown; position: number; databaseId: string;
+  ownerPageId: string | null; ownerBlockId: string | null; orphanedAt: number | null }) =>
+  importFingerprint({ name: view.name, type: view.type, config: view.config, position: view.position,
+    databaseId: view.databaseId, ownerPageId: view.ownerPageId, ownerBlockId: view.ownerBlockId, orphanedAt: view.orphanedAt });
 
 const validFingerprint = (value: string) => /^v1:[a-f0-9]{64}$/.test(value);
 

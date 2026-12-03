@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { blob, index, type AnySQLiteColumn, integer, primaryKey, sqliteTable, sqliteView, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 import type { ImportPageProvenance, ImportUnitState } from "../notion/provenance.js";
+import type { ViewConversionIssue } from "../notion/view-convert.js";
 
 const createdAt = () =>
   integer("created_at", { mode: "timestamp_ms" })
@@ -477,6 +478,28 @@ export const notionPropertyLinks = sqliteTable(
     provenance: text("provenance", { mode: "json" }).$type<ImportUnitState>(),
   },
   (t) => [uniqueIndex("notion_property_links_unique").on(t.databaseId, t.notionPropertyId)],
+);
+
+/** Imported view identities are tombstones, including after the native view or its host is deleted.
+ * Internal evidence never belongs in the native view config, synchronization or public exports. */
+export const notionViewLinks = sqliteTable(
+  "notion_view_links",
+  {
+    workspaceId: text("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+    sourceId: text("source_id").notNull(),
+    scopeId: text("scope_id").notNull(),
+    kind: text("kind").$type<"view" | "linked_view">().notNull(),
+    viewId: text("view_id").notNull(),
+    databaseId: text("database_id").notNull(),
+    ownerPageId: text("owner_page_id"),
+    ownerBlockId: text("owner_block_id"),
+    provenance: text("provenance", { mode: "json" }).$type<ImportUnitState>().notNull(),
+    diagnostics: text("diagnostics", { mode: "json" }).$type<ViewConversionIssue[]>().notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.kind, t.scopeId, t.sourceId] }),
+    uniqueIndex("notion_view_links_view_idx").on(t.viewId),
+  ],
 );
 
 /** Private iCal links: a user's read-only feed of the dates shown by one calendar block. */

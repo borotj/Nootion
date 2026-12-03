@@ -11,6 +11,7 @@ import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { buildApp } from "../src/app.js";
 import { openDb } from "../src/db/index.js";
+import { createDatabase, listProperties } from "../src/databases.js";
 import { loadConfig } from "../src/config.js";
 import { Client, inviteUser, makeApp, setupAdmin } from "./helpers.js";
 
@@ -440,9 +441,12 @@ describe("additive bulk receipt migration", () => {
     apps.push(legacyApp);
     const admin = await setupAdmin(legacyApp);
     const space = await admin.personalWorkspace();
-    const database = (await admin.post("/api/databases", { workspaceId: space, title: "Synthetic upgrade" })).json().database;
-    const title = database.properties.find((p: { type: string }) => p.type === "title").id;
-    expect((await admin.post("/api/databases/" + database.id + "/rows", { values: { [title]: "Legacy row" } })).statusCode).toBe(200);
+    // Seed through the historical tables, without invoking current read projections that
+    // require migrations intentionally absent from this legacy database.
+    const principal = await admin.id();
+    const database = { id: createDatabase(previous, { workspaceId: space, parentId: null, title: "Synthetic upgrade", position: 0, userId: principal }) };
+    const title = listProperties(previous, database.id).find(p => p.type === "title")!.id;
+    previous.$client.prepare("INSERT INTO pages (id, workspace_id, parent_id, kind, title, created_by, props) VALUES (?, ?, ?, 'row', ?, ?, ?)").run(randomUUID(), space, database.id, "Legacy row", principal, JSON.stringify({ [title]: "Legacy row" }));
     const issued = (await admin.post("/api/tokens", { name: "Synthetic persistent agent", workspaceIds: [space], readOnly: false, expiresInDays: null })).json();
     await legacyApp.close();
     previous.$client.close();
