@@ -420,6 +420,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
+          jq -e '.status == "approved" and (.blockers | length == 0) and (.native_policy.scope == "restricted-test-candidate-only")' docs/downstream/security-review.json >/dev/null
           node scripts/downstream/native-delivery.mjs monitor "$GITHUB_SHA"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
@@ -537,6 +538,7 @@ jobs:
           set -eu
           test "$TEST_SHA" = "$GITHUB_SHA"
           test "$MODE" = native
+          jq -e '.status == "approved" and (.blockers | length == 0) and (.native_policy.scope == "restricted-test-candidate-only")' docs/downstream/security-review.json >/dev/null
       - uses: ./.github/actions/container-checks
         id: checks
         with:
