@@ -671,8 +671,7 @@ try {
   try {
     await eventually(async () => { const j = await reportStatus(); return j?.status === "running" && j.phase === "views" ? true : undefined; }, "Real import did not reach views phase");
     await checkImportScreen("running views", "!!document.querySelector('#notion [aria-live=polite]') && /views|vues/i.test(document.querySelector('#notion [aria-live=polite]').textContent)");
-  } finally { gate.release(); }
-  try {
+    gate.release();
     await eventually(async () => { const j = await reportStatus(); return j?.status === "running" && j.phase === "content_collect" ? j : undefined; }, "Real import did not reach content collection");
     await checkImportScreen("collecting content", "!!document.querySelector('#notion [aria-live=polite]') && /Collecte des contenus/.test(document.querySelector('#notion [aria-live=polite]').textContent) && /0 \\/ [1-9][0-9]*/.test(document.querySelector('#notion [aria-live=polite]').textContent)");
     collectionGate.release();
@@ -680,8 +679,9 @@ try {
     await checkImportScreen("resolving linked blocks", "!!document.querySelector('#notion [aria-live=polite]') && /Résolution des blocs liés/.test(document.querySelector('#notion [aria-live=polite]').textContent)");
     linkedGate.release();
     await eventually(async () => { const j = await reportStatus(); return j?.status === "running" && j.phase === "content" ? j : undefined; }, "Real import did not reach content writing");
-    await checkImportScreen("writing native content", "!!document.querySelector('#notion [aria-live=polite]') && /Import du contenu|Importation du contenu|contenu des pages/i.test(document.querySelector('#notion [aria-live=polite]').textContent)");
+    await checkImportScreen("writing native content", "!!document.querySelector('#notion [aria-live=polite]') && /Copie du contenu et des fichiers/i.test(document.querySelector('#notion [aria-live=polite]').textContent)");
   } finally {
+    gate.release();
     collectionGate.release();
     linkedGate.release();
     writingGate.release();

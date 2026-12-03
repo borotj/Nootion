@@ -25,7 +25,7 @@ export const viewFixture = {
       sorts: [{ property: "score", direction: "descending" }],
       configuration: { type: "table", properties: [
         { property_id: "title", visible: true, width: 260 },
-        { property_id: "score", visible: true, width: 110 },
+        { property_id: "Score", visible: true, width: 110 },
         { property_id: "status", visible: false },
       ] },
     },
@@ -69,7 +69,7 @@ export const viewFixture = {
       sorts: [{ property: "score", direction: "ascending" }],
       configuration: { type: "table", properties: [
         { property_id: "title", visible: true, width: 240 },
-        { property_id: "score", visible: false, width: 180 },
+        { property_id: "Score", visible: false, width: 180 },
         { property_id: "status", visible: true, width: 200 },
       ] },
     },
