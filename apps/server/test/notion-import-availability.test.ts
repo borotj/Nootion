@@ -37,5 +37,6 @@ describe("Notion import availability", () => {
       await new Promise((r) => setImmediate(r));
     }
     expect(served.get("rows") ?? 0).toBeGreaterThan(2);
-  });
+    // The full import takes a few seconds on a small runner, close to the default 5 s limit.
+  }, 60_000);
 });

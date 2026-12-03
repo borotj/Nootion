@@ -94,6 +94,7 @@ const finished = Date.now();
 clearInterval(timer);
 histogram.disable();
 process.stdout.write = realWrite;
+fs.rmSync(dataDir, { recursive: true, force: true });
 
 // --- Report ----------------------------------------------------------------------------------
 // A stall is only observed when it ends, so attribute each one to the phases it overlaps.
@@ -112,7 +113,7 @@ const rows = phaseMarks.map((m, i) => {
 console.log(`import ${status.job.status}${status.job.error ? ` (${status.job.error})` : ""}; total ${((finished - started) / 1000).toFixed(1)} s; node ${process.version}; ${os.cpus()[0]?.model}`);
 console.table(rows);
 console.log(`event-loop delay (10 ms resolution): p50 ${(histogram.percentile(50) / 1e6).toFixed(1)} ms, p99 ${(histogram.percentile(99) / 1e6).toFixed(1)} ms, max ${(histogram.max / 1e6).toFixed(1)} ms`);
-console.log(`existing rows: ${EXISTING}; request interval: ${INTERVAL} ms; data dir: ${dataDir}`);
+console.log(`existing rows: ${EXISTING}; request interval: ${INTERVAL} ms`);
 await app.close();
 await notion.close();
 process.exit(status.job.status === "done" ? 0 : 1);
