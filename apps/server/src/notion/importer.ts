@@ -244,6 +244,15 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
     log(`Notion import: ${phase}`, { total });
     Object.assign(job, { phase, done: 0, total });
   };
+  // Native SQLite work is synchronous: give the event loop a turn between independent units so that the rest of the
+  // server keeps answering. Every unit starts from fresh native state (attempt/guard), so suspending here never
+  // relies on a decision taken before the pause.
+  let sliceStart = Date.now();
+  const breathe = async () => {
+    if (Date.now() - sliceStart < 25) return;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    sliceStart = Date.now();
+  };
 
   // --- 1. What the integration can see ---------------------------------------------------------
   step("discover", 0);
@@ -370,6 +379,7 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
   for (const rows of rowsByDb.values()) rows.forEach((r, i) => rowIndex.set(normId(r.id), i));
 
   for (const id of ordered) {
+    await breathe();
     const item = items.get(id)!;
     job.done++;
     const sourceTitle = item.kind === "database" ? item.database.title : Object.values(item.page.properties ?? {}).find((p) => p.type === "title")?.title;
@@ -724,6 +734,7 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
   const allRows = [...items.entries()].filter((e): e is [string, Extract<Item, { kind: "row" }>] => e[1].kind === "row" && target.has(e[0]));
   step("rows", allRows.length);
   for (const [id, item] of allRows) {
+    await breathe();
     const row = target.get(id)!;
     const revision = editedAt(item);
     job.done++;
@@ -734,6 +745,10 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
       const cols = columns.get(item.databaseId)!;
       const values: Record<string, unknown> = { ...(guard.page(row.id)!.props ?? {}) };
       const used = new Map<string, DatabaseProperty>();
+      // The owner's access and columns cannot change inside a synchronous stretch: read them once per row and again
+      // only after a real suspension (a source read or a file transfer). The write below still rechecks everything.
+      let ownerState: { reason: ReturnType<typeof guard.reason>; columns: Map<string, DatabaseProperty> } | undefined;
+      const currentOwner = () => (ownerState ??= { reason: guard.reason(owner, false), columns: new Map(listProperties(db, owner.id).map((p) => [p.id, p])) });
       const incoming = new Map<string, NotionPropertyValue>();
       for (const value of Object.values(item.page.properties)) {
         if (!value.id || incoming.has(value.id)) throw new ImportWriteConflict("incomplete_source");
@@ -754,8 +769,9 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
           conflict(id, "cells: " + schema.name, "incomplete_source", schema.id);
           continue;
         }
-        const current = propertyFor(owner.id, prop.id);
-        if (!current || propertyFingerprint(current) !== propertyFingerprint(prop) || guard.reason(owner, false)) {
+        const state = currentOwner();
+        const current = state.columns.get(prop.id);
+        if (!current || propertyFingerprint(current) !== propertyFingerprint(prop) || state.reason) {
           finished = false;
           conflict(id, "cells: " + schema.name, "local_edit", schema.id);
           continue;
@@ -770,6 +786,7 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
           snapshot: snapshots.get(item.databaseId)!.get(schema.id),
           relationIds: async () => {
             if (value.has_more) {
+              ownerState = undefined;
               const all = await client.propertyItems(item.page.id, value.id);
               if (all.some((x) => !x.relation?.id)) throw new ImportWriteConflict("incomplete_source");
               return all.map((x) => x.relation!.id);
@@ -782,7 +799,7 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
             return x?.kind === "row" && x.parentId === prop.config.databaseId && !guard.reason(x, false) ? x.id : null;
           },
           personId,
-          saveFile: (url, name, slot) => saveFile(row, "cells", revision, "cell:" + schema.id + ":" + slot, url, name),
+          saveFile: (url, name, slot) => { ownerState = undefined; return saveFile(row, "cells", revision, "cell:" + schema.id + ":" + slot, url, name); },
           note: (what, info) => {
             if (["relationNotShared", "fileMissing", "externalFile", "person", "conflict"].includes(what)) unresolved = true;
             note(what, at(id, { item: schema.name, info }), what === "conflict" ? ["cell", id, schema.id] : undefined);
@@ -799,8 +816,9 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
       }
       const changed = guard.commit(row, "cells", revision, () => {
         if (guard.reason(owner, false)) throw new ImportWriteConflict("unavailable");
+        const stored = new Map(listProperties(db, owner.id).map((p) => [p.id, p]));
         for (const prop of used.values()) {
-          const current = propertyFor(owner.id, prop.id);
+          const current = stored.get(prop.id);
           if (!current || propertyFingerprint(current) !== propertyFingerprint(prop)) throw new ImportWriteConflict("local_edit");
           if (prop.type === "unique_id") {
             const local = db.select({ id: pages.id, props: pages.props }).from(pages).where(eq(pages.parentId, owner.id)).all();
@@ -1005,6 +1023,7 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
 
   // Metadata, including covers and icons, has its own baseline. Failed file conversion never clears an old value.
   for (const [id, item] of items) {
+    await breathe();
     const page = target.get(id);
     if (!page) continue;
     const revision = editedAt(item);
@@ -1213,6 +1232,7 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
 
   step("content", withContent.length);
   for (const [id, item, blocks] of withContent) {
+    await breathe();
     const page = target.get(id)!;
     const revision = editedAt(item);
     if (!attempt(page, "content", revision)) { job.done++; continue; }
@@ -1258,6 +1278,7 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
   for (const p of pendingSynced.values()) conflict(p.key, "synced content", "interrupted");
   step("linked_views", linkedPlans.size);
   for (const { scope, views } of linkedPlans.values()) {
+    await breathe();
     if (!unresolvedHosts.has(scope.host!.id)) importViews(scope, views);
     job.done++;
   }
