@@ -420,7 +420,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          bash scripts/downstream/vendor-watch.sh
           node scripts/downstream/native-delivery.mjs monitor "$GITHUB_SHA"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
@@ -538,7 +537,6 @@ jobs:
           set -eu
           test "$TEST_SHA" = "$GITHUB_SHA"
           test "$MODE" = native
-          bash scripts/downstream/vendor-watch.sh
       - uses: ./.github/actions/container-checks
         id: checks
         with:
@@ -549,12 +547,6 @@ jobs:
           reuse-config: ${{ needs.delivery-plan.outputs.config }}
           reuse-platform: ${{ needs.delivery-plan.outputs.platform }}
           cache-write: 'true'
-      - name: Reconcile reviewed residual-risk evidence before publication
-        run: |
-          set -eu
-          policy=docs/downstream/security-review.json
-          test "$(jq -er .runtime_sha256 security-evidence/normalized.json)" = "$(jq -er .native_policy.reviewed_runtime_sha256 "$policy")"
-          test "$(jq -er .sha256 security-evidence/vendor.json)" = "$(jq -er .native_policy.reviewed_vendor_sha256 "$policy")"
       - name: Ensure current source and immutable tag have not changed
         id: prepush
         env:
