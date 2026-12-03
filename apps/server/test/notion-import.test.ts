@@ -1,7 +1,8 @@
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
-import { applyView, initialDatabaseView, type DatabaseData, type DatabaseProperty } from "@nootion/shared";
+import { applyView, initialDatabaseView, NOTION_DETAILS_MAX, type DatabaseData, type DatabaseProperty, type NotionImportReport } from "@nootion/shared";
+import { createImportNoteRecorder } from "../src/notion/importer.js";
 import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { eq } from "drizzle-orm";
@@ -57,6 +58,26 @@ const getDb = async (id: string): Promise<DatabaseData> => (await boris.get(`/ap
 const prop = (d: DatabaseData, name: string) => d.properties.find((p) => p.name === name) as DatabaseProperty;
 
 describe("Notion import", () => {
+  it("deduplicates repeated identity events and bounds details independently of full totals", () => {
+    const report: NotionImportReport = { pages: 0, databases: 0, rows: 0, files: 0, updated: 0, unchanged: 0, notes: {}, details: {}, formulas: [] };
+    const note = createImportNoteRecorder(report);
+    const detail = { where: "Host", item: "view", info: "unsupported_filter_expression" };
+    for (let i = 0; i <= NOTION_DETAILS_MAX; i++) {
+      const identity = ["view", "linked_view", "container", i];
+      note("degraded", detail, identity);
+      note("degraded", { ...detail, item: "renamed label" }, identity);
+    }
+    expect(report.notes.degraded).toBe(NOTION_DETAILS_MAX + 1);
+    expect(report.details.degraded).toHaveLength(NOTION_DETAILS_MAX);
+    const unresolved = { where: "Host", item: "view", info: "incomplete_view_identity" };
+    note("unresolved", unresolved, ["view", "container", "unresolved", 0]);
+    note("unresolved", unresolved, ["view", "container", "unresolved", 1]);
+    note("unresolved", unresolved, ["view", "container", "unresolved", 1]);
+    expect(report.notes.unresolved).toBe(2);
+    expect(report.details.unresolved).toHaveLength(2);
+    expect(JSON.stringify(report)).not.toContain("container");
+  });
+
   it("counts distinct ordinary and linked view outcomes even when reasons and host labels match", async () => {
     notion.enableViews();
     notion.enableReportCollisions();
