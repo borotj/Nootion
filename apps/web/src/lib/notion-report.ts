@@ -5,7 +5,7 @@ export const IMPORT_COUNTS = ["pages", "databases", "rows", "files", "updated", 
 /** Counts are operation outcomes, not a discovery count. Unknown categories are
  * conservatively treated as issues, never as evidence of empty discovery. */
 export function importCompletion(report: NotionImportReport): MessageKey {
-  const hasChanges = IMPORT_COUNTS.slice(0, -1).some(key => report[key] > 0) || (report.notes.converted ?? 0) > 0;
+  const hasChanges = IMPORT_COUNTS.slice(0, -1).some(key => report[key] > 0) || (report.notes.converted ?? 0) > 0 || (report.notes.degraded ?? 0) > 0;
   const hasIssues = report.formulas.length > 0 || Object.entries(report.notes).some(([kind, count]) => kind !== "converted" && count > 0);
   if (hasIssues) return hasChanges ? "notion.doneWithIssues" : "notion.doneNoChangesWithIssues";
   if (hasChanges) return "notion.done";
@@ -22,12 +22,58 @@ export function importOutcome(kind: string): string {
   return isMessageKey(key) ? t(key) : t("notion.note.unknown");
 }
 
-/** Translate only exact known codes, not arbitrary source text or operands.
- * Old and future reports may carry other detail strings; retain their existing content. */
+// Map the bounded diagnostic codes emitted by the importer, not remote strings or operands.
+const reasonGroups: Record<string, MessageKey> = {
+  unsupported_filter_expression: "notion.reason.filter",
+  unsupported_quick_filter_expression: "notion.reason.filter",
+  invalid_sort_list: "notion.reason.sort",
+  unsupported_sort: "notion.reason.sort",
+  sort_semantics_not_established: "notion.reason.sort",
+  incomplete_view_metadata: "notion.reason.incomplete_source",
+  missing_trash_state: "notion.reason.incomplete_source",
+  incomplete_view_identity: "notion.reason.identity",
+  unresolved_data_source: "notion.reason.identity",
+  unrepresentable_or_ambiguous_container: "notion.reason.identity",
+  unverified_linked_source: "notion.reason.identity",
+  unresolved_or_duplicate_column: "notion.reason.identity",
+  unresolved_date_property: "notion.reason.identity",
+  unresolved_board_group: "notion.reason.identity",
+  unavailable_container_or_source: "notion.reason.unavailable",
+  unavailable_view_metadata: "notion.reason.unavailable",
+  unsupported_multi_source_container: "notion.reason.multi_source",
+  unsupported_mixed_source_views: "notion.reason.multi_source",
+  unrepresentable_view: "notion.reason.unsupported",
+  unsupported_view: "notion.reason.unsupported",
+  invalid_view_name: "notion.reason.unsupported",
+  native_name_limit: "notion.reason.presentation",
+  invalid_configuration: "notion.reason.presentation",
+  invalid_columns: "notion.reason.presentation",
+  invalid_visibility: "notion.reason.presentation",
+  native_width_limit: "notion.reason.presentation",
+  unsupported_width: "notion.reason.presentation",
+  native_title_first: "notion.reason.presentation",
+  unsupported_column_setting: "notion.reason.presentation",
+  native_card_display_limit: "notion.reason.presentation",
+  partial_grouping: "notion.reason.presentation",
+  unsupported_grouping: "notion.reason.presentation",
+  unsupported_calendar_range: "notion.reason.presentation",
+  unsupported_timeline_scale: "notion.reason.presentation",
+  unsupported_timeline_center: "notion.reason.presentation",
+  unsupported_card_size: "notion.reason.presentation",
+  native_cover_content_fallback: "notion.reason.presentation",
+  unsupported_preview: "notion.reason.presentation",
+  unsupported_setting: "notion.reason.presentation",
+  invalid_native_configuration: "notion.reason.unsupported",
+};
+
+/** Translate known codes, keeping grouped codes identifiable. Unknown diagnostic codes get a
+ * safe generic label, while existing non-diagnostic detail text is retained. */
 export function importDetail(info: string, kind: string): string {
   if (!["conflict", "converted", "degraded", "omitted", "unresolved"].includes(kind)) return info;
   const key = "notion.reason." + info;
-  return isMessageKey(key) ? t(key) : t("notion.reason.other");
+  if (isMessageKey(key)) return t(key);
+  if (Object.hasOwn(reasonGroups, info)) return t(reasonGroups[info]!) + " (" + info + ")";
+  return t("notion.reason.other");
 }
 
 export function importReportCsv(r: NotionImportReport): string {

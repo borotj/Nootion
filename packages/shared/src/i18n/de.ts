@@ -1410,6 +1410,8 @@ export const de: Catalogue = {
   "notion.reason.identity": "Identität von Quelle, Container, Ansicht oder Eigenschaft nicht verifiziert.",
   "notion.reason.unsupported": "Nicht unterstützte Ansicht oder Quellkonfiguration; nicht übernommen.",
   "notion.reason.other": "Andere Importdiagnose; prüfe das betroffene Element.",
+  "notion.details.listed": "{listed} von {total} Details aufgelistet",
+  "notion.reason.multi_source": "Mehrere Datenquellen können nicht in einer nativen verknüpften Datenbank dargestellt werden.",
   "notion.again": "Erneut importieren",
   "notion.againHelp": "Neue Objekte werden hinzugefügt; bestehende Daten nur sicher aktualisiert. Verschieben, Umbenennen oder Vergessen des Secrets setzt Quellzuordnungen nicht zurück. Lokale Änderungen und vorhandene kollaborative Inhalte bleiben erhalten.",
   "notion.changeToken": "Anderes Secret verwenden",

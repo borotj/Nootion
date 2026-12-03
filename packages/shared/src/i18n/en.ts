@@ -1394,6 +1394,8 @@ export const en = {
   "notion.reason.identity": "Source, container, view or property identity could not be verified.",
   "notion.reason.unsupported": "Unsupported view or source configuration; not reproduced.",
   "notion.reason.other": "Other import diagnostic; review the affected item.",
+  "notion.details.listed": "{listed} of {total} details listed",
+  "notion.reason.multi_source": "Multiple data sources cannot be represented in one native linked database.",
   "notion.again": "Import again",
   "notion.againHelp": "New objects are added; existing data is updated only when safe. Moving or renaming imported objects, or forgetting the secret, does not reset source bindings. Local edits and existing collaborative content are preserved.",
   "notion.changeToken": "Use another secret",

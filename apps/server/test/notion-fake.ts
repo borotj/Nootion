@@ -51,9 +51,17 @@ export function fakeNotion() {
   let linkedMode: "available" | "unavailable" | "incomplete" | "mixed" = "available";
   let singleLinkedView = false;
   let linkedOnly = false;
+  let reportExtras = false;
+  let emptyDiscovery = false;
   const versions = new Set<string>();
-  const savedViews = () => viewFixture.views.filter(v => !singleLinkedView || v.parent.database_id !== fidelityLinkedId || v.name === "Mixed linked table").map(v => changedViews
-    ? { ...v, filter: { property: "score", number: { greater_than: 4 } } } : v);
+  const savedViews = () => [
+    ...viewFixture.views.filter(v => !singleLinkedView || v.parent.database_id !== fidelityLinkedId || v.name === "Mixed linked table").map(v => changedViews
+      ? { ...v, filter: { property: "score", number: { greater_than: 4 } } } : v),
+    ...(reportExtras ? [
+      { ...viewFixture.views[0], id: "10000000-0000-4000-8000-000000000006", name: "Synthetic unsupported chart", type: "chart", filter: null, sorts: null, configuration: null },
+      { ...viewFixture.views[0], id: "10000000-0000-4000-8000-000000000007", name: "Synthetic incomplete view", sorts: undefined },
+    ] : []),
+  ];
   let notesEdited = "2024-01-02T10:00:00.000Z";
   let notesText = "First notes.";
   let notesTitle = "Notes";
@@ -421,6 +429,7 @@ export function fakeNotion() {
       searchGate = undefined;
       if (gate) { gate.enter(); await gate.released; }
       if (brokenPagination) return send(200, { object: "list", results: [], has_more: true, next_cursor: null });
+      if (emptyDiscovery) return send(200, list([], cursor));
       return send(
         200,
         list(
@@ -523,6 +532,8 @@ export function fakeNotion() {
     },
     enableViews(single = false, onlyLinked = false) { withViews = true; singleLinkedView = single; linkedOnly = onlyLinked; },
     linkedAvailability(mode: typeof linkedMode) { linkedMode = mode; },
+    enableReportExtras() { reportExtras = true; },
+    emptyDiscovery(value: boolean) { emptyDiscovery = value; },
     pauseContentFile() {
       const { gate, ...control } = pause();
       contentFileGate = gate;

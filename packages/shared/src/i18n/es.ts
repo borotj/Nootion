@@ -1406,6 +1406,8 @@ export const es: Catalogue = {
   "notion.reason.identity": "Identidad de origen, contenedor, vista o propiedad no verificada.",
   "notion.reason.unsupported": "Vista o configuración de origen no compatible; no reproducida.",
   "notion.reason.other": "Otro diagnóstico de importación; revisa el elemento afectado.",
+  "notion.details.listed": "{listed} de {total} detalles listados",
+  "notion.reason.multi_source": "No se pueden representar varias fuentes de datos en una sola base enlazada nativa.",
   "notion.again": "Importar de nuevo",
   "notion.againHelp": "Se añaden objetos nuevos y solo se actualizan los existentes de forma segura. Mover o renombrar objetos u olvidar el secreto no restablece las asociaciones de origen. Se conservan las ediciones locales y el contenido colaborativo existente.",
   "notion.changeToken": "Usar otro secreto",

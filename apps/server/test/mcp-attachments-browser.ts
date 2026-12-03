@@ -14,6 +14,7 @@ import { loadConfig } from "../src/config.js";
 import { openDb } from "../src/db/index.js";
 import { Client, setupAdmin } from "./helpers.js";
 import { fakeNotion } from "./notion-fake.js";
+import { attachments, notionLinks, notionPropertyLinks, notionViewLinks, pages } from "../src/db/schema.js";
 
 async function eventually<T>(fn: () => Promise<T | undefined>, message: string): Promise<T> {
   const deadline = Date.now() + 20_000;
@@ -640,6 +641,7 @@ try {
   // a manually fabricated marker. One linked tab is intentionally the entire linked fixture.
   const importAdmin = new Client(app);
   importAdmin.cookie = cookie;
+  notion.enableReportExtras();
   const gate = notion.pauseViews();
   const reportStatus = async () => (await importAdmin.get("/api/import/notion?workspaceId=" + workspaceId)).json().job;
   const importUiFailures: string[] = [];
@@ -675,10 +677,30 @@ try {
   }, "Synthetic native import did not complete");
   assert.ok(importReport.notes.degraded > 0);
   assert.ok(importReport.notes.converted > 0);
+  assert.ok(importReport.notes.omitted > 0);
+  assert.ok(importReport.notes.unresolved > 0);
   await checkImportScreen("completed report", "!!document.querySelector('#notion [aria-live=polite]') && /import finished|import terminé/i.test(document.querySelector('#notion [aria-live=polite]').textContent) && /converted|converties/i.test(document.querySelector('#notion [aria-live=polite]').textContent)");
-  await navigate(base + "/account#import");
+  await reload();
   await checkImportScreen("reopened existing report", "!!document.querySelector('#notion [aria-live=polite]') && /import finished|import terminé/i.test(document.querySelector('#notion [aria-live=polite]').textContent)");
   assert.deepEqual(importUiFailures, [], "Import UI must remain usable while running, after completion and when reopened");
+  const importSectionText = (text: string) => "!!document.querySelector('#notion [aria-live=polite]') && document.querySelector('#notion [aria-live=polite]').textContent.includes(" + JSON.stringify(text) + ")";
+  for (const label of ["Views converted successfully", "Views converted with limitations", "Unsupported items omitted", "Unresolved items"]) {
+    await visible(importSectionText(label));
+  }
+  await visible("(() => { const s = Array.from(document.querySelectorAll('#notion summary')).find(e => e.textContent.includes('Views converted with limitations')); if (!s) return false; s.click(); return true; })()");
+  await visible(importSectionText("More authorized rows may be visible."));
+  const downloadDir = path.join(root, "import-report-download");
+  await fs.mkdir(downloadDir);
+  await cdp("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: downloadDir });
+  await visible("(() => { const b = Array.from(document.querySelectorAll('#notion button')).find(e => e.textContent.includes('Download the list (CSV)')); if (!b) return false; b.click(); return true; })()");
+  const csv = await eventually(async () => {
+    try { return await fs.readFile(path.join(downloadDir, "notion-import.csv"), "utf8"); } catch { return undefined; }
+  }, "Native CSV download missing");
+  assert.ok(csv.includes('"Total reported","Details listed"'));
+  for (const label of ["Views converted successfully", "Views converted with limitations", "Unsupported items omitted", "Unresolved items"]) assert.ok(csv.includes(label));
+  assert.ok(csv.includes("More authorized rows may be visible."));
+  assert.ok(!csv.includes("secret_good_token"));
+  console.log("Chromium downloaded the actual import CSV with translated outcome counts and safe diagnostics.");
   const importedPages = (await importAdmin.get("/api/workspaces/" + workspaceId + "/pages")).json().pages as { id: string; title: string }[];
   const importedSource = importedPages.find(p => p.title === "Synthetic view source")!;
   const importedHome = importedPages.find(p => p.title === "Home")!;
@@ -737,6 +759,90 @@ try {
   await warningVisible("document", single[0].importState === "locally_modified");
   await visible("!document.querySelector('[role=tablist]')");
   console.log("Chromium rendered the single read-only imported view warning with no tab bar.");
+
+  // Move the entire imported subtree through the native API. Keep the original space and its
+  // source bindings. Reopening and retrying the import must report conflicts, not empty discovery.
+  await navigate(base + "/account#import");
+  const spare = (await importAdmin.post("/api/workspaces", { name: "Synthetic unused destination" })).json().workspace.id;
+  const archive = (await importAdmin.post("/api/workspaces", { name: "Synthetic moved import" })).json().workspace.id;
+  assert.ok(spare && archive);
+  const selectImportSpace = async (id: string) => {
+    await visible("(() => { const s = document.querySelector('#notion select'); if (!s || s.disabled || !Array.from(s.options).some(o => o.value === " + JSON.stringify(id) + ")) return false; if (s.value !== " + JSON.stringify(id) + ") { s.value = " + JSON.stringify(id) + "; s.dispatchEvent(new Event('change', { bubbles: true })); } return s.value === " + JSON.stringify(id) + "; })()");
+  };
+  // Exercise switching away and selecting an existing report, not only refreshing the document.
+  await selectImportSpace(spare);
+  await visible("!!document.querySelector('#notion input[type=password]') && !document.querySelector('#notion [aria-live=polite]')");
+  await selectImportSpace(workspaceId);
+  await visible(importSectionText("Import finished with diagnostics."));
+  const bindingIds = new Set(app.db.select().from(notionLinks).all().filter(l => l.workspaceId === workspaceId).map(l => l.pageId));
+  const roots = app.db.select().from(pages).all().filter(p => bindingIds.has(p.id) && p.parentId === null && ["page", "database"].includes(p.kind));
+  assert.ok(roots.some(p => p.id === importedHome.id));
+  for (const p of roots) {
+    const moved = await importAdmin.post("/api/pages/" + p.id + "/move", { workspaceId: archive, parentId: null });
+    assert.equal(moved.statusCode, 200, moved.body);
+  }
+  const snapshots = () => ({
+    pageBindings: app.db.select().from(notionLinks).all(),
+    propertyBindings: app.db.select().from(notionPropertyLinks).all(),
+    viewBindings: app.db.select().from(notionViewLinks).all(),
+    files: app.db.select().from(attachments).all(),
+    local: app.db.select().from(pages).all().filter(p => bindingIds.has(p.id)),
+  });
+  const preserved = snapshots();
+  const priorJob = (await reportStatus()).id;
+  notion.editNotes("Synthetic remote change after move.");
+  await visible("(() => { const b = Array.from(document.querySelectorAll('#notion button')).find(e => e.textContent.trim() === 'Import again'); if (!b || b.disabled) return false; b.click(); return true; })()");
+  const movedJob = await eventually(async () => {
+    const j = await reportStatus();
+    return j && j.id !== priorJob && j.status !== "running" ? j : undefined;
+  }, "Moved-subtree retry did not complete");
+  assert.equal(movedJob.status, "done");
+  assert.equal(movedJob.report.pages + movedJob.report.databases + movedJob.report.rows + movedJob.report.files + movedJob.report.updated + movedJob.report.unchanged, 0);
+  assert.ok(movedJob.report.notes.conflict > 0);
+  assert.ok(movedJob.report.details.conflict.some((d: { info?: string }) => ["moved", "unavailable"].includes(d.info ?? "")));
+  assert.deepEqual(snapshots(), preserved);
+  await visible(importSectionText("Import finished without new or updated objects."));
+  await visible("(() => { const s = Array.from(document.querySelectorAll('#notion summary')).find(e => e.textContent.includes('Import conflicts')); if (!s) return false; if (!s.parentElement.open) s.click(); return true; })()");
+  await visible(importSectionText("Target moved"));
+  assert.ok(!(await cdp("Runtime.evaluate", { expression: importSectionText("No accessible source objects were found."), returnByValue: true })).result.value);
+  console.log("Chromium moved-subtree retry reported conflicts; existing pages, files and provenance unchanged.");
+
+  // Actual empty discovery, then a failure after view outcomes in a separate destination.
+  // The failed report must stay readable when the user leaves and re-selects its space.
+  await selectImportSpace(spare);
+  await visible("!!document.querySelector('#notion input[type=password]')");
+  const startInSpare = async (token: boolean) => {
+    if (token) {
+      await visible("(() => { const i = document.querySelector('#notion input[type=password]'); if (!i) return false; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, 'secret_good_token'); i.dispatchEvent(new Event('input',{bubbles:true})); return true; })()");
+      await visible("(() => { const b = document.querySelector('#notion button[type=submit]'); if (!b || b.disabled) return false; b.click(); return true; })()");
+    } else {
+      await visible("(() => { const b = Array.from(document.querySelectorAll('#notion button')).find(e => e.textContent.trim() === 'Import again'); if (!b || b.disabled) return false; b.click(); return true; })()");
+    }
+  };
+  const spareStatus = async () => (await importAdmin.get("/api/import/notion?workspaceId=" + spare)).json().job;
+  notion.emptyDiscovery(true);
+  await startInSpare(true);
+  const emptyJob = await eventually(async () => { const j = await spareStatus(); return j?.status === "done" ? j : undefined; }, "Empty discovery did not finish");
+  assert.equal(emptyJob.report.pages + emptyJob.report.databases + emptyJob.report.rows, 0);
+  assert.deepEqual(emptyJob.report.notes, {});
+  await visible(importSectionText("No accessible source objects were found."));
+  notion.emptyDiscovery(false);
+  notion.breakContent(true);
+  await startInSpare(false);
+  const failedJob = await eventually(async () => { const j = await spareStatus(); return j?.id !== emptyJob.id && j?.status === "failed" ? j : undefined; }, "Partial import did not fail as expected");
+  assert.ok(failedJob.report.notes.converted > 0 && failedJob.report.notes.degraded > 0);
+  await visible(importSectionText("The import stopped:"));
+  await visible(importSectionText("Views converted successfully"));
+  const partialBindings = snapshots();
+  await selectImportSpace(workspaceId);
+  await visible(importSectionText("Import finished without new or updated objects."));
+  await selectImportSpace(spare);
+  await visible(importSectionText("The import stopped:"));
+  await visible(importSectionText("Views converted with limitations"));
+  assert.deepEqual(snapshots(), partialBindings);
+  notion.breakContent(false);
+  console.log("Chromium distinguished empty discovery from a failed partial import and reopened the stored failed report.");
+  assert.ok(!layoutExceptions.some(message => /Cannot read properties of undefined \(reading 'other'\)/.test(message)));
 
 } finally {
   socket?.close();

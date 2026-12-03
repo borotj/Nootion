@@ -12,9 +12,8 @@ import {
 import { api } from "../lib/api";
 import { useRefreshPages, useWorkspaces } from "../lib/queries";
 import { workspaceName } from "../lib/labels";
-import { Button, ErrorText, Field, Rich, Select } from "./ui";
-
 import { IMPORT_COUNTS, importCompletion, importPhase, importOutcome, importDetail, importReportCsv } from "../lib/notion-report";
+import { Button, ErrorText, Field, Rich, Select } from "./ui";
 
 /** Import from Notion, in "My account". */
 export function NotionImport() {
@@ -228,15 +227,16 @@ function JobView({ job }: { job: NotionImportJob }) {
             {notes.map(([kind, n]) => {
               const details = r.details?.[kind] ?? [];
               const label = `${importOutcome(kind)} (${n})`;
+              const coverage = details.length < n ? t("notion.details.listed", { listed: details.length, total: n }) : "";
               return (
                 <li key={kind}>
                   {details.length ? (
                     <details>
-                      <summary className="cursor-pointer hover:text-neutral-900 dark:hover:text-neutral-100">{label}</summary>
+                      <summary className="cursor-pointer hover:text-neutral-900 dark:hover:text-neutral-100">{label}{coverage && <span className="ml-1 text-xs text-neutral-500">· {coverage}</span>}</summary>
                       <DetailList kind={kind} details={details} more={n - details.length} />
                     </details>
                   ) : (
-                    <span className="block pl-4">{label} {t("notion.details.more", { count: n })}</span>
+                    <span className="block pl-4">{label} <span className="text-xs text-neutral-500">· {coverage}</span></span>
                   )}
                 </li>
               );

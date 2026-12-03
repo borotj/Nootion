@@ -1401,6 +1401,8 @@ export const fr: Messages = {
   "notion.reason.identity": "Identité de la source, du conteneur, de la vue ou de la propriété non vérifiée.",
   "notion.reason.unsupported": "Vue ou configuration source non prise en charge ; non reproduite.",
   "notion.reason.other": "Autre diagnostic d’import ; vérifiez l’élément concerné.",
+  "notion.details.listed": "{listed} détails listés sur {total}",
+  "notion.reason.multi_source": "Plusieurs sources de données ne peuvent pas être représentées dans une seule base liée native.",
   "notion.again": "Importer à nouveau",
   "notion.againHelp": "Les nouveaux objets sont ajoutés ; les données existantes ne sont mises à jour que si cela est sûr. Déplacer ou renommer les objets importés, ou oublier le secret, ne réinitialise pas les associations source. Les modifications locales et contenus collaboratifs existants sont conservés.",
   "notion.changeToken": "Utiliser un autre secret",
