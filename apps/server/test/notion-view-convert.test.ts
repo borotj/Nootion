@@ -164,9 +164,50 @@ describe("Notion saved view conversion", () => {
     expect(v.config.filters).toBeUndefined();
   });
 
-  it("does not echo unknown configuration keys into diagnostic paths or match a property ID by name", () => {
+  it("accepts documented source property names in presentation, never a local display name", () => {
+    const v = convertNotionView({ ...viewFixture.views[0], configuration: { type: "table", properties: [
+      { property_id: "Score", visible: false, width: 110 },
+    ] } }, ctx);
+    expect(v).toMatchObject({ outcome: "converted", config: { columns: [
+      { propertyId: "local-score", hidden: true, width: 110 },
+    ] } });
+    const unmapped = { ...ctx, sourceProperties: [...ctx.properties.map(p => p.source), { id: "Score", name: "Unavailable" }] };
+    const ambiguous = convertNotionView({ ...viewFixture.views[0], configuration: { type: "table", properties: [
+      { property_id: "Score", visible: false },
+    ] } }, unmapped);
+    expect(ambiguous).toMatchObject({ outcome: "degraded", config: { columns: [] },
+      issues: [{ reason: "unresolved_or_duplicate_column" }] });
+    const filtered = convertNotionView({ ...viewFixture.views[0], filter: { property: "Score", number: { greater_than: 2 } } }, unmapped);
+    expect(filtered).toMatchObject({ outcome: "degraded", issues: [
+      { path: "filter", reason: "unsupported_filter_expression", mayShowMoreRows: true },
+      { path: "configuration.properties.1", reason: "unresolved_or_duplicate_column" },
+    ] });
+    if (filtered.outcome === "omitted") throw new Error("Table omitted");
+    expect(filtered.config.filters).toBeUndefined();
+  });
+
+  it("prioritizes exact source IDs, rejects duplicate and local-only names, and preserves real presentation limitations", () => {
+    const collision = { ...ctx, properties: [...ctx.properties, {
+      source: { id: "Score", name: "Different source", type: "date" }, local: { ...properties[3]!, id: "other-date" },
+    }] };
     const v = convertNotionView({ ...viewFixture.views[0], configuration: { type: "table", properties: [
       { property_id: "Score", visible: true },
+      { property_id: "score", visible: false, wrap: true },
+      { property_id: "score", visible: true },
+      { property_id: "Renamed locally", visible: true },
+    ] } }, collision);
+    expect(v).toMatchObject({ outcome: "degraded", config: { columns: [
+      { propertyId: "other-date", hidden: false }, { propertyId: "local-score", hidden: true },
+    ] }, issues: [
+      { path: "configuration.properties.1", reason: "unsupported_column_setting" },
+      { path: "configuration.properties.2", reason: "unresolved_or_duplicate_column" },
+      { path: "configuration.properties.3", reason: "unresolved_or_duplicate_column" },
+    ] });
+  });
+
+  it("does not echo unknown configuration keys into diagnostic paths or match local names", () => {
+    const v = convertNotionView({ ...viewFixture.views[0], configuration: { type: "table", properties: [
+      { property_id: "Renamed locally", visible: true },
     ], "https://example.org/private": "private-value" } }, ctx);
     expect(v).toMatchObject({ outcome: "degraded", issues: [
       { path: "configuration.properties.0", reason: "unresolved_or_duplicate_column" },

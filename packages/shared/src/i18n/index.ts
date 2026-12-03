@@ -149,8 +149,12 @@ export function t(key: MessageKey, params?: Record<string, string | number>): st
 
 /** Translates a message into a given language. */
 export function tIn(locale: Locale, key: MessageKey, params?: Record<string, string | number>): string {
-  const message = CATALOGUES[locale][key];
-  return message === undefined ? format(en[key], locale, DEFAULT_LOCALE, params, key) : format(message, locale, locale, params, key);
+  // Runtime keys can arrive from a newer server. Never format an absent message or
+  // an inherited object property; typed callers still get the usual catalogue checks.
+  const catalogue = CATALOGUES[locale];
+  const message = Object.hasOwn(catalogue, key) ? catalogue[key] : undefined;
+  if (message !== undefined) return format(message, locale, locale, params, key);
+  return Object.hasOwn(en, key) ? format(en[key], locale, DEFAULT_LOCALE, params, key) : key;
 }
 
 /** Whether a string is a message key (for messages that travel as keys, like validation errors). */

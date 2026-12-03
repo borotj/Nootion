@@ -1,7 +1,8 @@
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
-import { applyView, initialDatabaseView, type DatabaseData, type DatabaseProperty } from "@nootion/shared";
+import { applyView, initialDatabaseView, NOTION_DETAILS_MAX, type DatabaseData, type DatabaseProperty, type NotionImportReport } from "@nootion/shared";
+import { createImportNoteRecorder } from "../src/notion/importer.js";
 import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { eq } from "drizzle-orm";
@@ -57,6 +58,60 @@ const getDb = async (id: string): Promise<DatabaseData> => (await boris.get(`/ap
 const prop = (d: DatabaseData, name: string) => d.properties.find((p) => p.name === name) as DatabaseProperty;
 
 describe("Notion import", () => {
+  it("deduplicates repeated identity events and bounds details independently of full totals", () => {
+    const report: NotionImportReport = { pages: 0, databases: 0, rows: 0, files: 0, updated: 0, unchanged: 0, notes: {}, details: {}, formulas: [] };
+    const note = createImportNoteRecorder(report);
+    const detail = { where: "Host", item: "view", info: "unsupported_filter_expression" };
+    for (let i = 0; i <= NOTION_DETAILS_MAX; i++) {
+      const identity = ["view", "linked_view", "container", i];
+      note("degraded", detail, identity);
+      note("degraded", { ...detail, item: "renamed label" }, identity);
+    }
+    expect(report.notes.degraded).toBe(NOTION_DETAILS_MAX + 1);
+    expect(report.details.degraded).toHaveLength(NOTION_DETAILS_MAX);
+    const unresolved = { where: "Host", item: "view", info: "incomplete_view_identity" };
+    note("unresolved", unresolved, ["view", "container", "unresolved", 0]);
+    note("unresolved", unresolved, ["view", "container", "unresolved", 1]);
+    note("unresolved", unresolved, ["view", "container", "unresolved", 1]);
+    expect(report.notes.unresolved).toBe(2);
+    expect(report.details.unresolved).toHaveLength(2);
+    expect(JSON.stringify(report)).not.toContain("container");
+  });
+
+  it("counts distinct ordinary and linked view outcomes even when reasons and host labels match", async () => {
+    notion.enableViews();
+    notion.enableReportCollisions();
+    const { job: { report } } = await runImport();
+    const all = await tree();
+    const source = all.find(p => p.title === "Synthetic view source")!;
+    const home = all.find(p => p.title === "Home")!;
+    const ordinary = (await getDb(source.id)).views.filter(v => v.importState === "degraded");
+    const linked = (await boris.get(`/api/pages/${home.id}/linked-database-views`)).json().blocks;
+    expect(ordinary).toHaveLength(2);
+    expect(linked).toHaveLength(2);
+    expect(linked.flatMap((b: { views: { importState: string }[] }) => b.views).filter((v: { importState: string }) => v.importState === "degraded")).toHaveLength(4);
+    expect.soft(report.notes.degraded).toBe(6);
+    const details = report.details.degraded.filter((d: { info: string }) => d.info === "unsupported_filter_expression");
+    expect.soft(details).toHaveLength(6);
+    expect.soft(new Set(details.map((d: { item: string; url: string }) => JSON.stringify([d.item, d.url]))).size).toBe(6);
+    const unresolved = report.details.unresolved.filter((d: { info: string }) => d.info === "incomplete_view_identity");
+    expect.soft(unresolved).toHaveLength(2);
+    expect.soft(new Set(unresolved.map((d: { item: string }) => d.item)).size).toBe(2);
+    expect(JSON.stringify(report)).not.toContain("30000000-0000-4000-8000-000000000099");
+    expect(JSON.stringify(report)).not.toContain("Unresolved source one");
+    expect(JSON.stringify(report)).not.toContain("Unresolved source two");
+  });
+
+  it("counts same-title row conflicts separately", async () => {
+    notion.duplicateRowTitles();
+    notion.editRef(1, undefined);
+    notion.editRef(2, undefined);
+    const { job: { report } } = await runImport();
+    const conflicts = report.details.conflict.filter((d: { where: string; item: string; info: string }) =>
+      d.where === "Buy paint" && d.item === "cells: Ref" && d.info === "incomplete_source");
+    expect.soft(conflicts).toHaveLength(2);
+    expect.soft(new Set(conflicts.map((d: { url?: string }) => d.url)).size).toBe(2);
+  });
   it.each(["unavailable", "incomplete"] as const)("retries %s linked placement without completing or replacing Yjs", async mode => {
     notion.enableViews();
     notion.linkedAvailability(mode);
@@ -735,11 +790,35 @@ describe("Notion import", () => {
     app = await buildApp({ db: openDb(file), config });
     boris = await setupAdmin(app);
     ws = await boris.personalWorkspace();
+    notion.enableViews();
     notion.breakContent(true);
     const failed = await runImport(undefined, "failed");
     expect(failed.job.error).toContain("Broken on purpose");
+    expect(failed.job.phase).toBe("content_collect");
     const before = await tree();
+    const home = before.find(p => p.title === "Home")!;
+    const source = before.find(p => p.title === "Synthetic view source")!;
+    expect(content(home.id)).toBeNull();
+    const ordinary = await getDb(source.id);
+    expect(ordinary.rows).toHaveLength(5);
+    const good = ordinary.views.find(v => v.name === "Scored tasks")!;
+    expect(good.importState).toBe("converted");
+    expect((await boris.patch("/api/databases/" + source.id + "/views/" + good.id, { configPatch: { filters: [] } })).statusCode).toBe(200);
+    const editedView = (await getDb(source.id)).views.find(v => v.id === good.id);
+    expect(editedView?.importState).toBe("locally_modified");
     const bindings = app.db.select().from(notionLinks).all();
+    const propertyBindings = app.db.select().from(notionPropertyLinks).all();
+    const viewBindings = app.db.select().from(notionViewLinks).all();
+    expect(viewBindings).toHaveLength(2);
+    // OCR indexing may complete or fail independently of an import or restart. Compare
+    // immutable attachment metadata and authorized bytes, not asynchronous OCR state.
+    const attachmentIdentity = () => app.db.select().from(attachments).all().map(({ text: _text, textStatus: _status, ...file }) => file);
+    const existingFiles = attachmentIdentity();
+    const existingBytes = await Promise.all(existingFiles.map(async file => {
+      const response = await boris.get("/api/attachments/" + file.id);
+      expect(response.statusCode).toBe(200);
+      return response.rawPayload;
+    }));
     const cookie = boris.cookie;
     await app.close();
     app.db.$client.close();
@@ -747,9 +826,38 @@ describe("Notion import", () => {
     boris = new Client(app);
     boris.cookie = cookie;
     expect(app.db.select().from(notionLinks).all()).toEqual(bindings);
+    expect(app.db.select().from(notionPropertyLinks).all()).toEqual(propertyBindings);
+    expect(app.db.select().from(notionViewLinks).all()).toEqual(viewBindings);
+    expect((await boris.get("/api/import/notion?workspaceId=" + ws)).json().job).toBeNull();
     notion.breakContent(false);
-    await runImport({});
+    const resumed = await runImport({});
+    expect(resumed.job.phase).toBe("linked_views");
+    expect(resumed.job.done).toBe(resumed.job.total);
     const after = await tree();
+    const restored = await getDb(source.id);
+    expect(restored.rows.map(r => r.id).sort()).toEqual(ordinary.rows.map(r => r.id).sort());
+    expect(restored.properties.map(p => p.id)).toEqual(ordinary.properties.map(p => p.id));
+    expect(restored.views.find(v => v.id === good.id)).toEqual(editedView);
+    expect(restored.views.map(v => v.id)).toEqual(ordinary.views.map(v => v.id));
+    const linked = (await boris.get("/api/pages/" + home.id + "/linked-database-views")).json().blocks;
+    expect(linked).toHaveLength(1);
+    expect(linked[0]).toMatchObject({ databaseId: source.id });
+    expect(linked[0].views).toHaveLength(3);
+    const viewLinks = app.db.select().from(notionViewLinks).all();
+    expect(viewLinks).toHaveLength(5);
+    expect(viewLinks).toEqual(expect.arrayContaining(viewBindings));
+    expect(attachmentIdentity()).toEqual(expect.arrayContaining(existingFiles));
+    for (const [index, file] of existingFiles.entries()) {
+      const response = await boris.get("/api/attachments/" + file.id);
+      expect(response.statusCode).toBe(200);
+      expect(response.rawPayload).toEqual(existingBytes[index]);
+    }
+    const state = app.db.select().from(pages).where(eq(pages.id, home.id)).get()!.contentState;
+    await runImport({ refresh: true });
+    expect((await boris.get("/api/pages/" + home.id + "/linked-database-views")).json().blocks).toEqual(linked);
+    expect((await getDb(source.id)).views.find(v => v.id === good.id)).toEqual(editedView);
+    expect(app.db.select().from(pages).where(eq(pages.id, home.id)).get()!.contentState).toEqual(state);
+    expect(app.db.select().from(notionViewLinks).all()).toEqual(viewLinks);
     expect(after.map((p) => p.id).sort()).toEqual(before.map((p) => p.id).sort());
     const tasks = await getDb(after.find((p) => p.title === "Tasks")!.id);
     expect(tasks.rows).toHaveLength(2);

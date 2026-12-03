@@ -45,17 +45,17 @@ function checkScope(guard: ImportGuard, scope: ViewImportScope) {
 /** All SQL mutations, native permission/lock checks, settings validation and completed provenance
  * share a transaction. A deleted or locally modified native tab is never recreated or adopted. */
 export function persistImportedViews(guard: ImportGuard, scope: ViewImportScope, sourceViews: readonly SourceView[],
-  context: () => ViewConversionContext, report: (diagnostic: ImportDiagnostic) => void) {
+  context: () => ViewConversionContext, report: (diagnostic: ImportDiagnostic, index: number, name?: string) => void) {
   const { db } = guard;
   const owner = scope.host && scope.linkId ? { pageId: scope.host.id, blockId: scope.linkId } : undefined;
   const kind = owner ? "linked_view" as const : "view" as const;
   const scopeId = scope.containerId;
   const ids = new Set<string>();
-  for (const raw of sourceViews) {
+  for (const [index, raw] of sourceViews.entries()) {
     const sourceId = notionObjectId(raw.id);
     const parent = raw.parent as { type?: string; database_id?: unknown } | undefined;
     const identity: ImportIdentity = { workspaceId: guard.workspaceId, kind, scopeId, sourceId: sourceId ?? "unresolved" };
-    const emit = (outcome: ImportDiagnostic["outcome"], code: string) => report({ identity, unit: "view", outcome, code });
+    const emit = (outcome: ImportDiagnostic["outcome"], code: string, name?: string) => report({ identity, unit: "view", outcome, code }, index, name);
     if (!sourceId || ids.has(sourceId) || parent?.type !== "database_id" ||
         notionObjectId(parent.database_id) !== scopeId || notionObjectId(raw.data_source_id) !== scope.dataSourceId) {
       emit("unresolved", "incomplete_view_identity");
@@ -116,9 +116,9 @@ export function persistImportedViews(guard: ImportGuard, scope: ViewImportScope,
         if (link) db.update(notionViewLinks).set(record).where(key).run();
         else db.insert(notionViewLinks).values({ workspaceId: identity.workspaceId, kind, sourceId, scopeId, viewId: id, databaseId: saved.databaseId,
           ownerPageId: saved.ownerPageId, ownerBlockId: saved.ownerBlockId, ...record }).run();
-        return { outcome: converted.outcome, code: converted.issues[0]?.reason ?? "native_view" };
+        return { outcome: converted.outcome, code: converted.issues[0]?.reason ?? "native_view", name: converted.name };
       });
-      if (result) emit(result.outcome, result.code);
+      if (result) emit(result.outcome, result.code, result.name);
     } catch (error) {
       if (!(error instanceof ImportWriteConflict)) throw error;
       emit("conflict", error.reason);
