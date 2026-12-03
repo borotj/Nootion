@@ -782,6 +782,24 @@ describe("Notion import", () => {
     expect(app.db.select().from(pages).where(eq(pages.id, notes.id)).get()!.title).toBe("Notes");
   });
 
+  it("writes no cells of a row whose database was edited locally while a file of the row was transferred", async () => {
+    notion.enableViews();
+    const gate = notion.pauseFile();
+    let sourceId = "";
+    try {
+      expect((await boris.post("/api/import/notion", { workspaceId: ws, token: "secret_good_token" })).statusCode).toBe(200);
+      await gate.entered;
+      sourceId = (await tree()).find((p) => p.title === "Synthetic view source")!.id;
+      app.db.update(databaseProperties).set({ name: "Renamed locally" }).where(eq(databaseProperties.databaseId, sourceId)).run();
+    } finally {
+      gate.release();
+    }
+    expect((await waitImport()).job.report.notes.conflict).toBeGreaterThan(0);
+    const rows = app.db.select().from(pages).where(eq(pages.parentId, sourceId)).all();
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) expect(Object.keys(row.props ?? {})).toHaveLength(0);
+  });
+
   it("finishes an import after interruption and reopening persistent storage, without duplicates", async () => {
     const config = app.config;
     const file = path.join(config.dataDir, "import-restart.sqlite");
