@@ -2,6 +2,7 @@ import {
   VIEW_TYPES, canGroupBy, isActiveFilter, isRelationIdentityValue, viewConfigSchema, type DatabaseProperty, type FilterOperator,
   type ViewConfig, type ViewFilter, type ViewSort, type ViewType,
 } from "@nootion/shared";
+import { samePropertyId } from "./property-id.js";
 
 /** A verified source property and its already resolved native counterpart. */
 export interface ViewPropertyBinding {
@@ -48,7 +49,7 @@ const textTypes = ["title", "text", "url", "email", "phone"];
 function property(ctx: ViewConversionContext, key: unknown): ViewPropertyBinding | undefined {
   if (!text(key)) return undefined;
   const schema = ctx.sourceProperties ?? ctx.properties.map(p => p.source);
-  const ids = schema.filter(p => p.id === key);
+  const ids = schema.filter(p => samePropertyId(p.id, key));
   const source = ids.length ? unique(ids) : unique(schema.filter(p => p.name === key));
   if (!source || schema.filter(p => p.id === source.id).length !== 1) return undefined;
   return unique(ctx.properties.filter(p => p.source.id === source.id));
@@ -312,7 +313,7 @@ export function convertNotionView(raw: unknown, ctx: ViewConversionContext): Con
           }
           if (p.local.type === "title" && columns.length) note(path, "native_title_first");
           for (const key of Object.keys(column)) {
-            if (!["property_id", "visible", "width"].includes(key) && column[key] != null) note(path, "unsupported_column_setting");
+            if (!["property_id", "property_name", "visible", "width"].includes(key) && column[key] != null) note(path, "unsupported_column_setting");
           }
           columns.push(converted);
         }

@@ -47,6 +47,7 @@ import { FormulaTranslationError, translateFormula } from "./formula.js";
 import { persistImportedViews, importedLinkId, type ViewImportScope } from "./view-import.js";
 import { FidelityReadError, linkedPlacement, notionObjectId, unsupportedLinkedContainer } from "./fidelity-api.js";
 import type { ViewConversionContext } from "./view-convert.js";
+import { findByPropertyId, samePropertyId } from "./property-id.js";
 
 export type ImportJob = NotionImportJob & { userId: string };
 
@@ -635,7 +636,7 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
       const plan = pendingTwins.get(mine.id);
       if (!plan) continue;
       const otherKey = client.relationDatabase(p.relation);
-      const theirs = otherKey ? columns.get(otherKey)?.get(twin) ?? columns.get(otherKey)?.get(decodeURIComponent(twin)) : undefined;
+      const theirs = otherKey ? findByPropertyId(columns.get(otherKey), twin) : undefined;
       const other = otherKey ? target.get(otherKey) : undefined;
       if (!theirs || !other || guard.reason(other, false)) {
         conflict(plan.owner.key, "schema: " + p.name, "incomplete_source", p.id);
@@ -667,7 +668,7 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
     const own = propsOf(dbNotionId);
     const sources = related ? [...own.flatMap((p) => (p.type === "relation" && client.relationDatabase(p.relation) ? [propsOf(client.relationDatabase(p.relation)!)] : [])), own] : [own];
     for (const props of sources) {
-      const name = props.find((p) => p.id === notionPropId)?.name;
+      const name = props.find((p) => samePropertyId(p.id, notionPropId))?.name;
       if (name !== undefined) return name;
     }
     return undefined;
@@ -678,11 +679,11 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
     const cols = columns.get(key)!;
     for (const p of schemaOf(database)) {
       if (p.type === "rollup" && p.rollup) {
-        const relation = cols.get(p.rollup.relation_property_id);
-        const relSchema = Object.values(database.properties).find((x) => x.id === p.rollup!.relation_property_id);
+        const relation = findByPropertyId(cols, p.rollup.relation_property_id);
+        const relSchema = Object.values(database.properties).find((x) => samePropertyId(x.id, p.rollup!.relation_property_id));
         const relatedKey = client.relationDatabase(relSchema?.relation);
         const targetCols = relatedKey ? columns.get(relatedKey) : undefined;
-        const targetProp = targetCols?.get(p.rollup.rollup_property_id);
+        const targetProp = findByPropertyId(targetCols, p.rollup.rollup_property_id);
         const fn = ROLLUP_FUNCTIONS[p.rollup.function];
         const source = `${p.rollup.relation_property_name} › ${p.rollup.rollup_property_name}`;
         if (!relation || !targetProp || targetProp.type === "rollup" || targetProp.type === "relation") {
