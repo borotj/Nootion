@@ -157,7 +157,9 @@ describe("Notion saved view conversion", () => {
   it("converts file presence filters, in either direction, and rejects any other file operand", () => {
     for (const [op, local] of [["is_not_empty", "is_not_empty"], ["is_empty", "is_empty"]] as const) {
       const v = convertNotionView({ ...viewFixture.views[0], filter: { and: [{ property: "files", files: { [op]: true } }] } }, ctx);
-      expect(v).toMatchObject({ outcome: "converted", config: { filterMode: "and", filters: [{ propertyId: "local-files", operator: local }] } });
+      expect(v).toMatchObject({ outcome: "converted", issues: [], config: { filterMode: "and" } });
+      if (v.outcome === "omitted") throw new Error("View was omitted");
+      expect(v.config.filters).toEqual([{ propertyId: "local-files", operator: local }]);
     }
     const falsy = convertNotionView({ ...viewFixture.views[0], filter: { property: "files", files: { is_not_empty: false } } }, ctx);
     expect(falsy).toMatchObject({ outcome: "degraded", issues: [{ path: "filter", reason: "unsupported_filter_expression" }] });
