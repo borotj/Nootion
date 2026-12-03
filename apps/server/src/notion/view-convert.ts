@@ -103,6 +103,8 @@ function predicate(raw: unknown, ctx: ViewConversionContext): ViewFilter | undef
     if (type === "percent") return undefined;
     return make(numberOps[op]!, value);
   }
+  // Presence of a file is independent of where the file is hosted; external entries are never stored locally.
+  if (kind === "files" && type === "file" && (op === "is_empty" || op === "is_not_empty") && value === true) return make(op);
   if (kind === "checkbox" && type === "checkbox" && (op === "equals" || op === "does_not_equal") && typeof value === "boolean") {
     return make((op === "equals" ? value : !value) ? "checked" : "unchecked");
   }

@@ -154,6 +154,17 @@ describe("Notion saved view conversion", () => {
     ] } });
   });
 
+  it("converts file presence filters, in either direction, and rejects any other file operand", () => {
+    for (const [op, local] of [["is_not_empty", "is_not_empty"], ["is_empty", "is_empty"]] as const) {
+      const v = convertNotionView({ ...viewFixture.views[0], filter: { and: [{ property: "files", files: { [op]: true } }] } }, ctx);
+      expect(v).toMatchObject({ outcome: "converted", config: { filterMode: "and", filters: [{ propertyId: "local-files", operator: local }] } });
+    }
+    const falsy = convertNotionView({ ...viewFixture.views[0], filter: { property: "files", files: { is_not_empty: false } } }, ctx);
+    expect(falsy).toMatchObject({ outcome: "degraded", issues: [{ path: "filter", reason: "unsupported_filter_expression" }] });
+    const other = convertNotionView({ ...viewFixture.views[0], filter: { property: "files", files: { contains: "x" } } }, ctx);
+    expect(other).toMatchObject({ outcome: "degraded", issues: [{ path: "filter", reason: "unsupported_filter_expression" }] });
+  });
+
   it("does not mistake a 2026-03-11 status group name for an individual option", () => {
     const changed: ViewConversionContext = { properties: ctx.properties.map(p => p.source.id === "status"
       ? { ...p, source: { ...p.source, groups: [{ name: "Todo" }] } }
