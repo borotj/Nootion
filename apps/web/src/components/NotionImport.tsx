@@ -199,9 +199,10 @@ function JobView({ job }: { job: NotionImportJob }) {
           <div className="h-1.5 overflow-hidden rounded-full bg-neutral-200 dark:bg-neutral-800">
             <div
               className="h-full rounded-full bg-blue-500 transition-all"
-              style={{ width: job.total ? `${Math.round((job.done / job.total) * 100)}%` : "5%" }}
+              style={{ width: job.total ? `${Math.min(100, Math.round((job.done / job.total) * 100))}%` : "5%" }}
             />
           </div>
+          {job.total > 0 && <p className="text-xs tabular-nums text-neutral-500">{t("notion.phase.progress", { done: job.done, total: job.total })}</p>}
           <p className="text-xs text-neutral-500">{t("notion.running")}</p>
         </div>
       ) : job.status === "failed" ? (

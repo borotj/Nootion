@@ -47,7 +47,7 @@ export interface NotionImportJob {
   id: string;
   workspaceId: string;
   status: "running" | "done" | "failed";
-  /** Step in progress: "discover", "databases", "pages", "rows", "views", "content". */
+  /** Step in progress: "discover", "databases", "pages", "rows", "views", "content_collect", "content_links", "content", "linked_views". */
   phase: string;
   done: number;
   total: number;

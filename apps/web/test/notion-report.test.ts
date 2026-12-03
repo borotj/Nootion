@@ -27,7 +27,7 @@ it.each([
 
 it("localizes every emitted phase, view outcome and conflict reason in all five catalogues", () => {
   const keys = [
-    ...["discover", "databases", "pages", "rows", "views", "content"].map(k => "notion.phase." + k),
+    ...["discover", "databases", "pages", "rows", "views", "content_collect", "content_links", "content", "linked_views"].map(k => "notion.phase." + k),
     ...["converted", "degraded", "omitted", "unresolved", "conflict"].map(k => "notion.note." + k),
     ...["unavailable", "moved", "locked", "legacy", "local_edit", "incomplete_source", "interrupted", "collaborative_replacement", "missing_option"].map(k => "notion.reason." + k),
   ];

@@ -12,6 +12,8 @@ export interface ViewPropertyBinding {
 /** Resolve only an authorized, live row of the particular native relation's target database. */
 export interface ViewConversionContext {
   properties: readonly ViewPropertyBinding[];
+  /** Include unmapped source properties: an unavailable ID must not resolve to another property's name. */
+  sourceProperties?: readonly Pick<ViewPropertyBinding["source"], "id" | "name">[];
   relationRowId?: (property: DatabaseProperty, sourceRowId: string) => string | null;
 }
 
@@ -45,8 +47,11 @@ const textTypes = ["title", "text", "url", "email", "phone"];
 /** Notion resolves IDs before names. A missing or ambiguous source mapping never falls back to a local name. */
 function property(ctx: ViewConversionContext, key: unknown): ViewPropertyBinding | undefined {
   if (!text(key)) return undefined;
-  const ids = ctx.properties.filter(p => p.source.id === key);
-  return ids.length ? unique(ids) : unique(ctx.properties.filter(p => p.source.name === key));
+  const schema = ctx.sourceProperties ?? ctx.properties.map(p => p.source);
+  const ids = schema.filter(p => p.id === key);
+  const source = ids.length ? unique(ids) : unique(schema.filter(p => p.name === key));
+  if (!source || schema.filter(p => p.id === source.id).length !== 1) return undefined;
+  return unique(ctx.properties.filter(p => p.source.id === source.id));
 }
 
 function compatibleType(p: ViewPropertyBinding): boolean {
@@ -290,7 +295,7 @@ export function convertNotionView(raw: unknown, ctx: ViewConversionContext): Con
         for (const [i, rawColumn] of c.properties.entries()) {
           const path = "configuration.properties." + i;
           const column = object(rawColumn);
-          const p = column && unique(ctx.properties.filter(p => p.source.id === column.property_id));
+          const p = column && property(ctx, column.property_id);
           if (!column || !p || seen.has(p.local.id) || columns.length >= 500) {
             note(path, "unresolved_or_duplicate_column");
             continue;

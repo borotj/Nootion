@@ -832,6 +832,7 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
     const local = listProperties(db, owner.id);
     const links = existingColumns(owner.id);
     return {
+      sourceProperties: Object.values(item.database.properties),
       properties: Object.values(item.database.properties).flatMap(source => {
         const mapping = links.get(source.id);
         const property = mapping && local.find(p => p.id === mapping.propertyId);
@@ -1045,7 +1046,7 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
   };
   const contentItems = [...items.entries()].filter((entry): entry is [string, Exclude<Item, { kind: "database" }>] =>
     entry[1].kind !== "database" && target.has(entry[0]));
-  step("content", contentItems.length);
+  step("content_collect", contentItems.length);
   for (const [id, item] of contentItems) {
     const page = target.get(id)!;
     if (!attempt(page, "content", editedAt(item))) {
@@ -1055,6 +1056,7 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
     const blocks = await loadBlocks(item.page.id);
     scanOriginals(page, blocks);
     withContent.push([id, item, blocks]);
+    job.done++;
   }
   // Resolve linked source containers from physical blocks, never from a matching name.
   // A retryable unresolved child is not an omitted block: leave the entire uninitialized
@@ -1110,14 +1112,20 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
   // Existing collaborative content is not rewritten. Read source blocks only for a host that can
   // contain imported linked views; their tabs can be updated if the native block still exists.
   const plannedHosts = new Set(withContent.map(([id]) => id));
-  for (const [id, item, blocks] of withContent) await discoverLinked(target.get(id)!, blocks, { type: "page_id", id: item.page.id });
+  step("content_links", contentItems.length);
+  for (const [id, item, blocks] of withContent) {
+    await discoverLinked(target.get(id)!, blocks, { type: "page_id", id: item.page.id });
+    job.done++;
+  }
   for (const [id, item] of contentItems) {
+    if (plannedHosts.has(id)) continue;
     const host = target.get(id)!;
-    if (plannedHosts.has(id) || guard.reason(host)) continue;
-    if (guard.link(id)?.provenance?.content?.status !== "complete") continue;
-    if (!pageBlocks(readContent(guard.collab, guard.db, host.id)).some(b => b.node.type === "databaseBlock" && b.node.attrs?.linked === true)) continue;
-    const blocks = await loadBlocks(item.page.id);
-    await discoverLinked(host, blocks, { type: "page_id", id: item.page.id });
+    if (!guard.reason(host) && guard.link(id)?.provenance?.content?.status === "complete" &&
+        pageBlocks(readContent(guard.collab, guard.db, host.id)).some(b => b.node.type === "databaseBlock" && b.node.attrs?.linked === true)) {
+      const blocks = await loadBlocks(item.page.id);
+      await discoverLinked(host, blocks, { type: "page_id", id: item.page.id });
+    }
+    job.done++;
   }
   const pendingSynced = new Map<string, ImportTarget>();
   const syncedFor = (host: ImportTarget, revision: string) =>
@@ -1180,13 +1188,14 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
     for (const child of node.content ?? []) validateContent(child, ownerId);
   }
 
+  step("content", withContent.length);
   for (const [id, item, blocks] of withContent) {
     const page = target.get(id)!;
     const revision = editedAt(item);
-    job.done++;
-    if (!attempt(page, "content", revision)) continue;
+    if (!attempt(page, "content", revision)) { job.done++; continue; }
     if (unresolvedHosts.has(page.id)) {
       conflict(id, "content", "incomplete_source");
+      job.done++;
       continue;
     }
     try {
@@ -1221,10 +1230,13 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
     } catch (error) {
       onConflict(page, "content", error);
     }
+    job.done++;
   }
   for (const p of pendingSynced.values()) conflict(p.key, "synced content", "interrupted");
+  step("linked_views", linkedPlans.size);
   for (const { scope, views } of linkedPlans.values()) {
     if (!unresolvedHosts.has(scope.host!.id)) importViews(scope, views);
+    job.done++;
   }
 
   // Provenance was committed per mutation, never advanced merely because the whole job reached its end.
