@@ -762,6 +762,12 @@ try {
 
   // Move the entire imported subtree through the native API. Keep the original space and its
   // source bindings. Reopening and retrying the import must report conflicts, not empty discovery.
+  // The preceding editor visit can append its native trailing paragraph and flush
+  // Yjs on unload. Establish the witness only once those independent edits are stored.
+  await stopBrowser();
+  await eventually(async () => app.collab.documents.size === 0 && app.collab.sockets.size === 0 ? true : undefined,
+    "Collaborative documents did not unload before moved-subtree witness");
+  await startBrowser("chrome-import-report-retry");
   const spare = (await importAdmin.post("/api/workspaces", { name: "Synthetic unused destination" })).json().workspace.id;
   const archive = (await importAdmin.post("/api/workspaces", { name: "Synthetic moved import" })).json().workspace.id;
   assert.ok(spare && archive);
@@ -800,7 +806,11 @@ try {
   assert.equal(movedJob.report.pages + movedJob.report.databases + movedJob.report.rows + movedJob.report.files + movedJob.report.updated + movedJob.report.unchanged, 0);
   assert.ok(movedJob.report.notes.conflict > 0);
   assert.ok(movedJob.report.details.conflict.some((d: { info?: string }) => ["moved", "unavailable"].includes(d.info ?? "")));
-  assert.deepEqual(snapshots(), preserved);
+  const afterMoveRetry = snapshots();
+  for (const key of Object.keys(preserved) as (keyof typeof preserved)[]) {
+    assert.equal(createHash("sha256").update(JSON.stringify(afterMoveRetry[key])).digest("hex"),
+      createHash("sha256").update(JSON.stringify(preserved[key])).digest("hex"), "Moved-subtree witness changed: " + key);
+  }
   await visible(importSectionText("Import terminé sans création ni mise à jour d’objets."));
   await visible("(() => { const s = Array.from(document.querySelectorAll('#notion summary')).find(e => e.textContent.includes('Conflits d’import')); if (!s) return false; if (!s.parentElement.open) s.click(); return true; })()");
   await visible(importSectionText("Cible déplacée"));
