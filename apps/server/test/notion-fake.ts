@@ -82,6 +82,8 @@ export function fakeNotion() {
   type Gate = { enter: () => void; released: Promise<void> };
   let searchGate: Gate | undefined;
   let viewsGate: Gate | undefined;
+  let collectionGate: Gate | undefined;
+  let linkedGate: Gate | undefined;
   let fileGate: Gate | undefined;
   let contentFileGate: Gate | undefined;
   function pause() {
@@ -463,6 +465,9 @@ export function fakeNotion() {
     m = /^\/v1\/databases\/([^/]+)$/.exec(p);
     if (m && modern) {
       if (withViews && m[1] === fidelityLinkedId) {
+        const gate = linkedGate;
+        linkedGate = undefined;
+        if (gate) { gate.enter(); await gate.released; }
         if (linkedMode === "unavailable") return send(404, { code: "object_not_found", message: "Synthetic linked source unavailable" });
         return send(200, { object: "database", id: fidelityLinkedId,
           parent: { type: "page_id", page_id: IDS.home }, in_trash: false, data_sources: linkedMode === "mixed"
@@ -498,7 +503,12 @@ export function fakeNotion() {
     }
     m = /^\/v1\/blocks\/([^/]+)\/children$/.exec(p);
     if (m && breakContent) return send(400, { code: "validation_error", message: "Broken on purpose." });
-    if (m) return send(200, list(blocksOf(m[1]!).map(strip), cursor));
+    if (m) {
+      const gate = collectionGate;
+      collectionGate = undefined;
+      if (gate) { gate.enter(); await gate.released; }
+      return send(200, list(blocksOf(m[1]!).map(strip), cursor));
+    }
     m = /^\/v1\/pages\/([^/]+)\/properties\/([^/]+)$/.exec(p);
     if (m) return send(200, list([{ object: "property_item", type: "relation", relation: { id: IDS.house } }], cursor));
     send(404, { code: "object_not_found", message: `Not found: ${p}` });
@@ -514,6 +524,16 @@ export function fakeNotion() {
     /** Page contents fail to load, which stops an import halfway. */
     breakContent(broken: boolean) {
       breakContent = broken;
+    },
+    pauseCollection() {
+      const { gate, ...control } = pause();
+      collectionGate = gate;
+      return control;
+    },
+    pauseLinkedDiscovery() {
+      const { gate, ...control } = pause();
+      linkedGate = gate;
+      return control;
     },
     pauseViews() {
       const { gate, ...control } = pause();

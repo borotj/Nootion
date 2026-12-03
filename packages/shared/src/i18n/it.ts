@@ -1459,7 +1459,7 @@ export const it: Catalogue = {
   "notion.nothing": "Nessun oggetto di origine accessibile trovato. Verifica i permessi di lettura e le connessioni alle pagine in Notion.",
   "notion.openIntegrations": "Apri le integrazioni di Notion",
   "notion.phase.content_collect": "Raccolta dei contenuti di pagine e righe…",
-  "notion.phase.content_links": "Risoluzione dei blocchi collegati e sincronizzati…",
+  "notion.phase.content_links": "Verifica dei blocchi collegati…",
   "notion.phase.linked_views": "Salvataggio delle viste collegate…",
   "notion.phase.progress": "{done} / {total} elementi elaborati in questa fase",
   "notion.phase.content": "Copia del contenuto e dei file…",

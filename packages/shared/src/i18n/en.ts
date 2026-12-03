@@ -1447,7 +1447,7 @@ export const en = {
   "notion.nothing": "No accessible source objects were found. Check the integration's content access and page connections in Notion.",
   "notion.openIntegrations": "Open Notion's integrations",
   "notion.phase.content_collect": "Collecting page and row contents…",
-  "notion.phase.content_links": "Resolving linked and synchronized blocks…",
+  "notion.phase.content_links": "Checking linked blocks…",
   "notion.phase.linked_views": "Writing linked views…",
   "notion.phase.progress": "{done} / {total} items processed in this phase",
   "notion.phase.content": "Copying the content and files…",

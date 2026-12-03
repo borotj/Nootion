@@ -643,6 +643,9 @@ try {
   importAdmin.cookie = cookie;
   notion.enableReportExtras();
   const gate = notion.pauseViews();
+  const collectionGate = notion.pauseCollection();
+  const linkedGate = notion.pauseLinkedDiscovery();
+  const writingGate = notion.pauseContentFile();
   const reportStatus = async () => (await importAdmin.get("/api/import/notion?workspaceId=" + workspaceId)).json().job;
   const importUiFailures: string[] = [];
   const checkImportScreen = async (label: string, expression: string) => {
@@ -669,6 +672,20 @@ try {
     await eventually(async () => { const j = await reportStatus(); return j?.status === "running" && j.phase === "views" ? true : undefined; }, "Real import did not reach views phase");
     await checkImportScreen("running views", "!!document.querySelector('#notion [aria-live=polite]') && /views|vues/i.test(document.querySelector('#notion [aria-live=polite]').textContent)");
   } finally { gate.release(); }
+  try {
+    await eventually(async () => { const j = await reportStatus(); return j?.status === "running" && j.phase === "content_collect" ? j : undefined; }, "Real import did not reach content collection");
+    await checkImportScreen("collecting content", "!!document.querySelector('#notion [aria-live=polite]') && /Collecte des contenus/.test(document.querySelector('#notion [aria-live=polite]').textContent) && /0 \\/ [1-9][0-9]*/.test(document.querySelector('#notion [aria-live=polite]').textContent)");
+    collectionGate.release();
+    await eventually(async () => { const j = await reportStatus(); return j?.status === "running" && j.phase === "content_links" ? j : undefined; }, "Real import did not reach linked discovery");
+    await checkImportScreen("resolving linked blocks", "!!document.querySelector('#notion [aria-live=polite]') && /Résolution des blocs liés/.test(document.querySelector('#notion [aria-live=polite]').textContent)");
+    linkedGate.release();
+    await eventually(async () => { const j = await reportStatus(); return j?.status === "running" && j.phase === "content" ? j : undefined; }, "Real import did not reach content writing");
+    await checkImportScreen("writing native content", "!!document.querySelector('#notion [aria-live=polite]') && /Import du contenu|Importation du contenu|contenu des pages/i.test(document.querySelector('#notion [aria-live=polite]').textContent)");
+  } finally {
+    collectionGate.release();
+    linkedGate.release();
+    writingGate.release();
+  }
   const importReport = await eventually(async () => {
     const job = (await importAdmin.get("/api/import/notion?workspaceId=" + workspaceId)).json().job;
     if (job.status === "running") return undefined;

@@ -1454,7 +1454,7 @@ export const fr: Messages = {
   "notion.nothing": "Aucun objet source accessible n’a été trouvé. Vérifiez les droits de lecture du contenu et les connexions aux pages dans Notion.",
   "notion.openIntegrations": "Ouvrir les intégrations Notion",
   "notion.phase.content_collect": "Collecte des contenus des pages et des lignes…",
-  "notion.phase.content_links": "Résolution des blocs liés et synchronisés…",
+  "notion.phase.content_links": "Résolution des blocs liés…",
   "notion.phase.linked_views": "Écriture des vues liées…",
   "notion.phase.progress": "{done} / {total} éléments traités dans cette phase",
   "notion.phase.content": "Copie du contenu et des fichiers…",

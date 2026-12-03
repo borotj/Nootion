@@ -1463,7 +1463,7 @@ export const de: Catalogue = {
   "notion.nothing": "Keine zugänglichen Quellobjekte gefunden. Prüfe Leserechte und Seitenverbindungen der Integration in Notion.",
   "notion.openIntegrations": "Integrationen von Notion öffnen",
   "notion.phase.content_collect": "Seiten- und Zeileninhalte werden gesammelt…",
-  "notion.phase.content_links": "Verknüpfte und synchronisierte Blöcke werden aufgelöst…",
+  "notion.phase.content_links": "Verknüpfte Blöcke werden geprüft…",
   "notion.phase.linked_views": "Verknüpfte Ansichten werden gespeichert…",
   "notion.phase.progress": "{done} / {total} Elemente in dieser Phase verarbeitet",
   "notion.phase.content": "Inhalt und Dateien werden kopiert…",
