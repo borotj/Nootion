@@ -181,6 +181,21 @@ const filterGroupLevel = (depth: number): z.ZodType<FilterGroup> =>
 export const filterGroupSchema: z.ZodType<FilterGroup> = filterGroupLevel(FILTER_GROUP_MAX_DEPTH)
   .refine(g => filterGroupLeaves(g).length <= FILTER_GROUP_MAX_LEAVES, { message: "Too many filter conditions." });
 
+/**
+ * Settings after a partial update. The advanced filter set last wins, so no dormant one comes back later:
+ * a tree drops the flat rules, and flat rules alone drop the tree.
+ */
+export function mergeViewConfig<T extends { filters?: ViewFilter[]; filterMode?: "and" | "or"; filterGroup?: FilterGroup | null }>(
+  current: T, patch: Partial<T>,
+): T {
+  const merged = { ...current, ...patch };
+  if (patch.filterGroup) {
+    delete merged.filters;
+    delete merged.filterMode;
+  } else if (patch.filters !== undefined && patch.filterGroup === undefined) delete merged.filterGroup;
+  return merged;
+}
+
 /** Every condition a view carries: chips, flat advanced filters and the tree (even where the tree replaces the flat ones). */
 export function allViewFilters(config: { filters?: ViewFilter[]; simpleFilters?: ViewFilter[]; filterGroup?: FilterGroup | null }): ViewFilter[] {
   return [...(config.simpleFilters ?? []), ...(config.filters ?? []), ...(config.filterGroup ? filterGroupLeaves(config.filterGroup) : [])];
@@ -421,15 +436,16 @@ export function hasRelationIdentityFilters(config: unknown): boolean {
   const c = config as { filters?: unknown; simpleFilters?: unknown; filterGroup?: unknown };
   const identity = (f: unknown) => !!f && typeof f === "object" && isRelationIdentityOperator((f as { operator?: unknown }).operator);
   if ([c.filters, c.simpleFilters].some(list => Array.isArray(list) && list.some(identity))) return true;
-  // Raw trees are untrusted: check every node, whatever its shape, walk iteratively and fail closed on anything oversized.
+  // Raw trees are untrusted: check every node, whatever its shape, walk iteratively and fail closed on anything
+  // oversized or malformed.
   const stack: unknown[] = [c.filterGroup];
-  while (stack.length) {
+  for (let visited = 0; stack.length; ) {
     const node = stack.pop();
     if (!node || typeof node !== "object") continue;
-    if (identity(node)) return true;
-    const children = (node as { children?: unknown }).children;
-    if (!Array.isArray(children)) continue;
-    if (stack.length + children.length > 1000) return true;
+    if (++visited > 1000 || Array.isArray(node) || identity(node)) return true;
+    if (!Object.hasOwn(node, "children")) continue;
+    const children = (node as { children: unknown }).children;
+    if (!Array.isArray(children) || stack.length + children.length > 1000) return true;
     for (const child of children) stack.push(child);
   }
   return false;

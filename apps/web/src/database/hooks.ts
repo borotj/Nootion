@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { CellValue, DatabaseData, DatabaseProperty, DatabaseRow, DatabaseSummary, PropertyConfig, PropertyType, RelatedRow, ViewConfig, ViewType, DatabaseViewInfo, ViewOwner } from "@nootion/shared";
-import { hasRelationIdentityFilters, initialDatabaseView } from "@nootion/shared";
+import { hasRelationIdentityFilters, initialDatabaseView, mergeViewConfig } from "@nootion/shared";
 import { api, apiIfChanged, getConnectivityGeneration } from "../lib/api";
 import { sendOrQueue, useOfflineQueue, withQueuedChanges } from "../lib/offline";
 
@@ -216,7 +216,7 @@ export function useDatabaseActions(id: string, owner?: ViewOwner | null) {
         const current = d.views.find(v => v.id === viewId);
         // Do not invent authorization evidence for a new or repaired identity predicate.
         if (hasRelationIdentityFilters(current?.config) || hasRelationIdentityFilters(changes.config)) return d;
-        return { ...d, views: d.views.map(v => v.id === viewId ? { ...v, ...changes, config: { ...v.config, ...changes.config } } : v) };
+        return { ...d, views: d.views.map(v => v.id === viewId ? { ...v, ...changes, config: changes.config ? mergeViewConfig(v.config, changes.config) : v.config } : v) };
       });
     },
     onSuccess: () => refresh(),

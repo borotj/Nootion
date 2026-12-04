@@ -20,6 +20,7 @@ import {
   type PropertyType,
   applyView,
   allViewFilters,
+  mergeViewConfig,
   isRelationIdentityOperator,
   hasRelationIdentityFilters,
   assertRelationIdentityFilters,
@@ -994,7 +995,7 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
       if (matches.length !== 1 || matches[0]!.node.attrs?.pageId !== req.params.id) throw notFound();
     }
     const properties = listProperties(db, req.params.id);
-    const config = input.configPatch === undefined ? input.config : { ...view.config, ...input.configPatch };
+    const config = input.configPatch === undefined ? input.config : mergeViewConfig(view.config, input.configPatch);
     if (input.configPatch !== undefined) validatePreviewSelection(properties, input.type ?? view.type, input.configPatch.previewPropertyId);
     else if (input.config?.previewPropertyId !== view.config.previewPropertyId) validatePreviewSelection(properties, input.type ?? view.type, input.config?.previewPropertyId);
     if (config !== undefined) validateIdentityConfig(db, properties, config, canReadAs(db, user.id));

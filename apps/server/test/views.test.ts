@@ -303,6 +303,12 @@ describe("nested filter groups", () => {
     expect(hasRelationIdentityFilters({ filterGroup: { mode: "and", children: [{ ...identity, children: [] }] } })).toBe(true);
     expect(hasRelationIdentityFilters({ filterGroup: { mode: "and", children: [{ ...leaf.todo, mode: "or", children: [identity] }] } })).toBe(true);
     expect(hasRelationIdentityFilters({ filterGroup: { mode: "and", children: Array.from({ length: 200_000 }, () => leaf.todo) } })).toBe(true);
+    // Malformed or very deep raw trees fail closed rather than going unchecked.
+    expect(hasRelationIdentityFilters({ filterGroup: { mode: "and", children: { 0: identity, length: 1 } } })).toBe(true);
+    expect(hasRelationIdentityFilters({ filterGroup: { mode: "and", children: [[identity]] } })).toBe(true);
+    let deep: unknown = leaf.todo;
+    for (let i = 0; i < 2000; i++) deep = { mode: "and", children: [deep] };
+    expect(hasRelationIdentityFilters({ filterGroup: deep })).toBe(true);
   });
 
   it("validates every condition of a tree in view settings, and clears it with null", () => {
