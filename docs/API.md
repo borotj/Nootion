@@ -263,8 +263,9 @@ Additive migrations 0051/0052 preserve legacy receipts. New absent UUIDs are irr
 
 | Request | What it does |
 | --- | --- |
-| `POST /api/pages/:id/attachments` | Uploads a file (`multipart/form-data`, field `file`): `{ "attachment": { "id", "filename", "url" }, "sha256" }`. Put its `url` in the content (`![photo](/api/attachments/…)`) or in a file column. |
-| `POST /api/pages/:id/upload-urls` | Issues a single-use upload address for an editor of the page (optional `expiresInSeconds`, 30–900, default 300): `{ "url", "method", "field", "maxBytes", "expiresAt" }`. `POST` one file to `url` (`multipart/form-data`, field `file`) with no other credential: the answer is the same. The address works once; unknown, expired and used addresses, and ones whose issuer lost edit access, all answer 404. It is meant for command-line clients: a cross-origin browser request is refused. Read-only tokens cannot issue one. |
+| `GET /api/pages/:id/attachments` | Lists the page's attachments, oldest first: `{ "attachments": [{ "id", "filename", "mimeType", "size", "url", "createdAt" }] }`. Needs read access. |
+| `POST /api/pages/:id/attachments` | Uploads a file (`multipart/form-data`, field `file`): `{ "attachment": { "id", "filename", "url" }, "sha256" }`. It is not shown in the page until its `url` is put in the content (`![photo](/api/attachments/…)`) or in a file column; `?insert=true` appends it to the end of the page instead (not for databases, 400). A locked page refuses it (423). |
+| `POST /api/pages/:id/upload-urls` | Issues a single-use upload address for an editor of the page (optional `expiresInSeconds`, 30–900, default 300; optional `insertIntoPage`, fixed at issuance, appends the uploaded file to the end of the page): `{ "url", "method", "field", "maxBytes", "expiresAt" }`. `POST` one file to `url` (`multipart/form-data`, field `file`) with no other credential: the answer is the same. The address works once; unknown, expired and used addresses, and ones whose issuer lost edit access, all answer 404. It is meant for command-line clients: a cross-origin browser request is refused. Read-only tokens cannot issue one. |
 | `GET /api/attachments/:id` | Downloads it (`?download` to save it under its name). |
 
 ## Automations

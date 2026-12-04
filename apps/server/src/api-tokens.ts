@@ -108,7 +108,7 @@ const ALLOWED: [methods: string, path: RegExp][] = [
   ["GET", /^\/api\/workspaces\/[^/]+\/pages$/],
   ["GET", /^\/api\/search$/],
   ["GET", /^\/api\/attachments\/[^/]+$/],
-  ["POST", /^\/api\/pages\/[^/]+\/attachments$/],
+  ["GET POST", /^\/api\/pages\/[^/]+\/attachments$/],
   ["POST", /^\/api\/pages\/[^/]+\/upload-urls$/],
   ["GET POST", /^\/api\/pages$/],
   ["GET PATCH DELETE", /^\/api\/pages\/(?!shared$)[^/]+$/],

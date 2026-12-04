@@ -18,7 +18,7 @@ const DEFAULT_TTL_SECONDS = 5 * 60;
 const MAX_TTL_SECONDS = 15 * 60;
 const MAX_OUTSTANDING = 20;
 
-const issueInput = z.object({ expiresInSeconds: z.number().int().min(30).max(MAX_TTL_SECONDS).optional() });
+const issueInput = z.object({ expiresInSeconds: z.number().int().min(30).max(MAX_TTL_SECONDS).optional(), insertIntoPage: z.boolean().optional() });
 
 const hashSecret = (secret: string) => createHash("sha256").update(secret).digest("hex");
 
@@ -40,7 +40,7 @@ export const uploadRoutes: FastifyPluginAsync = async (app) => {
   app.post<{ Params: { id: string } }>("/pages/:id/upload-urls", async (req) => {
     const user = requireUser(req);
     requirePageRole(db, user.id, req.params.id, "editor");
-    const { expiresInSeconds = DEFAULT_TTL_SECONDS } = parseBody(issueInput, req.body ?? {});
+    const { expiresInSeconds = DEFAULT_TTL_SECONDS, insertIntoPage = false } = parseBody(issueInput, req.body ?? {});
     const now = new Date();
     db.delete(uploadTickets).where(and(eq(uploadTickets.userId, user.id), lte(uploadTickets.expiresAt, now))).run();
     const open = db
@@ -52,7 +52,7 @@ export const uploadRoutes: FastifyPluginAsync = async (app) => {
     const secret = randomBytes(24).toString("base64url");
     const expiresAt = new Date(now.getTime() + expiresInSeconds * 1000);
     db.insert(uploadTickets)
-      .values({ id: randomUUID(), secretHash: hashSecret(secret), userId: user.id, pageId: req.params.id, maxBytes, expiresAt })
+      .values({ id: randomUUID(), secretHash: hashSecret(secret), userId: user.id, pageId: req.params.id, maxBytes, expiresAt, insertIntoPage })
       .run();
     return { url: `${app.config.appUrl}/api/uploads/${secret}`, method: "POST", field: "file", maxBytes, expiresAt: expiresAt.toISOString() };
   });
@@ -71,6 +71,6 @@ export const uploadRoutes: FastifyPluginAsync = async (app) => {
     requirePageRole(db, ticket.userId, ticket.pageId, "editor");
     const file = await req.file();
     if (!file) throw new HttpError(400, "no_file", t("error.noFile"));
-    return storeAttachment(app, { pageId: ticket.pageId, userId: ticket.userId, file, maxBytes: ticket.maxBytes });
+    return storeAttachment(app, { pageId: ticket.pageId, userId: ticket.userId, file, maxBytes: ticket.maxBytes, insert: ticket.insertIntoPage });
   });
 };

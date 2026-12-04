@@ -213,7 +213,7 @@ function decodeAttachment(data: string, mimeType: AttachmentMime) {
 
 function attachmentTransfer(app: FastifyInstance, req: FastifyRequest) {
   const authorization = req.headers.authorization!;
-  async function upload(pageId: string, filename: string, mimeType: AttachmentMime, data: string) {
+  async function upload(pageId: string, filename: string, mimeType: AttachmentMime, data: string, insert = false) {
     if (/[\x00-\x1f\x7f"\\/]/.test(filename) || filename === "." || filename === "..") throw new ApiError("Invalid attachment filename.");
     const bytes = decodeAttachment(data, mimeType);
     if (bytes.length > app.config.maxUploadMb * 1024 * 1024) throw new ApiError("Attachment exceeds the server upload limit.");
@@ -222,7 +222,7 @@ function attachmentTransfer(app: FastifyInstance, req: FastifyRequest) {
       Buffer.from("--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" + filename + "\"\r\nContent-Type: " + mimeType + "\r\n\r\n"),
       bytes, Buffer.from("\r\n--" + boundary + "--\r\n"),
     ]);
-    const res = await app.inject({ method: "POST", url: "/api/pages/" + encodeURIComponent(pageId) + "/attachments", headers: { authorization, "content-type": "multipart/form-data; boundary=" + boundary }, payload });
+    const res = await app.inject({ method: "POST", url: "/api/pages/" + encodeURIComponent(pageId) + "/attachments" + (insert ? "?insert=true" : ""), headers: { authorization, "content-type": "multipart/form-data; boundary=" + boundary }, payload });
     if (res.statusCode !== 200) throw new ApiError("Attachment upload refused (HTTP " + res.statusCode + ").");
     return { ...res.json().attachment, sha256: sha256(bytes) };
   }
@@ -348,12 +348,14 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
       }>("GET", `/pages/${pid}`);
       if (page.kind === "database") return text(`"${page.title}" is a database: use get_database and query_database with id ${page.id}.`);
       const content = await call<{ markdown: string }>("GET", `/pages/${pid}/content`);
+      const { attachments: pageFiles } = await call<{ attachments: unknown[] }>("GET", `/pages/${pid}/attachments`);
       const head: Record<string, unknown> = {
         id: page.id,
         title: page.title,
         kind: page.kind,
         path: page.breadcrumb.map((b) => b.title).join(" / "),
         updatedAt: page.updatedAt,
+        ...(pageFiles.length ? { attachments: pageFiles } : {}),
       };
       if (page.kind === "row" && page.parentId) {
         head.databaseId = page.parentId;
@@ -683,10 +685,10 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     {
       title: "Upload an attachment",
       description: "Attaches up to 1 MiB of base64-encoded file bytes to a page or database row. Returns the attachment ID and SHA-256. No URL or local path input. Use update_database_row to associate the ID with a file property.",
-      inputSchema: { pageId: id("page"), filename: z.string().min(1).max(255), mimeType: z.enum(attachmentMimeTypes), data: z.string().min(4).max(4 * Math.ceil(MAX_ATTACHMENT_UPLOAD / 3)) },
+      inputSchema: { pageId: id("page"), filename: z.string().min(1).max(255), mimeType: z.enum(attachmentMimeTypes), insertIntoPage: z.boolean().optional().describe("Also add the file to the end of the page: an image block for an image, a link otherwise. Default false."), data: z.string().min(4).max(4 * Math.ceil(MAX_ATTACHMENT_UPLOAD / 3)) },
       annotations: write,
     },
-    async ({ pageId, filename, mimeType, data }) => json(await transfer.upload(pageId, filename, mimeType, data)),
+    async ({ pageId, filename, mimeType, data, insertIntoPage }) => json(await transfer.upload(pageId, filename, mimeType, data, insertIntoPage)),
   );
 
   tool(
@@ -694,10 +696,10 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     {
       title: "Create a single-use upload URL",
       description: "Returns a short-lived, single-use URL for sending one file of up to the server's upload limit to a page or database row, for files too large for upload_attachment. The caller sends it from where the file is: curl -F file=@PATH URL. The response holds the attachment and its SHA-256; a failed or repeated attempt needs a new URL. Treat the URL as a secret.",
-      inputSchema: { pageId: id("page"), expiresInSeconds: z.number().int().min(30).max(900).optional().describe("Default 300.") },
+      inputSchema: { pageId: id("page"), expiresInSeconds: z.number().int().min(30).max(900).optional().describe("Default 300."), insertIntoPage: z.boolean().optional().describe("Also add the file to the end of the page once uploaded. Default false.") },
       annotations: write,
     },
-    async ({ pageId, expiresInSeconds }) => json(await call("POST", "/pages/" + encodeURIComponent(pageId) + "/upload-urls", expiresInSeconds ? { expiresInSeconds } : {})),
+    async ({ pageId, expiresInSeconds, insertIntoPage }) => json(await call("POST", "/pages/" + encodeURIComponent(pageId) + "/upload-urls", { ...(expiresInSeconds ? { expiresInSeconds } : {}), ...(insertIntoPage ? { insertIntoPage } : {}) })),
   );
 
   tool(
