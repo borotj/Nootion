@@ -35,6 +35,8 @@ import {
   type SelectOption,
   type ViewColumn,
   type ViewOwner,
+  allViewFilters,
+  pruneFilterGroup,
 } from "@nootion/shared";
 import { Cell } from "./Cell";
 import { PropertyMenu } from "./PropertyMenu";
@@ -101,7 +103,7 @@ export function DatabaseViews(props: ViewProps) {
     ? null : applyViewOrUnavailable(ctx, view?.config ?? {}), [ctx, view?.config, online]);
   const valid = (f: ViewFilter) => !isRelationIdentityOperator(f.operator) ||
     (isRelationIdentityValue(f.value) && data.relationIdentityTargets?.[f.propertyId]?.includes(f.value));
-  const removable = [...(view?.config.filters ?? []), ...(view?.config.simpleFilters ?? [])].some(f => !valid(f));
+  const removable = allViewFilters(view?.config ?? {}).some(f => !valid(f));
   return (
     <div>
       {view && <ViewBar data={data} view={view} onSelect={select} actions={actions} editable={viewsEditable} rowsEditable={editable} />}
@@ -116,6 +118,7 @@ export function DatabaseViews(props: ViewProps) {
           {view && viewsEditable && online && removable && (
             <button className="ml-2 underline" onClick={() => actions?.updateView.mutate({ viewId: view.id, config: {
               filters: (view.config.filters ?? []).filter(valid), simpleFilters: (view.config.simpleFilters ?? []).filter(valid),
+              ...(view.config.filterGroup ? { filterGroup: pruneFilterGroup(view.config.filterGroup, (f) => !!valid(f)) } : {}),
             } })}>{t("filter.removeUnavailableIdentity")}</button>
           )}
         </div>

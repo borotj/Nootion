@@ -985,6 +985,8 @@ export const it: Catalogue = {
   "filter.addFilter": "Filtro",
   "filter.addRule": "Aggiungi una regola",
   "filter.advanced": "Filtro avanzato",
+  "filter.groupsActive": "Questa vista usa gruppi di filtri nidificati, impostati tramite API o MCP. Sostituiscono le regole avanzate; cancellali per modificare di nuovo le regole qui.",
+  "filter.groupsClear": "Cancella i gruppi di filtri",
   "filter.and": "E",
   "filter.combination": "Combinazione di filtri",
   "filter.condition": "Condizione",

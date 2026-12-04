@@ -181,4 +181,41 @@ describe("relation identity filters through native REST and MCP", () => {
     const localView = (await admin.get(`/api/databases/${source.id}?page=${host}&block=synthetic-linked`)).json().database.views[0].id;
     expect((await query(scoped, source, { viewId: localView }, bearer)).statusCode).toBe(404);
   });
+
+  it("evaluates, validates and projects identity predicates nested in a saved filter tree", async () => {
+    const source = await database(), target = await database();
+    const p = await relation(source, target);
+    const a = await row(target, "Synthetic A"), b = await row(target, "Synthetic B");
+    const one = await row(source, "One", { [p.id]: [a.id] }), two = await row(source, "Two", { [p.id]: [b.id] });
+    await row(source, "Empty");
+    const viewId = source.views[0]!.id;
+    const title = source.properties[0]!.id;
+    const tree = { mode: "or", children: [
+      { mode: "and", children: [filter(p.id, a.id), filter(title, "One", "contains")] },
+      { mode: "or", children: [filter(p.id, b.id)] },
+    ] };
+    const saved = await admin.patch(`/api/databases/${source.id}/views/${viewId}`, { config: { filterGroup: tree } });
+    expect(saved.statusCode, saved.body).toBe(200);
+    expect(ids(await query(admin, source, { viewId }))).toEqual([one.id, two.id]);
+    const refused = await admin.patch(`/api/databases/${source.id}/views/${viewId}`, { config: { filterGroup: { mode: "and", children: [tree, filter(p.id, randomUUID())] } } });
+    expect(refused.statusCode, refused.body).toBe(400);
+    const stored = (await admin.get(`/api/databases/${source.id}`)).json().database as DatabaseData;
+    expect(stored.views[0]!.config.filterGroup).toEqual(tree);
+  });
+
+  it("reads a nested identity the reader cannot see as a null condition, never its id", async () => {
+    const source = await database(), target = await database(remote);
+    const p = await relation(source, target);
+    const a = await row(target, "Synthetic remote target");
+    const viewId = source.views[0]!.id;
+    const tree = { mode: "and", children: [{ mode: "or", children: [filter(p.id, a.id, "not_contains_id")] }] };
+    expect((await admin.patch(`/api/databases/${source.id}/views/${viewId}`, { config: { filterGroup: tree } })).statusCode).toBe(200);
+    const bearer = await token([local]);
+    const discovered = await new Client(app).request("GET", `/api/databases/${source.id}`, undefined, { authorization: `Bearer ${bearer}` });
+    expect(discovered.statusCode).toBe(200);
+    expect(discovered.body).not.toContain(a.id);
+    const projected: DatabaseData = discovered.json().database;
+    expect(projected.views[0]!.config.filterGroup).toEqual({ mode: "and", children: [{ mode: "or", children: [filter(p.id, null, "not_contains_id")] }] });
+    expect(applyViewOrUnavailable(projected, projected.views[0]!.config)).toBeNull();
+  });
 });

@@ -95,3 +95,18 @@ describe("native relation identity predicates", () => {
     expect(applyView(context, { simpleFilters: [exact], filters: [other], filterMode: "or" })).toEqual([]);
   });
 });
+
+describe("relation identity predicates inside filter groups", () => {
+  const group = (...children: ViewFilter[]) => ({ filterGroup: { mode: "or" as const, children: [{ mode: "and" as const, children }, membership("contains_id", b)] } });
+
+  it("evaluates nested identity predicates", () => {
+    expect(applyView(context, group(membership("contains_id", a), membership("not_contains_id", b))).map(r => r.id)).toEqual(["one", "two", "both"]);
+  });
+
+  it("fails closed on an unavailable identity in any branch, even one that cannot change the result", () => {
+    const unavailable = "10000000-0000-4000-8000-0000000000ff";
+    expect(() => applyView(context, group(membership("contains_id", a), membership("contains_id", unavailable)))).toThrow();
+    expect(applyViewOrUnavailable(context, group(membership("not_contains_id", unavailable)))).toBeNull();
+    expect(applyViewOrUnavailable(context, group(membership("contains_id", a)))).not.toBeNull();
+  });
+});

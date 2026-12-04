@@ -977,6 +977,8 @@ export const en = {
   "filter.addFilter": "Filter",
   "filter.addRule": "Add a rule",
   "filter.advanced": "Advanced filter",
+  "filter.groupsActive": "This view uses nested filter groups, set through the API or MCP. They replace the advanced rules; clear them to edit rules here again.",
+  "filter.groupsClear": "Clear filter groups",
   "filter.and": "And",
   "filter.combination": "Filter combination",
   "filter.condition": "Condition",

@@ -19,6 +19,7 @@ import {
   type PropertyConfig,
   type PropertyType,
   applyView,
+  allViewFilters,
   isRelationIdentityOperator,
   hasRelationIdentityFilters,
   assertRelationIdentityFilters,
@@ -424,8 +425,9 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
       }) ?? view?.config.filters;
     const sorts = input.sorts?.map((s) => ({ ...s, propertyId: idOf(s.propertyId) })) ?? view?.config.sorts;
     const simpleFilters = input.filters ? undefined : view?.config.simpleFilters;
-    const effective = [...(filters ?? []), ...(simpleFilters ?? [])];
-    const saved = [...(view?.config.filters ?? []), ...(view?.config.simpleFilters ?? [])];
+    const filterGroup = input.filters ? undefined : view?.config.filterGroup;
+    const effective = allViewFilters({ filters, simpleFilters, filterGroup });
+    const saved = view ? allViewFilters(view.config) : [];
     if (view && [...effective, ...saved].some(f => isRelationIdentityOperator(f.operator))) {
       const owner = ownerOf(db.select().from(databaseViews).where(and(eq(databaseViews.id, view.id), eq(databaseViews.databaseId, page.id))).get());
       if (owner) requirePageRole(db, user.id, owner.pageId, "viewer");
@@ -458,7 +460,8 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
     const rows = applyView({ properties, rows: all, people, related, rollupTargets, me: user.id, relationIdentityTargets }, {
       filters,
       filterMode: input.filterMode ?? view?.config.filterMode,
-      // Filters sent with the query replace the view's, chips included.
+      filterGroup,
+      // Filters sent with the query replace the view's, chips and tree included.
       simpleFilters,
       sorts,
     });
@@ -1066,7 +1069,7 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
     const data = loadDatabase(db, page, role, canRead, undefined, views);
     const effective = data.views.find(v => v.id === req.query.viewId);
     if (effective && hasRelationIdentityFilters(effective.config)) {
-      try { assertRelationIdentityFilters(data, [...(effective.config.filters ?? []), ...(effective.config.simpleFilters ?? [])]); }
+      try { assertRelationIdentityFilters(data, allViewFilters(effective.config)); }
       catch (error) {
         if (error instanceof RelationIdentityFilterError) throw new HttpError(400, "unavailable_relation_reference", "Relation filter reference unavailable.");
         throw error;

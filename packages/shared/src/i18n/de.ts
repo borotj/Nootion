@@ -988,6 +988,8 @@ export const de: Catalogue = {
   "filter.addFilter": "Filter",
   "filter.addRule": "Regel hinzufügen",
   "filter.advanced": "Erweiterter Filter",
+  "filter.groupsActive": "Diese Ansicht verwendet verschachtelte Filtergruppen, die über die API oder MCP festgelegt wurden. Sie ersetzen die erweiterten Regeln; entferne sie, um hier wieder Regeln zu bearbeiten.",
+  "filter.groupsClear": "Filtergruppen entfernen",
   "filter.and": "Und",
   "filter.combination": "Filterverknüpfung",
   "filter.condition": "Bedingung",

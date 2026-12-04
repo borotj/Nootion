@@ -93,6 +93,8 @@ Nested formulas may read numeric rollups, and another database may roll up that 
 
 For relation filters, use `contains_id` / `not_contains_id` with one native target row UUID, not a title. Saved views use property IDs. Unavailable references fail closed, even in negative or OR filters; saved unavailable identities are read as null. Explicitly repair or remove them; see [query semantics](API.md#query). The title operators are unchanged.
 
+View settings (`create_database_view`, `update_database_view`, `update_linked_database_view`) accept `filterGroup`: a tree of `{ "mode": "and" | "or", "children": [...] }` groups whose leaves are ordinary filters, nested up to 8 levels with at most 50 conditions. It replaces `filters` and `filterMode` for that view; `simpleFilters` still apply on top. `null` removes the tree. Conditions that do not apply (unknown property, missing value) are ignored, and a group left without any is ignored too. Relation identity rules inside the tree are checked like flat ones.
+
 `query_database` paginates (at most 200 rows per MCP call). Follow the cursor; do not infer completeness from a truncated result. `read_page` uses the exact native row read, including individually shared rows within token scope without parent database access. Plain pages and templates retain the page-only projection.
 
 ### Bulk rows and receipts

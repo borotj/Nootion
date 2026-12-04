@@ -46,6 +46,8 @@ import {
   hasRelationIdentityFilters,
   isRelationIdentityOperator,
   isActiveFilter,
+  allViewFilters,
+  mapFilterGroup,
 } from "@nootion/shared";
 import type { Db, DbLike } from "./db/index.js";
 import { attachments, databaseProperties, databaseViews, notionViewLinks, pages, users } from "./db/schema.js";
@@ -295,7 +297,7 @@ export function requireRelationIdentityTargets(
   return targets;
 }
 
-export const identityFilters = (config: ViewConfig) => [...(config.filters ?? []), ...(config.simpleFilters ?? [])].filter(f => isRelationIdentityOperator(f.operator));
+export const identityFilters = (config: ViewConfig) => allViewFilters(config).filter(f => isRelationIdentityOperator(f.operator));
 
 /** Validate the identity part of a view write without changing legacy draft semantics. */
 export function validateIdentityConfig(db: DbLike, properties: DatabaseProperty[], config: ViewConfig, canRead: CanRead) {
@@ -311,7 +313,7 @@ export function projectIdentityViews(db: DbLike, properties: DatabaseProperty[],
   const related: Record<string, RelatedRow> = Object.create(null);
   const projected = views.map(view => {
     if (!hasRelationIdentityFilters(view.config)) return view;
-    const project = (filters?: ViewFilter[]) => filters?.map(f => {
+    const projectFilter = (f: ViewFilter): ViewFilter => {
       if (!isRelationIdentityOperator(f.operator)) return f;
       try {
         const evidence = requireRelationIdentityTargets(db, properties, [f], canRead)!;
@@ -339,9 +341,11 @@ export function projectIdentityViews(db: DbLike, properties: DatabaseProperty[],
         if (!(error instanceof HttpError) && !(error instanceof RelationIdentityFilterError)) throw error;
         return { propertyId: f.propertyId, operator: f.operator, value: null };
       }
-    });
+    };
+    const project = (filters?: ViewFilter[]) => filters?.map(projectFilter);
     return { ...view, config: { ...view.config,
       ...(view.config.filters ? { filters: project(view.config.filters) } : {}),
+      ...(view.config.filterGroup ? { filterGroup: mapFilterGroup(view.config.filterGroup, projectFilter) } : {}),
       ...(view.config.simpleFilters ? { simpleFilters: project(view.config.simpleFilters) } : {}),
     } };
   });

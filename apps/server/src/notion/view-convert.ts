@@ -1,6 +1,6 @@
 import {
-  VIEW_TYPES, canGroupBy, isActiveFilter, isRelationIdentityValue, viewConfigSchema, type DatabaseProperty, type FilterOperator,
-  type ViewConfig, type ViewFilter, type ViewSort, type ViewType,
+  FILTER_GROUP_MAX_DEPTH, FILTER_GROUP_MAX_LEAVES, VIEW_TYPES, canGroupBy, isActiveFilter, isRelationIdentityValue, viewConfigSchema,
+  type DatabaseProperty, type FilterGroup, type FilterNode, type FilterOperator, type ViewConfig, type ViewFilter, type ViewSort, type ViewType,
 } from "@nootion/shared";
 import { samePropertyId } from "./property-id.js";
 
@@ -21,7 +21,7 @@ export interface ViewConversionContext {
 /** Bounded, sanitized source evidence for an omitted expression. This is import provenance,
  * not native view config; the authorized read projection must still enforce access. */
 export type FilterEvidence =
-  | { kind: "and" | "or"; conditions: FilterEvidence[]; reason?: "mixed_boolean_operators" }
+  | { kind: "and" | "or"; conditions: FilterEvidence[] }
   | { kind: "predicate"; propertyId?: string; operator: string; operand: number | boolean | { nativeOptionId: string } | "redacted"; reason?: string }
   | { kind: "unavailable" | "truncated" };
 
@@ -145,7 +145,7 @@ const sourceOperators = new Set([
  * people/relation IDs, URLs or unknown operands. Unknown values are explicitly redacted, not empty. */
 function filterEvidence(raw: unknown, ctx: ViewConversionContext): FilterEvidence {
   let remaining = 100;
-  const visit = (value: unknown, depth: number, root?: "and" | "or"): FilterEvidence => {
+  const visit = (value: unknown, depth: number): FilterEvidence => {
     if (--remaining < 0 || depth > 16) return { kind: "truncated" };
     const f = object(value);
     if (!f) return { kind: "unavailable" };
@@ -156,10 +156,10 @@ function filterEvidence(raw: unknown, ctx: ViewConversionContext): FilterEvidenc
       const children: FilterEvidence[] = [];
       for (const child of conditions.slice(0, 50)) {
         if (remaining <= 0) break;
-        children.push(visit(child, depth + 1, root ?? mode));
+        children.push(visit(child, depth + 1));
       }
       if (conditions.length > children.length) children.push({ kind: "truncated" });
-      return { kind: mode, conditions: children, ...(root && root !== mode ? { reason: "mixed_boolean_operators" as const } : {}) };
+      return { kind: mode, conditions: children };
     }
     const binding = property(ctx, f.property);
     const keys = Object.keys(f).filter(key => key !== "property");
@@ -221,6 +221,31 @@ function expression(raw: unknown, ctx: ViewConversionContext): { mode: "and" | "
   return filters ? { mode, filters } : undefined;
 }
 
+/** Any Boolean tree of representable predicates, nested as the source nests it. Never keeps a subset of a failed expression. */
+function filterTree(raw: unknown, ctx: ViewConversionContext): FilterGroup | undefined {
+  let leaves = 0;
+  const walk = (node: unknown, depth: number): FilterNode | undefined => {
+    const o = object(node);
+    if (!o) return undefined;
+    const mode = Object.hasOwn(o, "and") ? "and" : Object.hasOwn(o, "or") ? "or" : null;
+    if (!mode) {
+      const p = activePredicate(o, ctx);
+      return p && ++leaves <= FILTER_GROUP_MAX_LEAVES ? p : undefined;
+    }
+    const conditions = o[mode];
+    if (depth > FILTER_GROUP_MAX_DEPTH || Object.keys(o).length !== 1 || !Array.isArray(conditions) || !conditions.length) return undefined;
+    const children: FilterNode[] = [];
+    for (const condition of conditions) {
+      const child = walk(condition, depth + 1);
+      if (!child) return undefined;
+      children.push(child);
+    }
+    return { mode, children };
+  };
+  const root = walk(raw, 1);
+  return root && "children" in root ? root : undefined;
+}
+
 /** Read-only conversion. Identity ownership, permission checks and guarded persistence belong to the importer. */
 export function convertNotionView(raw: unknown, ctx: ViewConversionContext): ConvertedView {
   const issues: ViewConversionIssue[] = [];
@@ -245,8 +270,12 @@ export function convertNotionView(raw: unknown, ctx: ViewConversionContext): Con
     if (f) {
       config.filters = f.filters;
       config.filterMode = f.mode;
-    } else issues.push({ path: "filter", reason: "unsupported_filter_expression", mayShowMoreRows: true,
-      sourceConfiguration: filterEvidence(v.filter, ctx) });
+    } else {
+      const tree = filterTree(v.filter, ctx);
+      if (tree) config.filterGroup = tree;
+      else issues.push({ path: "filter", reason: "unsupported_filter_expression", mayShowMoreRows: true,
+        sourceConfiguration: filterEvidence(v.filter, ctx) });
+    }
   }
   if (v.quick_filters != null) {
     const quick = object(v.quick_filters);

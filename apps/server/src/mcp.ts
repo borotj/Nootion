@@ -4,7 +4,7 @@ import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
-import { visualNumericProperty, visualGroupProperty, OPTION_COLORS, SEARCH_KINDS, VIEW_TYPES, isRelationIdentityOperator, isRelationIdentityValue, propertyConfigSchema, type DatabaseRow, type DatabaseViewInfo, uniqueIdText, type PropertyConfig, type PropertyType, type CellValue, type DatabaseProperty, type RelatedRow, type WorkspaceSummary } from "@nootion/shared";
+import { allViewFilters, visualNumericProperty, visualGroupProperty, OPTION_COLORS, SEARCH_KINDS, VIEW_TYPES, isRelationIdentityOperator, isRelationIdentityValue, propertyConfigSchema, type DatabaseRow, type DatabaseViewInfo, uniqueIdText, type PropertyConfig, type PropertyType, type CellValue, type DatabaseProperty, type RelatedRow, type WorkspaceSummary } from "@nootion/shared";
 import { findTokenUser, type TokenScope } from "./api-tokens.js";
 import type { FilePropertyReadback } from "./databases.js";
 import { viewSettings, viewSettingsError } from "./view-settings.js";
@@ -667,7 +667,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
       const database = await readSchema(call, attrs.databaseId);
       if (attrs.viewId && !database.views.some(v => v.id === attrs.viewId)) throw new ApiError("Chart view not found.");
       const selected = attrs.viewId ? database.views.find(v => v.id === attrs.viewId) : database.views[0];
-      if ([...(selected?.config.filters ?? []), ...(selected?.config.simpleFilters ?? [])].some(f => isRelationIdentityOperator(f.operator) && !isRelationIdentityValue(f.value))) {
+      if (allViewFilters(selected?.config ?? {}).some(f => isRelationIdentityOperator(f.operator) && !isRelationIdentityValue(f.value))) {
         throw new ApiError("Relation filter reference unavailable.");
       }
       if (attrs.groupBy && !database.properties.some(p => p.id === attrs.groupBy && visualGroupProperty(p))) throw new ApiError("Unsupported chart grouping property.");

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Settings2 } from "lucide-react";
-import { applyViewOrUnavailable, hasRelationIdentityFilters, isComputedVisualProperty, t, type ViewContext } from "@nootion/shared";
+import { allViewFilters, applyViewOrUnavailable, hasRelationIdentityFilters, isComputedVisualProperty, t, type ViewContext } from "@nootion/shared";
 import { useConnectivityGeneration, useOnline } from "../../lib/api";
 import { useOfflineQueue } from "../../lib/offline";
 import { useIsMutating } from "@tanstack/react-query";
@@ -104,7 +104,7 @@ export function useViewRows(databaseId: string | null, viewId: string | null) {
   // Computed widgets must not present cached/offline or optimistic values as newly resolved data.
   const calculationReady = online && db.isSuccess && db.isFetchedAfterMount && !db.isFetching && isNativeDatabaseSnapshot(data, connectivityGeneration) && pending === 0 && mutating === 0;
   const { hasComputedFilters, computedFilterUnavailable } = useMemo(() => {
-    const computedFilters = [...(view?.config.simpleFilters ?? []), ...(view?.config.filters ?? [])]
+    const computedFilters = allViewFilters(view?.config ?? {})
       .map(f => data?.properties.find(p => p.id === f.propertyId))
       .filter(p => p !== undefined && isComputedVisualProperty(p));
     // An unavailable dependency can otherwise silently exclude a row from a computed filter.
