@@ -1,10 +1,13 @@
-import type { FastifyReply } from "fastify";
+import type { FastifyInstance, FastifyReply } from "fastify";
+import fs from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
-import { notFound } from "./http.js";
+import type { MultipartFile } from "@fastify/multipart";
+import { HttpError, notFound } from "./http.js";
 import type { Db } from "./db/index.js";
 import { attachments } from "./db/schema.js";
 import { t } from "@nootion/shared";
-import { fileStore, isFileBusy } from "./files.js";
+import { fileStore, isFileBusy, streamToTemp } from "./files.js";
 
 export type AttachmentRow = typeof attachments.$inferSelect;
 
@@ -202,4 +205,32 @@ export function cleanOrphanFiles(db: Db, dataDir: string): Promise<number> {
     cleaning = null;
   });
   return cleaning;
+}
+
+/**
+ * Stores an uploaded file as an attachment of a page: streamed to a temporary file (nothing is kept if it is too large),
+ * then recorded. Callers have already checked that `userId` may edit the page. `sha256` is that of the stored bytes.
+ */
+export async function storeAttachment(
+  app: FastifyInstance,
+  { pageId, userId, file, maxBytes = Infinity }: { pageId: string; userId: string; file: MultipartFile; maxBytes?: number },
+) {
+  const id = randomUUID();
+  const store = fileStore(app.config.dataDir);
+  const tooLarge = () => new HttpError(413, "too_large", t("error.fileTooLarge", { max: app.config.maxUploadMb }));
+  const hash = createHash("sha256");
+  const tmp = await streamToTemp(store, file.file, maxBytes, tooLarge, hash);
+  if (file.file.truncated) {
+    await fs.promises.rm(tmp.file, { force: true });
+    throw tooLarge();
+  }
+  const mimeType = file.mimetype || "application/octet-stream";
+  const size = await store.putFile(id, tmp.file, mimeType);
+  const filename = (file.filename || "file").replace(/[\\/\r\n]/g, "_").slice(0, 255);
+  const row = app.db.insert(attachments).values({ id, pageId, filename, mimeType, size, createdBy: userId }).returning().get();
+  app.extractor.wake();
+  return {
+    attachment: { id: row.id, filename: row.filename, mimeType: row.mimeType, size: row.size, url: `/api/attachments/${row.id}` },
+    sha256: hash.digest("hex"),
+  };
 }

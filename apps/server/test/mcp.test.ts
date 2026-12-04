@@ -81,6 +81,7 @@ describe("MCP server", () => {
       "add_database_rows",
       "update_database_rows",
       "upload_attachment",
+      "create_upload_url",
     ];
     expect(names.sort()).toEqual([...readTools].sort());
     const full = await connect(await token([personal], false));
@@ -292,7 +293,7 @@ describe("MCP server", () => {
       const client = await connect(await token([personal], readOnly));
       try {
         const { tools } = await client.listTools();
-        expect(tools).toHaveLength(readOnly ? 14 : 40);
+        expect(tools).toHaveLength(readOnly ? 14 : 41);
         for (const tool of tools) checkPatterns(tool.inputSchema, tool.name);
         for (const name of ["read_page", "query_database"]) {
           const schema = tools.find(t => t.name === name)!.inputSchema;

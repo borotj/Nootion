@@ -57,7 +57,8 @@ Agents that only know OAuth connect as Claude does above.
 | `issue_bulk_operation_ids` | Issue bounded, nonrenewable V2 operation identities for newly intended bulk writes. |
 | `get_database_schema` | Property IDs, types, positions and native configuration, without row values. |
 | `download_attachment` | Reads an authorized attachment as bounded base64 chunks with SHA-256. |
-| `upload_attachment` | Uploads bounded base64 file bytes to a page or row. |
+| `upload_attachment` | Uploads bounded base64 file bytes (up to 1 MiB) to a page or row. |
+| `create_upload_url` | Returns a short-lived, single-use URL for uploading one file up to the server limit to a page or row. |
 | `list_database_views`, `list_database_charts` | Reads native view configuration and top-level charts on a page. |
 | `list_linked_database_views` | Discovers accessible linked database blocks, saved local views and placement revision. |
 | `create_linked_database_view`, `add_linked_database_view`, `update_linked_database_view` | Inserts a linked block, adds local tabs or updates one local view. |
@@ -133,7 +134,7 @@ Opt in to `includeFileProperties:true` on `read_page` or `query_database`: `file
 
 To append a file, read existing ordered IDs/names, upload separately, and patch the entire intended array by property ID. Preserve duplicate names with distinct IDs. Upload alone does not associate the cell. After uncertain response read exact membership; never re-upload blindly. With guarded bulk writes use fresh discovery, a server-issued V2 update ID and current revision for a new intent; reuse the exact eligible receipt identity on retry. Do not construct replacement membership from a missing/null projection or stale historical receipt.
 
-`upload_attachment` accepts actual canonical base64 bytes for PNG/JPEG/GIF/WebP/PDF/plain text, up to 1 MiB and server limit; returns native ID, filename, size and SHA-256. `download_attachment` reads authorized offset/length chunks up to 256 KiB, returns base64, chunk SHA-256, total length and nextOffset (null when complete). Empty files, storage redirects and larger uploads use authorized REST. No arbitrary URL/host path; signature checks are not malware detection. Clients need byte/base64 access, not just SDK support.
+`upload_attachment` accepts actual canonical base64 bytes for PNG/JPEG/GIF/WebP/PDF/plain text, up to 1 MiB and server limit; returns native ID, filename, size and SHA-256. `download_attachment` reads authorized offset/length chunks up to 256 KiB, returns base64, chunk SHA-256, total length and nextOffset (null when complete). Empty files and storage redirects use authorized REST. Larger files use `create_upload_url`: send the file from where it is with `curl -F file=@PATH URL`; the response returns the attachment and its SHA-256, and a failed or repeated attempt needs a new URL. The URL is the only credential, so treat it as a secret; it expires in 5 minutes by default (up to 15) and each person may hold 20 unused URLs. No arbitrary URL/host path; signature checks are not malware detection. Clients need byte/base64 access, not just SDK support.
 
 ### Views and charts
 

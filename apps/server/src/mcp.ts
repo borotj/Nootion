@@ -690,6 +690,17 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
   );
 
   tool(
+    "create_upload_url",
+    {
+      title: "Create a single-use upload URL",
+      description: "Returns a short-lived, single-use URL for sending one file of up to the server's upload limit to a page or database row, for files too large for upload_attachment. The caller sends it from where the file is: curl -F file=@PATH URL. The response holds the attachment and its SHA-256; a failed or repeated attempt needs a new URL. Treat the URL as a secret.",
+      inputSchema: { pageId: id("page"), expiresInSeconds: z.number().int().min(30).max(900).optional().describe("Default 300.") },
+      annotations: write,
+    },
+    async ({ pageId, expiresInSeconds }) => json(await call("POST", "/pages/" + encodeURIComponent(pageId) + "/upload-urls", expiresInSeconds ? { expiresInSeconds } : {})),
+  );
+
+  tool(
     "create_page",
     {
       title: "Create a page",

@@ -367,6 +367,26 @@ export const attachments = sqliteTable(
   (t) => [index("attachments_page_idx").on(t.pageId)],
 );
 
+/** Single-use addresses for uploading one file to a page without a session (see upload-urls.ts). Only a hash of the secret is kept. */
+export const uploadTickets = sqliteTable(
+  "upload_tickets",
+  {
+    id: text("id").primaryKey(),
+    secretHash: text("secret_hash").notNull().unique(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    pageId: text("page_id")
+      .notNull()
+      .references(() => pages.id, { onDelete: "cascade" }),
+    maxBytes: integer("max_bytes").notNull(),
+    expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+    consumedAt: integer("consumed_at", { mode: "timestamp_ms" }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("upload_tickets_user_idx").on(t.userId)],
+);
+
 export const databaseProperties = sqliteTable(
   "database_properties",
   {

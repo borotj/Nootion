@@ -4,6 +4,7 @@ import { purgeExpiredSessions } from "./auth/sessions.js";
 import { purgeOldAuditEvents } from "./audit.js";
 import { cleanOrphanFiles } from "./attachments.js";
 import { fileStore } from "./files.js";
+import { purgeUploadTickets } from "./upload-urls.js";
 import { purgeOrphanViews } from "./databases.js";
 import { loadConfig } from "./config.js";
 import { openDb } from "./db/index.js";
@@ -29,10 +30,12 @@ purgeExpiredSessions(db);
 void cleanOrphanFiles(db, config.dataDir).catch((err) => app.log.warn({ err }, "Couldn't remove orphan files"));
 purgeOrphanViews(db);
 purgeOldAuditEvents(db);
+purgeUploadTickets(db);
 setInterval(() => {
   purgeExpiredSessions(db);
   purgeOrphanViews(db);
   purgeOldAuditEvents(db);
+  purgeUploadTickets(db);
 }, 60 * 60 * 1000).unref();
 
 let stopping = false;
