@@ -4,10 +4,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync, spawnSync } from "node:child_process";
 import { expect, it } from "vitest";
+import { serverGraphSignature } from "./lockfile-graph.js";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const baseline = "ee192501bc35b552d07fff756bcb9bdf530d3135";
-const git = (args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" });
+const git = (args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 });
 const hasBaseline = spawnSync("git", ["cat-file", "-e", baseline + "^{commit}"], { cwd: root }).status === 0;
 
 // CI checks out the full history. Source archives and shallow developer clones may run all
@@ -16,9 +17,12 @@ it.skipIf(!hasBaseline && process.env.CI !== "true")("compares the original impo
   expect(hasBaseline, "Full Git history is required for the fidelity comparison in CI").toBe(true);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nootion-baseline-"));
   try {
-    // Reuse exactly the installed external dependency graph, only if the manifests and lock agree.
-    const dependencies = ["package.json", "pnpm-lock.yaml", "apps/server/package.json", "packages/shared/package.json"];
-    expect(git(["diff", "--name-only", baseline, "HEAD", "--", ...dependencies]).trim()).toBe("");
+    // Reuse exactly the installed external dependency graph of the code under comparison: the same server and shared
+    // manifests, and the same packages reachable from them in the lockfile. Other workspaces may change freely.
+    const manifests = ["apps/server/package.json", "packages/shared/package.json"];
+    expect(git(["diff", "--name-only", baseline, "HEAD", "--", ...manifests]).trim()).toBe("");
+    const graph = (rev: string) => serverGraphSignature(git(["show", rev + ":pnpm-lock.yaml"]), ["apps/server", "packages/shared"]);
+    expect(graph("HEAD") === graph(baseline), "The packages reachable from the server and shared workspaces differ from the baseline").toBe(true);
     const archive = path.join(dir, "source.tar");
     git(["archive", "--format=tar", "--output=" + archive, baseline, "apps/server", "packages/shared", "tsconfig.base.json", "package.json"]);
     execFileSync("tar", ["-xf", archive, "-C", dir]);
