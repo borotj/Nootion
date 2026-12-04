@@ -15,7 +15,10 @@ function sections(text: string): Map<string, Block> {
       out.set(line.replace(/:.*$/, ""), section);
       key = undefined;
     } else if (section && /^ {2}\S/.test(line)) {
-      key = line.trim().replace(/:$/, "").replace(/^'(.*)'$/, "$1");
+      key = line
+        .trim()
+        .replace(/: \{\}$|:$/, "")
+        .replace(/^'(.*)'$/, "$1");
       section.set(key, []);
     } else if (section && key && line.trim()) section.get(key)!.push(line);
   }
@@ -50,19 +53,31 @@ export function serverGraphSignature(lockfile: string, importerPaths: string[]):
   const snapshots = parts.get("snapshots") ?? new Map();
   const packages = parts.get("packages") ?? new Map();
   const queue: string[] = [];
+  const direct: string[] = [];
   for (const path of importerPaths) {
     const lines = importers.get(path);
     if (!lines) throw new Error(`Importer ${path} is missing from the lockfile`);
-    for (const [name, version] of dependencyPairs(lines, true)) if (!version.startsWith("link:")) queue.push(snapshotKey(name, version));
+    for (const [name, version] of dependencyPairs(lines, true)) {
+      direct.push(`${path} ${name} ${version}`);
+      if (!version.startsWith("link:")) queue.push(snapshotKey(name, version));
+    }
   }
   const seen = new Map<string, string>();
   while (queue.length) {
     const key = queue.pop()!;
     if (seen.has(key)) continue;
-    const lines = snapshots.get(key) ?? [];
+    const lines = snapshots.get(key);
+    if (!lines) throw new Error(`Package ${key} is reachable but missing from the lockfile snapshots`);
     const resolution = (packages.get(key.replace(/\(.*$/, "")) ?? []).join("\n");
     seen.set(key, resolution + "\n" + lines.join("\n"));
     for (const [name, version] of dependencyPairs(lines, false)) queue.push(snapshotKey(name, version));
   }
-  return [...seen].sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => k + "\n" + v).join("\n--\n");
+  return (
+    direct.sort().join("\n") +
+    "\n====\n" +
+    [...seen]
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([k, v]) => k + "\n" + v)
+      .join("\n--\n")
+  );
 }

@@ -76,11 +76,58 @@ describe("server dependency graph signature", () => {
   });
 
   it("changes when a snapshot of a reachable package gains a dependency", () => {
-    expect(sig(lock({ aExtra: "      e: 1.0.0" }))).not.toBe(sig(lock()));
+    expect(sig(lock({ aExtra: "      e: 1.0.0" }).replace("  tool@1.0.0: {}\n", "  tool@1.0.0: {}\n\n  e@1.0.0: {}\n"))).not.toBe(sig(lock()));
   });
 
   it("changes when a direct dependency of the shared package changes", () => {
-    expect(sig(lock().replace("d@1.0.0", "d@1.1.0").replace("version: 1.0.0\n\npackages", "version: 1.1.0\n\npackages"))).not.toBe(sig(lock()));
+    expect(sig(lock().replaceAll("d@1.0.0", "d@1.1.0").replace("version: 1.0.0\n\npackages", "version: 1.1.0\n\npackages"))).not.toBe(sig(lock()));
+  });
+
+  it("changes when a direct dependency moves to another version that stays reachable another way", () => {
+    // Shared's `d` reaches both a@1.0.0 and a@2.0.0 (the second under an alias), so the reachable set is the same either way.
+    const both = (serverA: string) => `lockfileVersion: '9.0'
+
+importers:
+
+  apps/server:
+    dependencies:
+      a:
+        specifier: ^1.0.0
+        version: ${serverA}
+
+  packages/shared:
+    dependencies:
+      d:
+        specifier: ^1.0.0
+        version: 1.0.0
+
+packages:
+
+  a@1.0.0:
+    resolution: {integrity: sha512-a1}
+
+  a@2.0.0:
+    resolution: {integrity: sha512-a2}
+
+  d@1.0.0:
+    resolution: {integrity: sha512-d}
+
+snapshots:
+
+  a@1.0.0: {}
+
+  a@2.0.0: {}
+
+  d@1.0.0:
+    dependencies:
+      a: 1.0.0
+      a-two: a@2.0.0
+`;
+    expect(sig(both("1.0.0"))).not.toBe(sig(both("2.0.0")));
+  });
+
+  it("refuses a reachable package that has no snapshot", () => {
+    expect(() => sig(lock().replace("  d@1.0.0: {}\n", ""))).toThrow(/d@1\.0\.0/);
   });
 
   it("refuses a lockfile that lacks a requested importer", () => {
