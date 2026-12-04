@@ -26,9 +26,13 @@ import {
   type RelativePeriod,
   type ViewConfig,
   type ViewFilter,
+  type FilterGroup,
+  type FilterNode,
   filterGroupLeaves,
+  isFilterGroup,
 } from "@nootion/shared";
 import { Popover } from "./Popover";
+import { appendNode, canAddRule, canNestAt, editableTree, removeNode, replaceNode, setGroupMode, treePatch, type FilterPath } from "./filterTree";
 import { PropertyIcon } from "./icons";
 import { formatDateString, parseNumberInput } from "./format";
 import { useUserDirectory } from "../lib/queries";
@@ -38,7 +42,7 @@ import { pageTitle } from "../lib/tree";
 
 /**
  * Filters of a view. Simple filters are chips above the rows, one column each, all applied;
- * the advanced filter is a list of rules combined with "and" or "or".
+ * the advanced filter is a list of rules combined with "and" or "or", and may nest groups of rules.
  */
 
 const control =
@@ -152,8 +156,7 @@ export function FilterBar({
   setFocus: (focus: FilterFocus) => void;
 }) {
   const simple = config.simpleFilters ?? [];
-  const advanced = config.filters ?? [];
-  const tree = config.filterGroup ?? null;
+  const advanced = editableTree(config);
   const [adding, setAdding] = useState<HTMLElement | null>(null);
   const setSimple = (next: ViewFilter[]) => onChange({ simpleFilters: next });
 
@@ -165,7 +168,7 @@ export function FilterBar({
   const openAdvanced = () => {
     setAdding(null);
     const first = data.properties.find((p) => p.type !== "button");
-    if (!tree && !advanced.length && first) onChange({ filters: [newFilter(first, data)] });
+    if (!advanced.children.length && first) onChange(treePatch(appendNode(advanced, [], newFilter(first, data))));
     setFocus("advanced");
   };
 
@@ -189,14 +192,14 @@ export function FilterBar({
               setFocus(null);
               setSimple(simple.filter((_, j) => j !== i));
             }}
-            onToAdvanced={tree ? undefined : () => {
+            onToAdvanced={canAddRule(advanced) ? () => {
               setFocus("advanced");
-              onChange({ simpleFilters: simple.filter((_, j) => j !== i), filters: [...advanced, f] });
-            }}
+              onChange({ simpleFilters: simple.filter((_, j) => j !== i), ...treePatch(appendNode(advanced, [], f)) });
+            } : undefined}
           />
         );
       })}
-      {(tree || advanced.length > 0) && (
+      {advanced.children.length > 0 && (
         <AdvancedFilterChip
           data={data}
           config={config}
@@ -444,8 +447,7 @@ function AdvancedFilterChip({
   onChange: (patch: Partial<ViewConfig>) => void;
 }) {
   const [el, setEl] = useState<HTMLButtonElement | null>(null);
-  const tree = config.filterGroup ?? null;
-  const rules = tree ? filterGroupLeaves(tree) : (config.filters ?? []);
+  const rules = filterGroupLeaves(editableTree(config));
   const active = rules.some((f) => isActiveFilter(f, data));
   return (
     <>
@@ -456,30 +458,15 @@ function AdvancedFilterChip({
       </button>
       {open && el && (
         <Popover anchor={el} onClose={onClose} width={600}>
-          {tree ? (
-            <div className="space-y-2 p-2">
-              <p className="text-neutral-500">{t("filter.groupsActive")}</p>
-              <button
-                className={`${menuItem} text-neutral-600 dark:text-neutral-300`}
-                onClick={() => {
-                  onClose();
-                  onChange({ filterGroup: null, filters: [], filterMode: undefined });
-                }}
-              >
-                <Trash2 size={14} /> {t("filter.groupsClear")}
-              </button>
-            </div>
-          ) : (
-            <AdvancedFilterEditor
-              data={data}
-              config={config}
-              onChange={onChange}
-              onDeleteAll={() => {
-                onClose();
-                onChange({ filters: [], filterMode: undefined });
-              }}
-            />
-          )}
+          <AdvancedFilterEditor
+            data={data}
+            config={config}
+            onChange={onChange}
+            onDeleteAll={() => {
+              onClose();
+              onChange({ filters: [], filterMode: undefined, filterGroup: null });
+            }}
+          />
         </Popover>
       )}
     </>
@@ -497,79 +484,19 @@ function AdvancedFilterEditor({
   onChange: (patch: Partial<ViewConfig>) => void;
   onDeleteAll: () => void;
 }) {
-  const filters = config.filters ?? [];
-  const mode = config.filterMode ?? "and";
+  const tree = editableTree(config);
   const properties = data.properties.filter((p) => p.type !== "button");
-  const setFilters = (next: ViewFilter[]) => onChange({ filters: next });
-  const replace = (i: number, next: ViewFilter) => setFilters(filters.map((f, j) => (j === i ? next : f)));
+  const save = (next: FilterGroup) => onChange(treePatch(next));
+  const fresh = () => (properties[0] ? newFilter(properties[0], data) : null);
 
   return (
     <div className="space-y-1.5 p-1">
       <div className="px-1 text-xs font-medium text-neutral-500">{t("filter.advanced")}</div>
-      {!filters.length && <p className="px-1 text-neutral-500">{t("filter.none")}</p>}
-      {filters.map((f, i) => {
-        const prop = data.properties.find((p) => p.id === f.propertyId);
-        const kind = prop ? filterKind(prop, data) : "text";
-        return (
-          <div key={i} role="group" aria-label={t("filter.number", { n: i + 1 })} className="flex items-center gap-1.5">
-            <div className="w-14 shrink-0 text-right text-neutral-500">
-              {i === 0 ? (
-                t("filter.where")
-              ) : i === 1 ? (
-                <select
-                  aria-label={t("filter.combination")}
-                  value={mode}
-                  onChange={(e) => onChange({ filterMode: e.target.value as "and" | "or" })}
-                  className={`${control} w-14`}
-                >
-                  <option value="and">{t("filter.and")}</option>
-                  <option value="or">{t("filter.or")}</option>
-                </select>
-              ) : mode === "and" ? (
-                t("filter.and")
-              ) : (
-                t("filter.or")
-              )}
-            </div>
-            <select
-              aria-label={t("rollup.property")}
-              value={f.propertyId}
-              onChange={(e) =>
-                replace(
-                  i,
-                  newFilter(
-                    data.properties.find((x) => x.id === e.target.value)!,
-                    data,
-                  ),
-                )
-              }
-              className={`${control} w-36 min-w-0`}
-            >
-              {properties.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-            <AdvancedFilterCondition key={f.propertyId} prop={prop} kind={kind} filter={f} onChange={next => replace(i, next)} />
-            <button
-              aria-label={t("filter.remove")}
-              onClick={() => setFilters(filters.filter((_, j) => j !== i))}
-              className="rounded p-1 text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800"
-            >
-              <X size={14} />
-            </button>
-          </div>
-        );
-      })}
+      {!tree.children.length && <p className="px-1 text-neutral-500">{t("filter.none")}</p>}
+      <FilterGroupRows data={data} tree={tree} group={tree} path={[]} save={save} fresh={fresh} />
       <div className="flex items-center">
-        <button
-          className="flex items-center gap-1 rounded px-2 py-1 text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800"
-          onClick={() => properties[0] && setFilters([...filters, newFilter(properties[0], data)])}
-        >
-          <Plus size={14} /> {t("filter.addRule")}
-        </button>
-        {filters.length > 0 && (
+        <AddRuleButtons tree={tree} path={[]} save={save} fresh={fresh} />
+        {tree.children.length > 0 && (
           <button
             className="ml-auto flex items-center gap-1 rounded px-2 py-1 text-neutral-500 hover:bg-neutral-100 hover:text-red-600 dark:hover:bg-neutral-800"
             onClick={onDeleteAll}
@@ -580,6 +507,110 @@ function AdvancedFilterEditor({
       </div>
     </div>
   );
+}
+
+/** "Add a rule" and, while the depth allows it, "Add a filter group" (which starts with one rule). */
+function AddRuleButtons({ tree, path, save, fresh }: {
+  tree: FilterGroup; path: FilterPath; save: (tree: FilterGroup) => void; fresh: () => ViewFilter | null;
+}) {
+  const button = "flex items-center gap-1 rounded px-2 py-1 text-neutral-500 hover:bg-neutral-100 disabled:opacity-50 dark:hover:bg-neutral-800";
+  const full = !canAddRule(tree);
+  const add = (node: (rule: ViewFilter) => FilterNode) => {
+    const rule = fresh();
+    if (rule) save(appendNode(tree, path, node(rule)));
+  };
+  return <>
+    <button className={button} disabled={full} onClick={() => add((rule) => rule)}>
+      <Plus size={14} /> {t("filter.addRule")}
+    </button>
+    {canNestAt(path) && (
+      <button className={button} disabled={full} onClick={() => add((rule) => ({ mode: "and", children: [rule] }))}>
+        <Plus size={14} /> {t("filter.addGroup")}
+      </button>
+    )}
+  </>;
+}
+
+/** The rules and nested groups of one group, each led by "Where" or the group's "And"/"Or". */
+function FilterGroupRows({ data, tree, group, path, save, fresh }: {
+  data: DatabaseData;
+  tree: FilterGroup;
+  group: FilterGroup;
+  path: FilterPath;
+  save: (tree: FilterGroup) => void;
+  fresh: () => ViewFilter | null;
+}) {
+  const properties = data.properties.filter((p) => p.type !== "button");
+  return <>
+    {group.children.map((node, i) => {
+      const at = [...path, i];
+      const lead = (
+        <div className="w-14 shrink-0 self-start pt-1 text-right text-neutral-500">
+          {i === 0 ? (
+            t("filter.where")
+          ) : i === 1 ? (
+            <select
+              aria-label={t("filter.combination")}
+              value={group.mode}
+              onChange={(e) => save(setGroupMode(tree, path, e.target.value as "and" | "or"))}
+              className={`${control} w-14`}
+            >
+              <option value="and">{t("filter.and")}</option>
+              <option value="or">{t("filter.or")}</option>
+            </select>
+          ) : group.mode === "and" ? (
+            t("filter.and")
+          ) : (
+            t("filter.or")
+          )}
+        </div>
+      );
+      const remove = (label: string) => (
+        <button
+          aria-label={label}
+          onClick={() => save(removeNode(tree, at))}
+          className="self-start rounded p-1 text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+        >
+          <X size={14} />
+        </button>
+      );
+      if (isFilterGroup(node)) {
+        return (
+          <div key={i} role="group" aria-label={t("filter.groupNumber", { n: i + 1 })} className="flex items-start gap-1.5">
+            {lead}
+            <div className="min-w-0 flex-1 space-y-1.5 rounded border border-neutral-200 bg-neutral-50 p-1.5 dark:border-neutral-700 dark:bg-neutral-800/40">
+              <FilterGroupRows data={data} tree={tree} group={node} path={at} save={save} fresh={fresh} />
+              <div className="flex items-center">
+                <AddRuleButtons tree={tree} path={at} save={save} fresh={fresh} />
+              </div>
+            </div>
+            {remove(t("filter.removeGroup"))}
+          </div>
+        );
+      }
+      const prop = data.properties.find((p) => p.id === node.propertyId);
+      const kind = prop ? filterKind(prop, data) : "text";
+      return (
+        <div key={i} role="group" aria-label={t("filter.number", { n: i + 1 })} className="flex items-center gap-1.5">
+          {lead}
+          <select
+            aria-label={t("rollup.property")}
+            value={node.propertyId}
+            onChange={(e) => save(replaceNode(tree, at, newFilter(data.properties.find((x) => x.id === e.target.value)!, data)))}
+            className={`${control} w-36 min-w-0`}
+          >
+            {properties.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+          <AdvancedFilterCondition key={node.propertyId} prop={prop} kind={kind} filter={node} onChange={(next) => save(replaceNode(tree, at, next))} />
+          {remove(t("filter.remove"))}
+        </div>
+      );
+    })}
+  </>;
 }
 
 /** Identity drafts stay local until the user picks an authorized target row. */
