@@ -290,12 +290,19 @@ describe("nested filter groups", () => {
     let tooDeep: unknown = leaf.todo;
     for (let i = 0; i < 12; i++) tooDeep = { mode: i % 2 ? "and" : "or", children: [tooDeep] };
     expect(parse(tooDeep)).toBe(false);
+    // A node is a condition or a group, never both.
+    expect(parse({ mode: "and", children: [{ ...leaf.todo, children: [] }] })).toBe(false);
+    expect(parse({ mode: "and", children: [{ ...leaf.todo, mode: "or", children: [leaf.big] }] })).toBe(false);
   });
 
   it("recognizes a relation identity predicate anywhere in the tree", () => {
     const identity = { propertyId: "links", operator: "contains_id", value: "10000000-0000-4000-8000-000000000001" };
     expect(hasRelationIdentityFilters({ filterGroup: { mode: "and", children: [leaf.todo, { mode: "or", children: [identity] }] } })).toBe(true);
     expect(hasRelationIdentityFilters({ filterGroup: { mode: "and", children: [leaf.todo] } })).toBe(false);
+    // Raw sync configs are untrusted: a predicate shaped like a group, or hidden under a condition, still counts.
+    expect(hasRelationIdentityFilters({ filterGroup: { mode: "and", children: [{ ...identity, children: [] }] } })).toBe(true);
+    expect(hasRelationIdentityFilters({ filterGroup: { mode: "and", children: [{ ...leaf.todo, mode: "or", children: [identity] }] } })).toBe(true);
+    expect(hasRelationIdentityFilters({ filterGroup: { mode: "and", children: Array.from({ length: 200_000 }, () => leaf.todo) } })).toBe(true);
   });
 
   it("validates every condition of a tree in view settings, and clears it with null", () => {

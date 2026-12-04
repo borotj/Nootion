@@ -171,10 +171,12 @@ export function pruneFilterGroup(group: FilterGroup, keep: (filter: ViewFilter) 
   return children.length ? { mode: group.mode, children } : null;
 }
 
+// Strict on both sides, so a node is either a condition or a group, never both.
+const treeLeafSchema = viewFilterSchema.strict();
 const filterGroupLevel = (depth: number): z.ZodType<FilterGroup> =>
   z.object({
     mode: z.enum(["and", "or"]),
-    children: z.array(depth > 1 ? z.union([viewFilterSchema, filterGroupLevel(depth - 1)]) : viewFilterSchema).min(1).max(FILTER_GROUP_MAX_LEAVES),
+    children: z.array(depth > 1 ? z.union([treeLeafSchema, filterGroupLevel(depth - 1)]) : treeLeafSchema).min(1).max(FILTER_GROUP_MAX_LEAVES),
   }).strict() as unknown as z.ZodType<FilterGroup>;
 export const filterGroupSchema: z.ZodType<FilterGroup> = filterGroupLevel(FILTER_GROUP_MAX_DEPTH)
   .refine(g => filterGroupLeaves(g).length <= FILTER_GROUP_MAX_LEAVES, { message: "Too many filter conditions." });
@@ -419,15 +421,16 @@ export function hasRelationIdentityFilters(config: unknown): boolean {
   const c = config as { filters?: unknown; simpleFilters?: unknown; filterGroup?: unknown };
   const identity = (f: unknown) => !!f && typeof f === "object" && isRelationIdentityOperator((f as { operator?: unknown }).operator);
   if ([c.filters, c.simpleFilters].some(list => Array.isArray(list) && list.some(identity))) return true;
-  // Raw trees are untrusted: walk them iteratively and fail closed on anything oversized.
+  // Raw trees are untrusted: check every node, whatever its shape, walk iteratively and fail closed on anything oversized.
   const stack: unknown[] = [c.filterGroup];
-  for (let seen = 0; stack.length; seen++) {
+  while (stack.length) {
     const node = stack.pop();
     if (!node || typeof node !== "object") continue;
-    if (seen > 1000) return true;
+    if (identity(node)) return true;
     const children = (node as { children?: unknown }).children;
-    if (Array.isArray(children)) stack.push(...children);
-    else if (identity(node)) return true;
+    if (!Array.isArray(children)) continue;
+    if (stack.length + children.length > 1000) return true;
+    for (const child of children) stack.push(child);
   }
   return false;
 }

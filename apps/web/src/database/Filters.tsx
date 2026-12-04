@@ -153,6 +153,7 @@ export function FilterBar({
 }) {
   const simple = config.simpleFilters ?? [];
   const advanced = config.filters ?? [];
+  const tree = config.filterGroup ?? null;
   const [adding, setAdding] = useState<HTMLElement | null>(null);
   const setSimple = (next: ViewFilter[]) => onChange({ simpleFilters: next });
 
@@ -164,7 +165,7 @@ export function FilterBar({
   const openAdvanced = () => {
     setAdding(null);
     const first = data.properties.find((p) => p.type !== "button");
-    if (!advanced.length && first) onChange({ filters: [newFilter(first, data)] });
+    if (!tree && !advanced.length && first) onChange({ filters: [newFilter(first, data)] });
     setFocus("advanced");
   };
 
@@ -188,14 +189,14 @@ export function FilterBar({
               setFocus(null);
               setSimple(simple.filter((_, j) => j !== i));
             }}
-            onToAdvanced={() => {
+            onToAdvanced={tree ? undefined : () => {
               setFocus("advanced");
               onChange({ simpleFilters: simple.filter((_, j) => j !== i), filters: [...advanced, f] });
             }}
           />
         );
       })}
-      {advanced.length > 0 && (
+      {(tree || advanced.length > 0) && (
         <AdvancedFilterChip
           data={data}
           config={config}
@@ -247,7 +248,7 @@ function SimpleFilterChip({
   onClose: () => void;
   onChange: (f: ViewFilter) => void;
   onDelete: () => void;
-  onToAdvanced: () => void;
+  onToAdvanced?: () => void;
 }) {
   // State, not a ref: the popover opened right after the chip is added needs the chip in the page.
   const [el, setEl] = useState<HTMLButtonElement | null>(null);
@@ -462,7 +463,7 @@ function AdvancedFilterChip({
                 className={`${menuItem} text-neutral-600 dark:text-neutral-300`}
                 onClick={() => {
                   onClose();
-                  onChange({ filterGroup: null });
+                  onChange({ filterGroup: null, filters: [], filterMode: undefined });
                 }}
               >
                 <Trash2 size={14} /> {t("filter.groupsClear")}

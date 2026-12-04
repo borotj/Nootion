@@ -118,7 +118,7 @@ export function DatabaseViews(props: ViewProps) {
           {view && viewsEditable && online && removable && (
             <button className="ml-2 underline" onClick={() => actions?.updateView.mutate({ viewId: view.id, config: {
               filters: (view.config.filters ?? []).filter(valid), simpleFilters: (view.config.simpleFilters ?? []).filter(valid),
-              ...(view.config.filterGroup ? { filterGroup: pruneFilterGroup(view.config.filterGroup, (f) => !!valid(f)) } : {}),
+              ...(view.config.filterGroup ? { filters: [], filterGroup: pruneFilterGroup(view.config.filterGroup, (f) => !!valid(f)) } : {}),
             } })}>{t("filter.removeUnavailableIdentity")}</button>
           )}
         </div>

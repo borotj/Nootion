@@ -96,8 +96,8 @@ export function ViewBar({
   const filterFocus = focused.viewId === view.id ? focused.focus : null;
   const setFilterFocus = (focus: FilterFocus) => setFocused({ viewId: view.id, focus });
   const simpleFilters = config.simpleFilters ?? [];
-  const advancedFilters = config.filters ?? [];
-  const activeFilters = [...simpleFilters, ...(config.filterGroup ? filterGroupLeaves(config.filterGroup) : advancedFilters)].filter((f) => isActiveFilter(f, data)).length;
+  const advancedFilters = config.filterGroup ? filterGroupLeaves(config.filterGroup) : (config.filters ?? []);
+  const activeFilters = [...simpleFilters, ...advancedFilters].filter((f) => isActiveFilter(f, data)).length;
   const sorts = (config.sorts ?? []).filter((s) => data.properties.some((p) => p.id === s.propertyId)).length;
   const groupProp = view.type === "board" ? boardGroupProp(data, view) : data.properties.find((p) => p.id === config.groupBy);
   const dateProp = view.type === "calendar" || view.type === "timeline" ? calendarDateProp(data.properties, config.dateProperty) : undefined;
