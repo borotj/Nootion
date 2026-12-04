@@ -54,7 +54,7 @@ export function describeImportedViews(db: DbLike, databaseId: string, views: Dat
       issues: link.diagnostics.map(issue => ({ ...issue,
         ...(issue.sourceConfiguration ? { sourceConfiguration: redactEvidence(issue.sourceConfiguration, properties) } : {}) })),
       effectiveFilter: { filters: view.config.filters ?? [], filterMode: view.config.filterMode ?? "and",
-        simpleFilters: view.config.simpleFilters ?? [] }, effectiveSorts: view.config.sorts ?? [],
+        ...(view.config.filterGroup ? { filterGroup: view.config.filterGroup } : {}), simpleFilters: view.config.simpleFilters ?? [] }, effectiveSorts: view.config.sorts ?? [],
     } };
   });
 }

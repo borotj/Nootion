@@ -26,6 +26,7 @@ import {
   type RelativePeriod,
   type ViewConfig,
   type ViewFilter,
+  filterGroupLeaves,
 } from "@nootion/shared";
 import { Popover } from "./Popover";
 import { PropertyIcon } from "./icons";
@@ -152,6 +153,7 @@ export function FilterBar({
 }) {
   const simple = config.simpleFilters ?? [];
   const advanced = config.filters ?? [];
+  const tree = config.filterGroup ?? null;
   const [adding, setAdding] = useState<HTMLElement | null>(null);
   const setSimple = (next: ViewFilter[]) => onChange({ simpleFilters: next });
 
@@ -163,7 +165,7 @@ export function FilterBar({
   const openAdvanced = () => {
     setAdding(null);
     const first = data.properties.find((p) => p.type !== "button");
-    if (!advanced.length && first) onChange({ filters: [newFilter(first, data)] });
+    if (!tree && !advanced.length && first) onChange({ filters: [newFilter(first, data)] });
     setFocus("advanced");
   };
 
@@ -187,14 +189,14 @@ export function FilterBar({
               setFocus(null);
               setSimple(simple.filter((_, j) => j !== i));
             }}
-            onToAdvanced={() => {
+            onToAdvanced={tree ? undefined : () => {
               setFocus("advanced");
               onChange({ simpleFilters: simple.filter((_, j) => j !== i), filters: [...advanced, f] });
             }}
           />
         );
       })}
-      {advanced.length > 0 && (
+      {(tree || advanced.length > 0) && (
         <AdvancedFilterChip
           data={data}
           config={config}
@@ -246,7 +248,7 @@ function SimpleFilterChip({
   onClose: () => void;
   onChange: (f: ViewFilter) => void;
   onDelete: () => void;
-  onToAdvanced: () => void;
+  onToAdvanced?: () => void;
 }) {
   // State, not a ref: the popover opened right after the chip is added needs the chip in the page.
   const [el, setEl] = useState<HTMLButtonElement | null>(null);
@@ -373,7 +375,7 @@ export function AddFilterMenu({
   const used = new Set((config.simpleFilters ?? []).map((f) => f.propertyId));
   const q = norm(query.trim());
   const list = data.properties.filter((p) => p.type !== "button" && !used.has(p.id) && norm(p.name).includes(q));
-  const rules = (config.filters ?? []).length;
+  const rules = config.filterGroup ? filterGroupLeaves(config.filterGroup).length : (config.filters ?? []).length;
   const onKey = (e: ReactKeyboardEvent) => {
     if (e.key === "ArrowDown") setActive((i) => Math.min(i + 1, list.length - 1));
     else if (e.key === "ArrowUp") setActive((i) => Math.max(i - 1, 0));
@@ -442,7 +444,8 @@ function AdvancedFilterChip({
   onChange: (patch: Partial<ViewConfig>) => void;
 }) {
   const [el, setEl] = useState<HTMLButtonElement | null>(null);
-  const rules = config.filters ?? [];
+  const tree = config.filterGroup ?? null;
+  const rules = tree ? filterGroupLeaves(tree) : (config.filters ?? []);
   const active = rules.some((f) => isActiveFilter(f, data));
   return (
     <>
@@ -453,15 +456,30 @@ function AdvancedFilterChip({
       </button>
       {open && el && (
         <Popover anchor={el} onClose={onClose} width={600}>
-          <AdvancedFilterEditor
-            data={data}
-            config={config}
-            onChange={onChange}
-            onDeleteAll={() => {
-              onClose();
-              onChange({ filters: [], filterMode: undefined });
-            }}
-          />
+          {tree ? (
+            <div className="space-y-2 p-2">
+              <p className="text-neutral-500">{t("filter.groupsActive")}</p>
+              <button
+                className={`${menuItem} text-neutral-600 dark:text-neutral-300`}
+                onClick={() => {
+                  onClose();
+                  onChange({ filterGroup: null, filters: [], filterMode: undefined });
+                }}
+              >
+                <Trash2 size={14} /> {t("filter.groupsClear")}
+              </button>
+            </div>
+          ) : (
+            <AdvancedFilterEditor
+              data={data}
+              config={config}
+              onChange={onChange}
+              onDeleteAll={() => {
+                onClose();
+                onChange({ filters: [], filterMode: undefined });
+              }}
+            />
+          )}
         </Popover>
       )}
     </>

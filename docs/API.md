@@ -386,3 +386,5 @@ for row in res.json()["rows"]:
 ```
 
 Gallery views support optional `previewPropertyId` (a file property ID, or `null` for the legacy cover/content preview). In explicit file mode, the first eligible owned PNG, JPEG, GIF or WebP in file order is selected; missing, invalid, inaccessible or unsupported content shows a placeholder. File previews are private, online-only and uncached. Ordinary and linked local views retain independent configuration. `configPatch` preserves omitted fields and replaces arrays; `config` retains its historical replacement semantics.
+
+View settings may carry `filterGroup`, a tree of `{ "mode": "and" | "or", "children": [...] }` groups whose leaves are ordinary filters (each node is one or the other), nested up to 8 levels with at most 50 conditions. When set it replaces `filters` and `filterMode`; `simpleFilters` still apply on top. `null` removes it. With `configPatch`, setting a tree drops the flat `filters` and `filterMode`, and setting only `filters` drops the tree. Relation identity rules apply at every depth. `POST /api/databases/:id/query` keeps flat ad-hoc filters; `viewId` applies the view's tree.

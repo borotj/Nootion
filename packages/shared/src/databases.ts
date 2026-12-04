@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { PageRole } from "./pages.js";
 import { CALC_FUNCTIONS, type CalcFunction, type CalcResult } from "./calculations.js";
 import type { FormulaResult } from "./formula.js";
-import { VIEW_TYPES, viewFilterSchema, viewSortSchema, type ViewFilter, type ViewSort, type ViewType } from "./views.js";
+import { VIEW_TYPES, filterGroupSchema, viewFilterSchema, viewSortSchema, type FilterGroup, type ViewFilter, type ViewSort, type ViewType } from "./views.js";
 import { t } from "./i18n/index.js";
 import { buttonConfigSchema } from "./buttons.js";
 
@@ -231,6 +231,8 @@ export interface ViewConfig {
   filters?: ViewFilter[];
   /** "and" (default): rows match every filter. "or": rows match at least one. */
   filterMode?: "and" | "or";
+  /** Nested AND/OR conditions. When set, it replaces `filters` and `filterMode`; the chips still apply on top. */
+  filterGroup?: FilterGroup | null;
   /** Filters shown as chips above the rows, one per column: rows match all of them, and the (advanced) filters above. */
   simpleFilters?: ViewFilter[];
   /** Applied in order: the first sort decides, the next ones break ties. */
@@ -262,6 +264,7 @@ export const viewConfigSchema = z
     calculations: z.record(z.string(), z.enum(CALC_FUNCTIONS)).optional(),
     filters: z.array(viewFilterSchema).max(50).optional(),
     filterMode: z.enum(["and", "or"]).optional(),
+    filterGroup: filterGroupSchema.nullable().optional(),
     simpleFilters: z.array(viewFilterSchema).max(50).optional(),
     sorts: z.array(viewSortSchema).max(20).optional(),
     groupBy: z.string().min(1).max(64).nullable().optional(),

@@ -980,6 +980,8 @@ export const fr: Messages = {
   "filter.addFilter": "Filtre",
   "filter.addRule": "Ajouter une règle",
   "filter.advanced": "Filtre avancé",
+  "filter.groupsActive": "Cette vue utilise des groupes de filtres imbriqués, définis par l'API ou MCP. Ils remplacent les règles avancées ; effacez-les pour modifier à nouveau les règles ici.",
+  "filter.groupsClear": "Effacer les groupes de filtres",
   "filter.and": "Et",
   "filter.combination": "Combinaison des filtres",
   "filter.condition": "Condition",

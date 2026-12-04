@@ -7,7 +7,18 @@ const mixedFilter = { and: [
   ] },
 ] } as const;
 
+/** The same expression with a predicate that has no native equivalent: it can only be omitted as a whole. */
+const unsupportedFilter = { and: [
+  { property: "score", number: { greater_than: 2 } },
+  { or: [
+    { property: "Status", status: { equals: "Todo" } },
+    { property: "score", number: { greater_than: 7 } },
+    { property: "Missing", number: { greater_than: 1 } },
+  ] },
+] } as const;
+
 export const viewFixture = {
+  mixedFilter,
   properties: [
     { id: "title", name: "Name", type: "title" },
     { id: "score", name: "Score", type: "number" },
@@ -34,7 +45,7 @@ export const viewFixture = {
       parent: { type: "database_id", database_id: "20000000-0000-4000-8000-000000000002" },
       data_source_id: "30000000-0000-4000-8000-000000000001",
       name: "Mixed conditions", type: "gallery",
-      filter: mixedFilter,
+      filter: unsupportedFilter,
       sorts: [{ property: "score", direction: "ascending" }, { property: "Missing", direction: "descending" }],
       configuration: { type: "gallery", properties: [
         { property_id: "title", visible: true }, { property_id: "score", visible: false },
@@ -53,7 +64,7 @@ export const viewFixture = {
       object: "view", id: "10000000-0000-4000-8000-000000000004",
       parent: { type: "database_id", database_id: "20000000-0000-4000-8000-000000000001" },
       data_source_id: "30000000-0000-4000-8000-000000000001",
-      name: "Mixed ordinary table", type: "table", filter: mixedFilter,
+      name: "Mixed ordinary table", type: "table", filter: unsupportedFilter,
       sorts: [{ property: "score", direction: "descending" }],
       configuration: { type: "table", properties: [
         { property_id: "title", visible: true, width: 280 },
@@ -65,7 +76,7 @@ export const viewFixture = {
       object: "view", id: "10000000-0000-4000-8000-000000000005",
       parent: { type: "database_id", database_id: "20000000-0000-4000-8000-000000000002" },
       data_source_id: "30000000-0000-4000-8000-000000000001",
-      name: "Mixed linked table", type: "table", filter: mixedFilter,
+      name: "Mixed linked table", type: "table", filter: unsupportedFilter,
       sorts: [{ property: "score", direction: "ascending" }],
       configuration: { type: "table", properties: [
         { property_id: "title", visible: true, width: 240 },

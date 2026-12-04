@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyView, type DatabaseProperty, type ViewConfig, type ViewContext } from "@nootion/shared";
+import { applyView, type DatabaseProperty, type ViewContext } from "@nootion/shared";
 import { convertNotionView, type ViewConversionContext } from "../src/notion/view-convert.js";
 import { viewFixture } from "./notion-view-fixture.js";
 
@@ -52,58 +52,41 @@ describe("Notion saved view conversion", () => {
     expect(JSON.stringify(v.config)).not.toContain("Missing");
   });
 
-  it("retains degraded ordinary and linked tables with independent settings and no misleading partial filter", () => {
-    const source = viewFixture.views[3];
-    const linked = viewFixture.views[4];
-    const ordinary = convertNotionView(source, ctx);
-    const local = convertNotionView(linked, ctx);
-    expect(ordinary).toMatchObject({ outcome: "degraded", type: "table", config: {
-      columns: [
-        { propertyId: "local-title", hidden: false, width: 280 },
-        { propertyId: "local-status", hidden: true, width: 140 },
-        { propertyId: "local-score", hidden: false, width: 100 },
-      ], sorts: [{ propertyId: "local-score", direction: "desc" }],
-    } });
-    expect(local).toMatchObject({ outcome: "degraded", type: "table", config: {
-      columns: [
-        { propertyId: "local-title", hidden: false, width: 240 },
-        { propertyId: "local-score", hidden: true, width: 180 },
-        { propertyId: "local-status", hidden: false, width: 200 },
-      ], sorts: [{ propertyId: "local-score", direction: "asc" }],
-    } });
-    if (ordinary.outcome === "omitted" || local.outcome === "omitted") throw new Error("Representable table omitted");
+  it("converts mixed AND/OR expressions to a native filter tree on ordinary and linked tables", () => {
+    const ordinary = convertNotionView({ ...viewFixture.views[3], filter: viewFixture.mixedFilter }, ctx);
+    const local = convertNotionView({ ...viewFixture.views[4], filter: viewFixture.mixedFilter }, ctx);
+    const tree = { mode: "and", children: [
+      { propertyId: "local-score", operator: "gt", value: 2 },
+      { mode: "or", children: [
+        { propertyId: "local-status", operator: "is", value: "todo" },
+        { propertyId: "local-score", operator: "gt", value: 7 },
+      ] },
+    ] };
     for (const v of [ordinary, local]) {
+      expect(v).toMatchObject({ outcome: "converted", type: "table", issues: [], config: { filterGroup: tree } });
+      if (v.outcome === "omitted") throw new Error("Representable table omitted");
       expect(v.config.filters).toBeUndefined();
       expect(v.config.filterMode).toBeUndefined();
       expect(v.config.simpleFilters).toBeUndefined();
-      expect(v.issues).toEqual([{
-        path: "filter", reason: "unsupported_filter_expression", mayShowMoreRows: true,
-        sourceConfiguration: { kind: "and", conditions: [
-          { kind: "predicate", propertyId: "local-score", operator: "greater_than", operand: 2 },
-          { kind: "or", reason: "mixed_boolean_operators", conditions: [
-            { kind: "predicate", propertyId: "local-status", operator: "equals", operand: { nativeOptionId: "todo" } },
-            { kind: "predicate", propertyId: "local-score", operator: "greater_than", operand: 7 },
-          ] },
-        ] },
-      }]);
     }
-    // Actual native evaluator, on the already authorized fixture row set.
-    expect(applyView(nativeContext, ordinary.config).map(r => r.title)).toEqual(["D", "A", "B", "C", "E"]);
-    expect(applyView(nativeContext, local.config).map(r => r.title)).toEqual(["C", "B", "A", "D", "E"]);
-    // Existing MCP update settings can represent this particular expression as simple AND advanced OR.
-    const repair: ViewConfig = {
-      simpleFilters: [{ propertyId: "local-score", operator: "gt", value: 2 }],
-      filterMode: "or",
-      filters: [
-        { propertyId: "local-status", operator: "is", value: "todo" },
-        { propertyId: "local-score", operator: "gt", value: 7 },
-      ],
-    };
-    const patched = { ...local.config, ...repair };
-    expect(applyView(nativeContext, patched).map(r => r.title)).toEqual(viewFixture.expectedMixedRows);
-    expect(applyView(nativeContext, { ...ordinary.config, ...repair }).map(r => r.title)).toEqual(["D", "A"]);
-    expect(patched.columns).toEqual(local.config.columns);
-    expect(patched.sorts).toEqual(local.config.sorts);
+    if (ordinary.outcome === "omitted" || local.outcome === "omitted") throw new Error("Representable table omitted");
+    // Actual native evaluator, on the already authorized fixture row set; settings stay independent per view.
+    expect(applyView(nativeContext, local.config).map(r => r.title)).toEqual(viewFixture.expectedMixedRows);
+    expect(applyView(nativeContext, ordinary.config).map(r => r.title)).toEqual([...viewFixture.expectedMixedRows].reverse());
+    expect(ordinary.config.sorts).toEqual([{ propertyId: "local-score", direction: "desc" }]);
+    expect(local.config.sorts).toEqual([{ propertyId: "local-score", direction: "asc" }]);
+  });
+
+  it("never keeps a subset of a mixed expression that has an unsupported predicate", () => {
+    const v = convertNotionView({ ...viewFixture.views[0], filter: { and: [
+      { property: "score", number: { greater_than: 2 } },
+      { or: [{ property: "Missing", number: { greater_than: 1 } }, { property: "score", number: { greater_than: 7 } }] },
+    ] } }, ctx);
+    expect(v).toMatchObject({ outcome: "degraded", issues: [{ path: "filter", reason: "unsupported_filter_expression", mayShowMoreRows: true }] });
+    if (v.outcome === "omitted") throw new Error("Representable table omitted");
+    expect(v.config.filterGroup).toBeUndefined();
+    expect(v.config.filters).toBeUndefined();
+    expect(JSON.stringify(v)).not.toContain("mixed_boolean_operators");
   });
 
   it("redacts private relation operands and unknown property and operator names in diagnostics", () => {

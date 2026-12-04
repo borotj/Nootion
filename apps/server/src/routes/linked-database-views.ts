@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { FastifyPluginAsync } from "fastify";
 import { and, eq } from "drizzle-orm";
-import { atLeast, canGroupBy, calcFunctionsFor, t, viewConfigSchema, type DatabaseData, type DatabaseViewInfo, type ViewConfig, type ViewOwner } from "@nootion/shared";
+import { atLeast, canGroupBy, calcFunctionsFor, mergeViewConfig, t, viewConfigSchema, type DatabaseData, type DatabaseViewInfo, type ViewConfig, type ViewOwner } from "@nootion/shared";
 import { databaseViews, pages } from "../db/schema.js";
 import { listViews, loadDatabase, canReadAs, listProperties, validateIdentityConfig, projectIdentityViews } from "../databases.js";
 import { readContent, insertPageBlock, type ProseMirrorNode } from "../collab.js";
@@ -233,7 +233,7 @@ export const linkedDatabaseViewRoutes: FastifyPluginAsync = async (app) => {
     if (!view) throw notFound();
     if (name === undefined && type === undefined && config === undefined) throw invalid("Supply a name, type or configuration.");
     if (name !== undefined) checkName(views, name, id);
-    const merged = { ...view.config, ...config };
+    const merged = { ...(config ? mergeViewConfig(view.config, config) : view.config) };
     parseBody(viewConfigSchema, merged);
     checkIdentityConfig(user.id, data, merged);
     validatePreviewSelection(data.properties, type ?? view.type, config?.previewPropertyId);
