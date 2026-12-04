@@ -223,7 +223,7 @@ function attachmentTransfer(app: FastifyInstance, req: FastifyRequest) {
       bytes, Buffer.from("\r\n--" + boundary + "--\r\n"),
     ]);
     const res = await app.inject({ method: "POST", url: "/api/pages/" + encodeURIComponent(pageId) + "/attachments" + (insert ? "?insert=true" : ""), headers: { authorization, "content-type": "multipart/form-data; boundary=" + boundary }, payload });
-    if (res.statusCode !== 200) throw new ApiError("Attachment upload refused (HTTP " + res.statusCode + ").");
+    if (res.statusCode !== 200) throw new ApiError("Attachment upload refused (HTTP " + res.statusCode + (res.json()?.error ? ": " + res.json().error : "") + ").");
     return { ...res.json().attachment, sha256: sha256(bytes) };
   }
   async function download(attachmentId: string, offset: number, length: number) {

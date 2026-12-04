@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as collab from "../src/collab.js";
 import type { FastifyInstance } from "fastify";
 import { eq } from "drizzle-orm";
 import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
@@ -132,5 +133,53 @@ describe("through MCP", () => {
     const ticket = JSON.parse((await call(client, "create_upload_url", { pageId, insertIntoPage: true })).text);
     const viaUrl = (await urlUpload(ticket.url, "second.png")).json().attachment.id;
     expect(await markdown()).toContain(viaUrl);
+  });
+});
+
+describe("inserted names and failures", () => {
+  it("keeps a hostile or empty file name from changing the block", async () => {
+    const hostile = (await restUpload(boris, pageId, "a](https://evil.example)(**b**`c`\u202e.txt", "text/plain", Buffer.from("x"), "?insert=true")).json().attachment;
+    const empty = (await restUpload(boris, pageId, "\u202e\u200f", "text/plain", Buffer.from("x"), "?insert=true")).json().attachment;
+    const md = await markdown();
+    expect(md).not.toContain("](https://evil.example");
+    expect(md).not.toContain("\u202e");
+    expect(md).not.toMatch(/\*\*b\*\*/);
+    expect(md).toContain(hostile.id);
+    expect(md).toMatch(new RegExp(`\\[file\\]\\([^)]*${empty.id}\\)`));
+  });
+
+  it("keeps nothing when the insertion fails", async () => {
+    const spy = vi.spyOn(collab, "appendContent").mockRejectedValueOnce(new Error("boom"));
+    const res = await restUpload(boris, pageId, "pic.png", "image/png", png, "?insert=true");
+    spy.mockRestore();
+    expect(res.statusCode).toBe(500);
+    expect(stored()).toHaveLength(0);
+  });
+
+  it("ignores insert on an upload URL issued without it", async () => {
+    const ticket = (await boris.post(`/api/pages/${pageId}/upload-urls`, {})).json();
+    const { payload, headers } = form(png, "pic.png", "image/png");
+    const id = (await app.inject({ method: "POST", url: new URL(ticket.url).pathname + "?insert=true", payload, headers })).json().attachment.id;
+    expect(await markdown()).not.toContain(id);
+  });
+});
+
+describe("tokens and MCP errors", () => {
+  const bearer = async (readOnly: boolean) => (await boris.post("/api/tokens", { name: "T", workspaceIds: [workspace], readOnly, expiresInDays: null })).json().token as string;
+  const withToken = (token: string, method: "GET" | "POST", url: string) => app.inject({ method, url, headers: { authorization: `Bearer ${token}` } });
+
+  it("lets a read-only token list attachments but not upload", async () => {
+    const token = await bearer(true);
+    expect((await withToken(token, "GET", `/api/pages/${pageId}/attachments`)).statusCode).toBe(200);
+    expect((await withToken(token, "POST", `/api/pages/${pageId}/attachments`)).statusCode).toBe(403);
+  });
+
+  it("tells an MCP client that the page is locked", async () => {
+    const client = new McpClient({ name: "test", version: "1.0.0" });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${await bearer(false)}` } } }));
+    await boris.patch(`/api/pages/${pageId}`, { locked: true });
+    const res = (await client.callTool({ name: "upload_attachment", arguments: { pageId, filename: "pic.png", mimeType: "image/png", data: png.toString("base64") } })) as { isError?: boolean; content: { text: string }[] };
+    expect(res.isError).toBe(true);
+    expect(res.content[0]!.text).toMatch(/locked/i);
   });
 });
