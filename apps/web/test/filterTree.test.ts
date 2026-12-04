@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FILTER_GROUP_MAX_DEPTH, FILTER_GROUP_MAX_LEAVES, type FilterGroup, type ViewFilter } from "@nootion/shared";
-import { appendNode, canAddRule, canNestAt, editableTree, removeNode, replaceNode, setGroupMode, treePatch } from "../src/database/filterTree";
+import { appendNode, canAddRule, canNestAt, editableTree, removeNode, replaceNode, requireRule, setGroupMode, treePatch } from "../src/database/filterTree";
 
 const rule = (propertyId: string, value = "x"): ViewFilter => ({ propertyId, operator: "contains", value });
 const a = rule("a"), b = rule("b"), c = rule("c");
@@ -24,7 +24,7 @@ describe("advanced filter tree editing", () => {
 
   it("drops emptied groups, and clears everything when nothing is left", () => {
     expect(treePatch({ mode: "and", children: [a, { mode: "or", children: [] }] })).toEqual({ filters: [a], filterMode: "and", filterGroup: null });
-    expect(treePatch({ mode: "and", children: [{ mode: "or", children: [] }] })).toEqual({ filters: [], filterMode: undefined, filterGroup: null });
+    expect(treePatch({ mode: "and", children: [{ mode: "or", children: [] }] })).toEqual({ filters: [], filterMode: "and", filterGroup: null });
   });
 
   it("replaces, removes, appends and switches mode at a nested path", () => {
@@ -36,6 +36,17 @@ describe("advanced filter tree editing", () => {
     expect(setGroupMode(tree, [1], "and").children[1]).toEqual({ mode: "and", children: [b] });
     expect(setGroupMode(tree, [], "or").mode).toBe("or");
     expect(tree).toEqual({ mode: "and", children: [a, { mode: "or", children: [b] }] });
+  });
+
+  it("keeps a moved chip required, whatever the root combines with", () => {
+    expect(requireRule({ mode: "and", children: [a] }, c)).toEqual({ mode: "and", children: [a, c] });
+    expect(requireRule({ mode: "or", children: [a] }, c)).toEqual({ mode: "and", children: [a, c] });
+    expect(requireRule({ mode: "or", children: [] }, c)).toEqual({ mode: "and", children: [c] });
+    const or: FilterGroup = { mode: "or", children: [a, b] };
+    expect(requireRule(or, c)).toEqual({ mode: "and", children: [or, c] });
+    let deep: FilterGroup = { mode: "or", children: [a, b] };
+    for (let i = 1; i < FILTER_GROUP_MAX_DEPTH; i++) deep = { mode: "or", children: [a, deep] };
+    expect(requireRule(deep, c)).toBeNull();
   });
 
   it("stops adding rules and groups at the stored limits", () => {

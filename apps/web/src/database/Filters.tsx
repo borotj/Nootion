@@ -32,7 +32,7 @@ import {
   isFilterGroup,
 } from "@nootion/shared";
 import { Popover } from "./Popover";
-import { appendNode, canAddRule, canNestAt, editableTree, removeNode, replaceNode, setGroupMode, treePatch, type FilterPath } from "./filterTree";
+import { appendNode, canAddRule, canNestAt, editableTree, removeNode, replaceNode, requireRule, setGroupMode, treePatch, type FilterPath } from "./filterTree";
 import { PropertyIcon } from "./icons";
 import { formatDateString, parseNumberInput } from "./format";
 import { useUserDirectory } from "../lib/queries";
@@ -177,6 +177,7 @@ export function FilterBar({
       {simple.map((f, i) => {
         const prop = data.properties.find((p) => p.id === f.propertyId);
         if (!prop) return null;
+        const moved = requireRule(advanced, f);
         return (
           <SimpleFilterChip
             key={`${i}-${f.propertyId}`}
@@ -192,9 +193,9 @@ export function FilterBar({
               setFocus(null);
               setSimple(simple.filter((_, j) => j !== i));
             }}
-            onToAdvanced={canAddRule(advanced) ? () => {
+            onToAdvanced={moved ? () => {
               setFocus("advanced");
-              onChange({ simpleFilters: simple.filter((_, j) => j !== i), ...treePatch(appendNode(advanced, [], f)) });
+              onChange({ simpleFilters: simple.filter((_, j) => j !== i), ...treePatch(moved) });
             } : undefined}
           />
         );
@@ -464,7 +465,7 @@ function AdvancedFilterChip({
             onChange={onChange}
             onDeleteAll={() => {
               onClose();
-              onChange({ filters: [], filterMode: undefined, filterGroup: null });
+              onChange(treePatch({ mode: "and", children: [] }));
             }}
           />
         </Popover>
@@ -486,11 +487,26 @@ function AdvancedFilterEditor({
 }) {
   const tree = editableTree(config);
   const properties = data.properties.filter((p) => p.type !== "button");
-  const save = (next: FilterGroup) => onChange(treePatch(next));
+  // Rows are keyed by position: a removal remounts them, so no typed text or pending operator moves to a sibling.
+  const [generation, setGeneration] = useState(0);
+  // Edits apply to the latest tree, so a quick second edit (or a pending text edit saved on blur) is not
+  // undone by one built from this render's tree before the saved one comes back.
+  const latest = useRef(tree);
+  const source = useRef<unknown[]>([]);
+  const current = [config.filterGroup, config.filters, config.filterMode];
+  if (current.some((x, i) => x !== source.current[i])) {
+    source.current = current;
+    latest.current = tree;
+  }
+  const save: SaveTree = (edit, removed) => {
+    if (removed) setGeneration((g) => g + 1);
+    latest.current = edit(latest.current);
+    onChange(treePatch(latest.current));
+  };
   const fresh = () => (properties[0] ? newFilter(properties[0], data) : null);
 
   return (
-    <div className="space-y-1.5 p-1">
+    <div key={generation} className="space-y-1.5 overflow-x-auto p-1">
       <div className="px-1 text-xs font-medium text-neutral-500">{t("filter.advanced")}</div>
       {!tree.children.length && <p className="px-1 text-neutral-500">{t("filter.none")}</p>}
       <FilterGroupRows data={data} tree={tree} group={tree} path={[]} save={save} fresh={fresh} />
@@ -509,15 +525,17 @@ function AdvancedFilterEditor({
   );
 }
 
+type SaveTree = (edit: (tree: FilterGroup) => FilterGroup, removed?: boolean) => void;
+
 /** "Add a rule" and, while the depth allows it, "Add a filter group" (which starts with one rule). */
 function AddRuleButtons({ tree, path, save, fresh }: {
-  tree: FilterGroup; path: FilterPath; save: (tree: FilterGroup) => void; fresh: () => ViewFilter | null;
+  tree: FilterGroup; path: FilterPath; save: SaveTree; fresh: () => ViewFilter | null;
 }) {
   const button = "flex items-center gap-1 rounded px-2 py-1 text-neutral-500 hover:bg-neutral-100 disabled:opacity-50 dark:hover:bg-neutral-800";
   const full = !canAddRule(tree);
   const add = (node: (rule: ViewFilter) => FilterNode) => {
     const rule = fresh();
-    if (rule) save(appendNode(tree, path, node(rule)));
+    if (rule) save((current) => appendNode(current, path, node(rule)));
   };
   return <>
     <button className={button} disabled={full} onClick={() => add((rule) => rule)}>
@@ -537,7 +555,7 @@ function FilterGroupRows({ data, tree, group, path, save, fresh }: {
   tree: FilterGroup;
   group: FilterGroup;
   path: FilterPath;
-  save: (tree: FilterGroup) => void;
+  save: SaveTree;
   fresh: () => ViewFilter | null;
 }) {
   const properties = data.properties.filter((p) => p.type !== "button");
@@ -552,7 +570,7 @@ function FilterGroupRows({ data, tree, group, path, save, fresh }: {
             <select
               aria-label={t("filter.combination")}
               value={group.mode}
-              onChange={(e) => save(setGroupMode(tree, path, e.target.value as "and" | "or"))}
+              onChange={(e) => save((current) => setGroupMode(current, path, e.target.value as "and" | "or"))}
               className={`${control} w-14`}
             >
               <option value="and">{t("filter.and")}</option>
@@ -568,7 +586,7 @@ function FilterGroupRows({ data, tree, group, path, save, fresh }: {
       const remove = (label: string) => (
         <button
           aria-label={label}
-          onClick={() => save(removeNode(tree, at))}
+          onClick={() => save((current) => removeNode(current, at), true)}
           className="self-start rounded p-1 text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800"
         >
           <X size={14} />
@@ -576,7 +594,7 @@ function FilterGroupRows({ data, tree, group, path, save, fresh }: {
       );
       if (isFilterGroup(node)) {
         return (
-          <div key={i} role="group" aria-label={t("filter.groupNumber", { n: i + 1 })} className="flex items-start gap-1.5">
+          <div key={i} role="group" aria-label={t("filter.groupNumber", { n: at.map((j) => j + 1).join(".") })} className="flex items-start gap-1.5">
             {lead}
             <div className="min-w-0 flex-1 space-y-1.5 rounded border border-neutral-200 bg-neutral-50 p-1.5 dark:border-neutral-700 dark:bg-neutral-800/40">
               <FilterGroupRows data={data} tree={tree} group={node} path={at} save={save} fresh={fresh} />
@@ -591,12 +609,12 @@ function FilterGroupRows({ data, tree, group, path, save, fresh }: {
       const prop = data.properties.find((p) => p.id === node.propertyId);
       const kind = prop ? filterKind(prop, data) : "text";
       return (
-        <div key={i} role="group" aria-label={t("filter.number", { n: i + 1 })} className="flex items-center gap-1.5">
+        <div key={i} role="group" aria-label={t("filter.number", { n: at.map((j) => j + 1).join(".") })} className="flex items-center gap-1.5">
           {lead}
           <select
             aria-label={t("rollup.property")}
             value={node.propertyId}
-            onChange={(e) => save(replaceNode(tree, at, newFilter(data.properties.find((x) => x.id === e.target.value)!, data)))}
+            onChange={(e) => save((current) => replaceNode(current, at, newFilter(data.properties.find((x) => x.id === e.target.value)!, data)))}
             className={`${control} w-36 min-w-0`}
           >
             {properties.map((p) => (
@@ -605,7 +623,7 @@ function FilterGroupRows({ data, tree, group, path, save, fresh }: {
               </option>
             ))}
           </select>
-          <AdvancedFilterCondition key={node.propertyId} prop={prop} kind={kind} filter={node} onChange={(next) => save(replaceNode(tree, at, next))} />
+          <AdvancedFilterCondition key={node.propertyId} prop={prop} kind={kind} filter={node} onChange={(next) => save((current) => replaceNode(current, at, next))} />
           {remove(t("filter.remove"))}
         </div>
       );
@@ -644,6 +662,12 @@ function AdvancedFilterCondition({ prop, kind, filter, onChange }: {
 /** Text typed in a filter, saved after a short pause so each key press doesn't save the view. */
 function DebouncedInput({ value, onChange, numeric }: { value: string; onChange: (v: string | number | null) => void; numeric?: boolean }) {
   const [text, setText] = useState(value);
+  // Follow a value changed elsewhere (a saved edit, a removed sibling taking this row's place).
+  const [shown, setShown] = useState(value);
+  if (value !== shown) {
+    setShown(value);
+    setText(value);
+  }
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const commit = (s: string) => {
     if (!numeric) return onChange(s);
@@ -666,7 +690,8 @@ function DebouncedInput({ value, onChange, numeric }: { value: string; onChange:
       }}
       onBlur={() => {
         clearTimeout(timer.current);
-        commit(text);
+        // Only a real edit: an unchanged blur (focus leaving for "remove", say) must not save a stale copy.
+        if (text !== value) commit(text);
       }}
       className={`${control} w-full`}
     />

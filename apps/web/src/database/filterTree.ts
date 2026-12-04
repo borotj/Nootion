@@ -24,7 +24,8 @@ export function editableTree(config: Pick<ViewConfig, "filters" | "filterMode" |
  */
 export function treePatch(tree: FilterGroup): Partial<ViewConfig> {
   const pruned = pruneFilterGroup(tree, () => true);
-  if (!pruned) return { filters: [], filterMode: undefined, filterGroup: null };
+  // An explicit "and": an omitted mode would keep the stored one.
+  if (!pruned) return { filters: [], filterMode: "and", filterGroup: null };
   if (pruned.children.some(isFilterGroup)) return { filterGroup: pruned, filters: [], filterMode: undefined };
   return { filters: pruned.children as ViewFilter[], filterMode: pruned.mode, filterGroup: null };
 }
@@ -46,6 +47,19 @@ export const setGroupMode = (tree: FilterGroup, path: FilterPath, mode: FilterGr
   update(tree, path, (node) => (isFilterGroup(node) ? { ...node, mode } : node));
 export const appendNode = (tree: FilterGroup, path: FilterPath, node: FilterNode) =>
   update(tree, path, (group) => (isFilterGroup(group) ? { ...group, children: [...group.children, node] } : group));
+
+/** Levels of a tree, the root being level 1. */
+export const treeDepth = (group: FilterGroup): number => 1 + Math.max(0, ...group.children.map((c) => (isFilterGroup(c) ? treeDepth(c) : 0)));
+
+/**
+ * The tree with `filter` required on top, as a chip is: appended to an "and" root, or else ANDed with the
+ * whole root. Null when that would exceed the stored limits.
+ */
+export function requireRule(tree: FilterGroup, filter: ViewFilter): FilterGroup | null {
+  if (!canAddRule(tree)) return null;
+  if (tree.mode === "and" || tree.children.length < 2) return { mode: "and", children: [...tree.children, filter] };
+  return treeDepth(tree) < FILTER_GROUP_MAX_DEPTH ? { mode: "and", children: [tree, filter] } : null;
+}
 
 /** Whether one more rule fits in the tree. */
 export const canAddRule = (tree: FilterGroup) => filterGroupLeaves(tree).length < FILTER_GROUP_MAX_LEAVES;
