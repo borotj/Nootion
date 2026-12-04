@@ -264,6 +264,7 @@ Additive migrations 0051/0052 preserve legacy receipts. New absent UUIDs are irr
 | Request | What it does |
 | --- | --- |
 | `POST /api/pages/:id/attachments` | Uploads a file (`multipart/form-data`, field `file`): `{ "attachment": { "id", "filename", "url" } }`. Put its `url` in the content (`![photo](/api/attachments/…)`) or in a file column. |
+| `POST /api/pages/:id/upload-urls` | Issues a single-use upload address for an editor of the page (optional `expiresInSeconds`, 30–900, default 300): `{ "url", "method", "field", "maxBytes", "expiresAt" }`. `POST` one file to `url` (`multipart/form-data`, field `file`) with no other credential: the answer is that of the upload above plus `sha256`. The address works once; unknown, expired and used addresses all answer 404. |
 | `GET /api/attachments/:id` | Downloads it (`?download` to save it under its name). |
 
 ## Automations

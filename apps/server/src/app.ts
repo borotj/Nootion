@@ -1,3 +1,4 @@
+import { redactRequestUrl, uploadRoutes } from "./upload-urls.js";
 import { BulkLifecycle } from "./bulk-lifecycle.js";
 import { bulkReceiptAdminRoutes } from "./routes/bulk-receipts.js";
 import { createSearchIndexer } from "./search-index.js";
@@ -155,7 +156,9 @@ function rateLimiter(perMinute: number) {
 
 export async function buildApp(opts: { db: Db; config: Config; logger?: boolean; pushSender?: PushSender; mailSender?: MailSender; bulkLifecycle?: BulkLifecycle | null }): Promise<FastifyInstance> {
   const app = Fastify({
-    logger: opts.logger ?? false,
+    logger: opts.logger
+      ? { serializers: { req: (req) => ({ method: req.method, url: redactRequestUrl(req.url), host: req.host, remoteAddress: req.ip, remotePort: req.socket?.remotePort }) } }
+      : false,
     trustProxy: opts.config.trustProxy ?? DEFAULT_TRUST_PROXY,
     bodyLimit: 5 * 1024 * 1024,
   });
@@ -442,6 +445,7 @@ export async function buildApp(opts: { db: Db; config: Config; logger?: boolean;
   await app.register(userRoutes, { prefix: "/api/users" });
   await app.register(publicRoutes, { prefix: "/api/public" });
   await app.register(attachmentRoutes, { prefix: "/api" });
+  await app.register(uploadRoutes, { prefix: "/api" });
   await app.register(databaseRoutes, { prefix: "/api/databases" });
   await app.register(bulkReceiptAdminRoutes, { prefix: "/api/admin/bulk-receipts" });
   await app.register(exportRoutes, { prefix: "/api" });

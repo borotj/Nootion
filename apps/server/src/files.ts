@@ -296,8 +296,8 @@ export function fileStore(dataDir: string): FileStore {
   return store;
 }
 
-/** Writes a stream to a temporary file, refusing more than `maxBytes`; returns the path and the size. */
-export async function streamToTemp(store: FileStore, source: Readable, maxBytes: number, tooLarge: () => Error): Promise<{ file: string; size: number }> {
+/** Writes a stream to a temporary file, refusing more than `maxBytes`; returns the path and the size. A `hash` is fed the bytes on the way. */
+export async function streamToTemp(store: FileStore, source: Readable, maxBytes: number, tooLarge: () => Error, hash?: { update(chunk: Buffer): unknown }): Promise<{ file: string; size: number }> {
   const file = store.tempPath();
   let size = 0;
   try {
@@ -307,6 +307,7 @@ export async function streamToTemp(store: FileStore, source: Readable, maxBytes:
         for await (const chunk of chunks) {
           size += chunk.length;
           if (size > maxBytes) throw tooLarge();
+          hash?.update(chunk);
           yield chunk;
         }
       },
