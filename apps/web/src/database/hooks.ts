@@ -6,6 +6,8 @@ import { api, apiIfChanged, getConnectivityGeneration } from "../lib/api";
 import { sendOrQueue, useOfflineQueue, withQueuedChanges } from "../lib/offline";
 
 export const dbKey = (id: string) => ["database", id] as const;
+/** View setting saves of a database, for editors that wait until none is in flight. */
+export const viewMutationKey = (id: string) => ["database-view", id] as const;
 /** A linked view's copy: the same database with that block's views (refreshed along with the database's key). */
 const linkedKey = (id: string, owner?: ViewOwner | null) => (owner ? (["database", id, owner.pageId, owner.blockId] as const) : dbKey(id));
 const linkedQuery = (owner?: ViewOwner | null) => (owner ? `?${new URLSearchParams({ page: owner.pageId, block: owner.blockId })}` : "");
@@ -208,6 +210,7 @@ export function useDatabaseActions(id: string, owner?: ViewOwner | null) {
   });
 
   const updateView = useMutation({
+    mutationKey: viewMutationKey(id),
     mutationFn: ({ viewId, config, ...body }: { viewId: string; config?: ViewConfig; name?: string; type?: ViewType }) =>
       api(`/databases/${id}/views/${viewId}`, { method: "PATCH", body: { ...body, ...(config !== undefined ? { configPatch: config } : {}) } }),
     onMutate: async ({ viewId, ...changes }) => {

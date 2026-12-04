@@ -47,6 +47,7 @@ import { TemplatesMenu } from "./TemplatesMenu";
 import { AutomationsDialog } from "./Automations";
 import { PropertyIcon } from "./icons";
 import { AddFilterMenu, FilterBar, newFilter, type FilterFocus } from "./Filters";
+import { appendNode, editableTree, treePatch } from "./filterTree";
 import { orderedColumns } from "./DatabaseTable";
 import { boardGroupProp } from "./BoardView";
 import type { useDatabaseActions } from "./hooks";
@@ -96,7 +97,7 @@ export function ViewBar({
   const filterFocus = focused.viewId === view.id ? focused.focus : null;
   const setFilterFocus = (focus: FilterFocus) => setFocused({ viewId: view.id, focus });
   const simpleFilters = config.simpleFilters ?? [];
-  const advancedFilters = config.filterGroup ? filterGroupLeaves(config.filterGroup) : (config.filters ?? []);
+  const advancedFilters = filterGroupLeaves(editableTree(config));
   const activeFilters = [...simpleFilters, ...advancedFilters].filter((f) => isActiveFilter(f, data)).length;
   const sorts = (config.sorts ?? []).filter((s) => data.properties.some((p) => p.id === s.propertyId)).length;
   const groupProp = view.type === "board" ? boardGroupProp(data, view) : data.properties.find((p) => p.id === config.groupBy);
@@ -251,7 +252,7 @@ export function ViewBar({
           onAdvanced={() => {
             close();
             const first = data.properties.find((p) => p.type !== "button");
-            if (!advancedFilters.length && first) save({ filters: [newFilter(first, data)] });
+            if (!advancedFilters.length && first) save(treePatch(appendNode(editableTree(config), [], newFilter(first, data))));
             setFilterFocus("advanced");
           }}
         />
