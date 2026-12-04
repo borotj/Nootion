@@ -16,7 +16,8 @@
   },
   "pnpm": {
     "onlyBuiltDependencies": ["esbuild", "@node-rs/argon2"],
-    "ignoredBuiltDependencies": ["better-sqlite3"]
+    "ignoredBuiltDependencies": ["better-sqlite3"],
+    "overrides": { "dompurify": "3.5.1" }
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
