@@ -22,8 +22,9 @@ export const LinkClicks = Extension.create<{ navigate: ((path: string) => void) 
           handleDOMEvents: {
             click: (view, event) => {
               if (event.button !== 0 || !view.editable || event.altKey || event.shiftKey) return false;
-              // A click that ends selecting text (a drag, a double click) selects, it does not follow the link.
-              if (!view.state.selection.empty) return false;
+              // A click that ends selecting text (a drag, a double click) selects, it does not follow the link. The browser's
+              // selection is read, not the editor's, which on a touch screen can lag behind the tap.
+              if ((view.root as Document).getSelection?.()?.isCollapsed === false) return false;
               const link = (event.target as HTMLElement | null)?.closest?.<HTMLAnchorElement>("a[href]");
               // Blocks drawn by their own components (page links, widgets...) handle their own links.
               if (!link || !view.dom.contains(link) || link.closest('[contenteditable="false"]')) return false;
