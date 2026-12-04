@@ -30,7 +30,9 @@ import {
   type FilterNode,
   filterGroupLeaves,
   isFilterGroup,
+  pruneFilterGroup,
 } from "@nootion/shared";
+import { useIsFetching, useIsMutating } from "@tanstack/react-query";
 import { Popover } from "./Popover";
 import { appendNode, canAddRule, canNestAt, editableTree, removeNode, replaceNode, requireRule, setGroupMode, treePatch, type FilterPath } from "./filterTree";
 import { PropertyIcon } from "./icons";
@@ -485,28 +487,31 @@ function AdvancedFilterEditor({
   onChange: (patch: Partial<ViewConfig>) => void;
   onDeleteAll: () => void;
 }) {
-  const tree = editableTree(config);
+  const stored = editableTree(config);
   const properties = data.properties.filter((p) => p.type !== "button");
-  // Rows are keyed by position: a removal remounts them, so no typed text or pending operator moves to a sibling.
-  const [generation, setGeneration] = useState(0);
-  // Edits apply to the latest tree, so a quick second edit (or a pending text edit saved on blur) is not
-  // undone by one built from this render's tree before the saved one comes back.
-  const latest = useRef(tree);
-  const source = useRef<unknown[]>([]);
+  // The panel shows and edits a local tree, so each click applies to the tree on screen and quick edits build
+  // on each other. It takes the stored tree again only once no save or reload is in flight: when another
+  // client changed it, or to drop an edit the server refused.
+  const [tree, setTree] = useState(stored);
+  const [adopted, setAdopted] = useState<unknown[]>([config.filterGroup, config.filters, config.filterMode]);
+  const [dirty, setDirty] = useState(false);
+  const busy = useIsMutating() + useIsFetching() > 0;
   const current = [config.filterGroup, config.filters, config.filterMode];
-  if (current.some((x, i) => x !== source.current[i])) {
-    source.current = current;
-    latest.current = tree;
+  if (!busy && (dirty || current.some((x, i) => x !== adopted[i]))) {
+    setAdopted(current);
+    setDirty(false);
+    setTree(stored);
   }
-  const save: SaveTree = (edit, removed) => {
-    if (removed) setGeneration((g) => g + 1);
-    latest.current = edit(latest.current);
-    onChange(treePatch(latest.current));
+  const save: SaveTree = (edit) => {
+    const next = pruneFilterGroup(edit(tree), () => true) ?? { mode: "and", children: [] };
+    setTree(next);
+    setDirty(true);
+    onChange(treePatch(next));
   };
   const fresh = () => (properties[0] ? newFilter(properties[0], data) : null);
 
   return (
-    <div key={generation} className="space-y-1.5 overflow-x-auto p-1">
+    <div className="space-y-1.5 overflow-x-auto p-1">
       <div className="px-1 text-xs font-medium text-neutral-500">{t("filter.advanced")}</div>
       {!tree.children.length && <p className="px-1 text-neutral-500">{t("filter.none")}</p>}
       <FilterGroupRows data={data} tree={tree} group={tree} path={[]} save={save} fresh={fresh} />
@@ -525,7 +530,7 @@ function AdvancedFilterEditor({
   );
 }
 
-type SaveTree = (edit: (tree: FilterGroup) => FilterGroup, removed?: boolean) => void;
+type SaveTree = (edit: (tree: FilterGroup) => FilterGroup) => void;
 
 /** "Add a rule" and, while the depth allows it, "Add a filter group" (which starts with one rule). */
 function AddRuleButtons({ tree, path, save, fresh }: {
@@ -586,7 +591,7 @@ function FilterGroupRows({ data, tree, group, path, save, fresh }: {
       const remove = (label: string) => (
         <button
           aria-label={label}
-          onClick={() => save((current) => removeNode(current, at), true)}
+          onClick={() => save((current) => removeNode(current, at))}
           className="self-start rounded p-1 text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800"
         >
           <X size={14} />
@@ -636,6 +641,12 @@ function AdvancedFilterCondition({ prop, kind, filter, onChange }: {
   prop?: DatabaseProperty; kind: FilterKind; filter: ViewFilter; onChange: (f: ViewFilter) => void;
 }) {
   const [draft, setDraft] = useState<FilterOperator | null>(null);
+  // A pending operator belongs to this rule only: drop it when another rule takes this row (after a removal).
+  const [shownFilter, setShownFilter] = useState(filter);
+  if (filter !== shownFilter) {
+    setShownFilter(filter);
+    setDraft(null);
+  }
   const editing = draft ? { ...filter, operator: draft, value: null } : filter;
   const operators = operatorsFor(prop, kind);
   return <>
@@ -662,14 +673,17 @@ function AdvancedFilterCondition({ prop, kind, filter, onChange }: {
 /** Text typed in a filter, saved after a short pause so each key press doesn't save the view. */
 function DebouncedInput({ value, onChange, numeric }: { value: string; onChange: (v: string | number | null) => void; numeric?: boolean }) {
   const [text, setText] = useState(value);
-  // Follow a value changed elsewhere (a saved edit, a removed sibling taking this row's place).
+  // Follow a value changed elsewhere (a removed sibling taking this row's place, another client), but never
+  // while the user is typing.
   const [shown, setShown] = useState(value);
+  const [typing, setTyping] = useState(false);
   if (value !== shown) {
     setShown(value);
-    setText(value);
+    if (!typing) setText(value);
   }
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const commit = (s: string) => {
+    setTyping(false);
     if (!numeric) return onChange(s);
     const n = parseNumberInput(s);
     onChange(n === null || Number.isNaN(n) ? null : n);
@@ -684,6 +698,7 @@ function DebouncedInput({ value, onChange, numeric }: { value: string; onChange:
       placeholder={t("filter.valuePlaceholder")}
       onChange={(e) => {
         setText(e.target.value);
+        setTyping(true);
         clearTimeout(timer.current);
         const v = e.target.value;
         timer.current = setTimeout(() => commit(v), 350);
@@ -692,6 +707,7 @@ function DebouncedInput({ value, onChange, numeric }: { value: string; onChange:
         clearTimeout(timer.current);
         // Only a real edit: an unchanged blur (focus leaving for "remove", say) must not save a stale copy.
         if (text !== value) commit(text);
+        else setTyping(false);
       }}
       className={`${control} w-full`}
     />
