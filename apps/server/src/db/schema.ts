@@ -382,6 +382,7 @@ export const uploadTickets = sqliteTable(
     maxBytes: integer("max_bytes").notNull(),
     expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
     consumedAt: integer("consumed_at", { mode: "timestamp_ms" }),
+    insertIntoPage: integer("insert_into_page", { mode: "boolean" }).notNull().default(false),
     createdAt: createdAt(),
   },
   (t) => [index("upload_tickets_user_idx").on(t.userId)],

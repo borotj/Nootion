@@ -45,11 +45,12 @@ import { isSyncedSpace, moveSubtreeToSpace, subtreeIds } from "../spaces-move.js
 import { syncReminders } from "../reminders.js";
 import { listBacklinks } from "../backlinks.js";
 import { getSnapshot, listVersions, recordAgentVersion, recordSnapshot } from "../history.js";
-import { appendContent, hasLinkLine, linkChildPage, unlinkChildPage, readContent, writeContent, type ProseMirrorNode } from "../collab.js";
+import { hasLinkLine, linkChildPage, unlinkChildPage, readContent, writeContent, type ProseMirrorNode } from "../collab.js";
 import { toMarkdown } from "../markdown.js";
 import { fromAutomation, rowSnapshot } from "../automations.js";
 import { checkContent, parseMarkdown } from "../markdown-in.js";
 import { assertUnlocked, lockedError } from "../locks.js";
+import { appendDocToPage } from "../attachments.js";
 import { canReadSynced, inlineSyncedBlocks } from "../synced-blocks.js";
 import { audit, personTarget } from "../audit.js";
 
@@ -145,9 +146,7 @@ export const pageRoutes: FastifyPluginAsync = async (app) => {
     if (page.kind === "database") throw new HttpError(400, "not_a_page", t("error.notAPage"));
     assertUnlocked(page);
     const doc = contentInput(req.body, user.id)!;
-    await appendContent(app.collab, db, page.id, doc.content ?? []);
-    recordAgentVersion(db, page.id, readContent(app.collab, db, page.id), user.id);
-    db.update(pages).set({ updatedAt: new Date(), updatedBy: user.id }).where(eq(pages.id, page.id)).run();
+    await appendDocToPage(app, page.id, user.id, doc.content ?? []);
     return { ok: true };
   });
 

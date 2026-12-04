@@ -5,7 +5,12 @@ import { Readable } from "node:stream";
 import type { MultipartFile } from "@fastify/multipart";
 import { HttpError, notFound } from "./http.js";
 import type { Db } from "./db/index.js";
-import { attachments } from "./db/schema.js";
+import { eq } from "drizzle-orm";
+import { attachments, pages } from "./db/schema.js";
+import { appendContent, readContent, type ProseMirrorNode } from "./collab.js";
+import { recordAgentVersion } from "./history.js";
+import { parseMarkdown } from "./markdown-in.js";
+import { assertUnlocked, assertUnlockedId } from "./locks.js";
 import { t } from "@nootion/shared";
 import { fileStore, isFileBusy, streamToTemp } from "./files.js";
 
@@ -213,8 +218,14 @@ export function cleanOrphanFiles(db: Db, dataDir: string): Promise<number> {
  */
 export async function storeAttachment(
   app: FastifyInstance,
-  { pageId, userId, file, maxBytes = Infinity }: { pageId: string; userId: string; file: MultipartFile; maxBytes?: number },
+  { pageId, userId, file, maxBytes = Infinity, insert = false }: { pageId: string; userId: string; file: MultipartFile; maxBytes?: number; insert?: boolean },
 ) {
+  // A locked page takes no changes, uploads included; a database has no content to insert into.
+  const page = app.db.select({ locked: pages.locked, kind: pages.kind }).from(pages).where(eq(pages.id, pageId)).get();
+  if (page) {
+    assertUnlocked(page);
+    if (insert && page.kind === "database") throw new HttpError(400, "not_a_page", t("error.notAPage"));
+  }
   const id = randomUUID();
   const store = fileStore(app.config.dataDir);
   const tooLarge = () => new HttpError(413, "too_large", t("error.fileTooLarge", { max: app.config.maxUploadMb }));
@@ -229,8 +240,50 @@ export async function storeAttachment(
   const filename = (file.filename || "file").replace(/[\\/\r\n]/g, "_").slice(0, 255);
   const row = app.db.insert(attachments).values({ id, pageId, filename, mimeType, size, createdBy: userId }).returning().get();
   app.extractor.wake();
+  if (insert) {
+    // Stored and shown, or neither: a failed insertion (or a lock set meanwhile) leaves no orphan to retry around.
+    try {
+      assertUnlockedId(app.db, pageId);
+      await appendToPage(app, pageId, userId, attachmentMarkdown(row));
+    } catch (error) {
+      app.db.delete(attachments).where(eq(attachments.id, id)).run();
+      await store.remove(id).catch(() => undefined);
+      throw error;
+    }
+  }
   return {
     attachment: { id: row.id, filename: row.filename, mimeType: row.mimeType, size: row.size, url: `/api/attachments/${row.id}` },
     sha256: hash.digest("hex"),
   };
+}
+
+/** The Markdown that shows an attachment: an image block for an image, a link for any other file. */
+export function attachmentMarkdown(file: { id: string; filename: string; mimeType: string }) {
+  // Plain text only: control and bidirectional characters go, Markdown syntax is escaped, and an empty name falls back.
+  const clean = file.filename.replace(/[\p{Cc}\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, "").trim();
+  const name = (clean || "file").replace(/[\\[\]()*_`<>!~|]/g, "\\$&");
+  return `${file.mimeType.startsWith("image/") ? "!" : ""}[${name}](/api/attachments/${file.id})`;
+}
+
+/** Adds Markdown to the end of a page's content, as a change made by `userId`. */
+export async function appendToPage(app: FastifyInstance, pageId: string, userId: string, markdown: string) {
+  await appendDocToPage(app, pageId, userId, parseMarkdown(markdown).content ?? []);
+}
+
+/** The one append path: content, history entry and page update, shared by the content route and uploads. */
+export async function appendDocToPage(app: FastifyInstance, pageId: string, userId: string, content: ProseMirrorNode[]) {
+  await appendContent(app.collab, app.db, pageId, content);
+  recordAgentVersion(app.db, pageId, readContent(app.collab, app.db, pageId), userId);
+  app.db.update(pages).set({ updatedAt: new Date(), updatedBy: userId }).where(eq(pages.id, pageId)).run();
+}
+
+/** A page's attachments, oldest first. */
+export function listAttachments(db: Db, pageId: string) {
+  return db
+    .select()
+    .from(attachments)
+    .where(eq(attachments.pageId, pageId))
+    .orderBy(attachments.createdAt)
+    .all()
+    .map((a) => ({ id: a.id, filename: a.filename, mimeType: a.mimeType, size: a.size, url: `/api/attachments/${a.id}`, createdAt: a.createdAt.toISOString() }));
 }
