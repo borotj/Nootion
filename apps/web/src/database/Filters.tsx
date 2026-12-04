@@ -38,7 +38,7 @@ import { appendNode, canAddRule, canNestAt, editableTree, removeNode, replaceNod
 import { PropertyIcon } from "./icons";
 import { formatDateString, parseNumberInput } from "./format";
 import { useUserDirectory } from "../lib/queries";
-import { useDatabase } from "./hooks";
+import { dbKey, useDatabase, viewMutationKey } from "./hooks";
 import { useOnline } from "../lib/api";
 import { pageTitle } from "../lib/tree";
 
@@ -495,15 +495,22 @@ function AdvancedFilterEditor({
   const [tree, setTree] = useState(stored);
   const [adopted, setAdopted] = useState<unknown[]>([config.filterGroup, config.filters, config.filterMode]);
   const [dirty, setDirty] = useState(false);
-  const busy = useIsMutating() + useIsFetching() > 0;
+  const busy = useIsMutating({ mutationKey: viewMutationKey(data.id) }) + useIsFetching({ queryKey: dbKey(data.id) }) > 0;
   const current = [config.filterGroup, config.filters, config.filterMode];
   if (!busy && (dirty || current.some((x, i) => x !== adopted[i]))) {
     setAdopted(current);
     setDirty(false);
-    setTree(stored);
+    // Keep the rows (and their pending state) when the stored tree is the one on screen.
+    if (JSON.stringify(stored) !== JSON.stringify(tree)) setTree(stored);
   }
+  // Saves read the latest tree, also from a delayed text save created by an earlier render.
+  const latest = useRef(tree);
+  useEffect(() => {
+    latest.current = tree;
+  }, [tree]);
   const save: SaveTree = (edit) => {
-    const next = pruneFilterGroup(edit(tree), () => true) ?? { mode: "and", children: [] };
+    const next = pruneFilterGroup(edit(latest.current), () => true) ?? { mode: "and", children: [] };
+    latest.current = next;
     setTree(next);
     setDirty(true);
     onChange(treePatch(next));
