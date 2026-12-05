@@ -36,10 +36,15 @@ export const workspaceRoutes: FastifyPluginAsync = async (app) => {
 
   const getWorkspace = (id: string) => db.select().from(workspaces).where(eq(workspaces.id, id)).get();
 
-  /** Deletes every page of the workspace, trash included, a few at a time. Returns how many went. */
-  const deletePagesInBatches = async (workspaceId: string) => {
+  /**
+   * Deletes every page of the workspace, trash included, a few at a time. Returns how many went.
+   * The user must still be an owner before each batch: losing the role meanwhile, or the space being deleted by
+   * someone else, stops the deletion where it is.
+   */
+  const deletePagesInBatches = async (userId: string, workspaceId: string) => {
     let deleted = 0;
     for (;;) {
+      requireWorkspaceRole(db, userId, workspaceId, ["owner"]);
       const batch = db.select({ id: pages.id }).from(pages).where(eq(pages.workspaceId, workspaceId)).limit(DELETE_BATCH);
       const removed = db.delete(pages).where(inArray(pages.id, batch)).run().changes;
       deleted += removed;
@@ -109,17 +114,16 @@ export const workspaceRoutes: FastifyPluginAsync = async (app) => {
     const user = requireUser(req);
     requireSharedOwner(user.id, req.params.id);
     const ws = getWorkspace(req.params.id)!;
-    await deletePagesInBatches(req.params.id);
-    db.delete(workspaces).where(eq(workspaces.id, req.params.id)).run();
-    audit(db, req, { action: "workspace.deleted", target: spaceTarget(ws) });
+    await deletePagesInBatches(user.id, req.params.id);
+    // Two requests may both get this far: only the one that removed the space records it.
+    if (db.delete(workspaces).where(eq(workspaces.id, req.params.id)).run().changes) audit(db, req, { action: "workspace.deleted", target: spaceTarget(ws) });
     return { ok: true };
   });
 
   // Deletes every page of the workspace, trash included, for good. The workspace and its members stay.
   app.delete<{ Params: { id: string } }>("/:id/content", async (req) => {
     const user = requireUser(req);
-    requireWorkspaceRole(db, user.id, req.params.id, ["owner"]);
-    const deleted = await deletePagesInBatches(req.params.id);
+    const deleted = await deletePagesInBatches(user.id, req.params.id);
     const ws = getWorkspace(req.params.id);
     if (ws) audit(db, req, { action: "workspace.emptied", target: spaceTarget(ws), details: { pages: deleted } });
     return { ok: true, deleted };
