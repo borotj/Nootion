@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { GroupSummary, PageDetail, PageSummary, UserDirectoryEntry, WorkspaceSummary } from "@nootion/shared";
 import { api } from "./api";
 import { useOfflineQueue, withQueuedPage, withQueuedPages } from "./offline";
@@ -15,6 +15,21 @@ export const keys = {
 
 export function useWorkspaces() {
   return useQuery({ queryKey: keys.workspaces, queryFn: async () => (await api<{ workspaces: WorkspaceSummary[] }>("/workspaces")).workspaces });
+}
+
+/**
+ * Takes a space out of the lists at once, while its deletion runs (a large space takes seconds).
+ * Returns what puts it back, should the deletion fail.
+ */
+export function hideWorkspace(qc: QueryClient, workspaceId: string) {
+  const previous = qc.getQueryData<WorkspaceSummary[]>(keys.workspaces);
+  void qc.cancelQueries({ queryKey: keys.workspaces });
+  qc.setQueryData<WorkspaceSummary[]>(keys.workspaces, (list) => list?.filter((w) => w.id !== workspaceId));
+  qc.removeQueries({ queryKey: keys.pages(workspaceId) });
+  return () => {
+    if (previous) qc.setQueryData(keys.workspaces, previous);
+    void qc.invalidateQueries({ queryKey: keys.workspaces });
+  };
 }
 
 export const fetchWorkspacePages = async (workspaceId: string) =>
