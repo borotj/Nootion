@@ -83,7 +83,10 @@ describe("deleting a large space", () => {
 
     const deletion = boris.delete(`/api/workspaces/${workspaceId}`);
     // Once the first batches are gone, the role changes, as another request would do.
-    while (countPages(workspaceId) === 500) await new Promise((resolve) => setImmediate(resolve));
+    for (let turn = 0; countPages(workspaceId) === 500; turn++) {
+      expect(turn).toBeLessThan(10_000);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
     app.db
       .update(workspaceMembers)
       .set({ role: "editor" })
@@ -92,9 +95,13 @@ describe("deleting a large space", () => {
     const res = await deletion;
 
     expect(res.statusCode).toBe(404);
-    expect(countPages(workspaceId)).toBeGreaterThan(0);
+    const left = countPages(workspaceId);
+    expect(left).toBeGreaterThan(0);
     expect(app.db.select().from(workspaces).where(eq(workspaces.id, workspaceId)).get()).toBeDefined();
     expect(app.db.select().from(auditEvents).where(eq(auditEvents.action, "workspace.deleted")).all()).toEqual([]);
+    // The pages already gone are on record.
+    const emptied = app.db.select().from(auditEvents).where(eq(auditEvents.action, "workspace.emptied")).all();
+    expect(emptied.map((entry) => entry.details)).toEqual([{ pages: 500 - left }]);
   });
 
   it("records one deletion when two requests delete the same space", async () => {
@@ -106,7 +113,7 @@ describe("deleting a large space", () => {
       (res) => res.statusCode,
     );
 
-    expect(statuses).toContain(200);
+    expect(statuses.sort()).toEqual([200, 404]);
     expect(countPages(workspaceId)).toBe(0);
     expect(app.db.select().from(workspaces).where(eq(workspaces.id, workspaceId)).get()).toBeUndefined();
     const entries = app.db
