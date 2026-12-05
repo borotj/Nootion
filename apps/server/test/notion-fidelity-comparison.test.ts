@@ -9,6 +9,16 @@ import { serverGraphSignature } from "./lockfile-graph.js";
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const baseline = "ee192501bc35b552d07fff756bcb9bdf530d3135";
 const git = (args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 });
+/** Owner-approved security patch releases outside the import code paths; both sides of the comparison run them.
+ * Exact baseline lockfile text and its replacement: any other dependency difference still fails. */
+const reviewedSecurityUpdates: [string, string][] = [
+  ["cross-spawn@7.1.0:", "cross-spawn@7.1.2:"], ["cross-spawn: 7.1.0\n", "cross-spawn: 7.1.2\n"],
+  ["sha512-/PHUIV1x/hZLpJN8KmyV2aYkT8pll4RjQ59TmhwkL/9B4HdOtlBQ2pos6iB2cfVRzpGHk3HXlRa8sdVYrPjIYw==",
+    "sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg=="],
+  ["minimatch@11.0.9:", "minimatch@11.0.10:"], ["minimatch: 11.0.9\n", "minimatch: 11.0.10\n"],
+  ["sha512-KCFkfyjqerNlSstjlhIGNXIKZGA/6O4V4RlhZ+Dsr621SPPw0mzlypE9D9ZOoPiVefHID+j7/XuMMlqfD/F60Q==",
+    "sha512-L3/cjhQ5E6lft0VCp/2mO3Ic74RnutKy3rz7iGwp/6w1hKcO262g2rbfacFyw6eBig5OdI0nu5PpuA0/WQs9Tw=="],
+];
 const hasBaseline = spawnSync("git", ["cat-file", "-e", baseline + "^{commit}"], { cwd: root }).status === 0;
 
 // CI checks out the full history. Source archives and shallow developer clones may run all
@@ -21,8 +31,9 @@ it.skipIf(!hasBaseline && process.env.CI !== "true")("compares the original impo
     // manifests, and the same packages reachable from them in the lockfile. Other workspaces may change freely.
     const manifests = ["apps/server/package.json", "packages/shared/package.json"];
     expect(git(["diff", "--name-only", baseline, "HEAD", "--", ...manifests]).trim()).toBe("");
-    const graph = (rev: string) => serverGraphSignature(git(["show", rev + ":pnpm-lock.yaml"]), ["apps/server", "packages/shared"]);
-    expect(graph("HEAD") === graph(baseline), "The packages reachable from the server and shared workspaces differ from the baseline").toBe(true);
+    const graph = (lockfile: string) => serverGraphSignature(lockfile, ["apps/server", "packages/shared"]);
+    const reviewed = reviewedSecurityUpdates.reduce((lock, [from, to]) => lock.split(from).join(to), git(["show", baseline + ":pnpm-lock.yaml"]));
+    expect(graph(git(["show", "HEAD:pnpm-lock.yaml"])) === graph(reviewed), "The packages reachable from the server and shared workspaces differ from the baseline").toBe(true);
     const archive = path.join(dir, "source.tar");
     git(["archive", "--format=tar", "--output=" + archive, baseline, "apps/server", "packages/shared", "tsconfig.base.json", "package.json"]);
     execFileSync("tar", ["-xf", archive, "-C", dir]);
