@@ -137,6 +137,84 @@ describe("Notion saved view conversion", () => {
     ] } });
   });
 
+  describe("text and relation predicates", () => {
+    const local: DatabaseProperty[] = [
+      { id: "t-title", name: "Name", type: "title", config: {}, position: 0 },
+      { id: "t-note", name: "Note", type: "text", config: {}, position: 1 },
+      { id: "t-score", name: "Score", type: "number", config: {}, position: 2 },
+      { id: "t-group", name: "Group", type: "relation", config: { databaseId: "groups" }, position: 3 },
+      { id: "t-link", name: "Link", type: "url", config: {}, position: 4 },
+    ];
+    const source = [
+      { id: "title", name: "Name", type: "title" }, { id: "note", name: "Note", type: "rich_text" },
+      { id: "score", name: "Score", type: "number" }, { id: "group", name: "Group", type: "relation" },
+      { id: "link", name: "Link", type: "url" },
+    ];
+    const textCtx: ViewConversionContext = { properties: source.map((s, i) => ({ source: s, local: local[i]! })) };
+    // Synthetic rows; expected names are what the source returned for the same rows and filters.
+    const rows: [string, string | null, number, string[]][] = [
+      ["Alpha case", "Résumé du projet", 1, ["g1"]], ["ALPHA upper", "resume sans accent", 2, []],
+      ["alphabet soup", "  padded note  ", 3, ["g2"]], ["Beta only", null, 4, []], ["Gamma Alpha", "RÉSUMÉ majuscule", 5, ["g1"]],
+      ["Ålpha accent", "café", 6, []], ["Delta", "cafe", 7, []], ["Edge oe", "Søren and Œuvre", 8, []],
+      ["Edge sz", "Straße", 9, []], ["Edge spaces", "two  spaces", 10, []],
+    ];
+    const native: ViewContext = { properties: local, people: {}, related: {}, rollupTargets: {}, rows: rows.map(([title, note, score, group]) => ({
+      id: title, title, icon: null, cover: null, coverPosition: 0, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", createdBy: null,
+      values: { ...(note === null ? {} : { "t-note": note }), "t-score": score, ...(group.length ? { "t-group": group } : {}) },
+    })) };
+    const run = (filter: unknown) => {
+      const v = convertNotionView({ ...viewFixture.views[0], filter, sorts: [], configuration: null }, textCtx);
+      expect(v).toMatchObject({ outcome: "converted", issues: [] });
+      if (v.outcome === "omitted") throw new Error("View was omitted");
+      return applyView(native, v.config).map(r => r.title).sort();
+    };
+    const sorted = (names: string[]) => [...names].sort();
+
+    it("matches the source result for each text operator, including case, diacritics and empty cells", () => {
+      expect(run({ property: "title", title: { contains: "alpha" } })).toEqual(sorted(["Alpha case", "ALPHA upper", "alphabet soup", "Gamma Alpha", "Ålpha accent"]));
+      expect(run({ property: "note", rich_text: { contains: "resume" } })).toEqual(sorted(["Alpha case", "ALPHA upper", "Gamma Alpha"]));
+      expect(run({ property: "title", title: { starts_with: "ALP" } })).toEqual(sorted(["Alpha case", "ALPHA upper", "alphabet soup", "Ålpha accent"]));
+      expect(run({ property: "note", rich_text: { ends_with: "note" } })).toEqual(["alphabet soup"]);
+      expect(run({ property: "note", rich_text: { equals: "CAFE" } })).toEqual(sorted(["Delta", "Ålpha accent"]));
+      expect(run({ property: "note", rich_text: { does_not_contain: "A" } })).toEqual(sorted(["Alpha case", "Beta only"]));
+      expect(run({ and: [{ property: "note", rich_text: { does_not_equal: "resume sans accent" } }, { property: "title", title: { does_not_equal: "Delta" } }] }))
+        .toEqual(sorted(rows.map(r => r[0]).filter(n => n !== "ALPHA upper" && n !== "Delta")));
+      expect(run({ or: ["soren", "oeuvre", "strasse", "two spaces"].map(contains => ({ property: "note", rich_text: { contains } })) })).toEqual([]);
+      expect(run({ or: ["SØREN", "ŒUVRE", "STRAẞE"].map(contains => ({ property: "note", rich_text: { contains } })) })).toEqual(sorted(["Edge oe", "Edge sz"]));
+    });
+
+    it("converts relation presence and nested text, relation and number groups", () => {
+      expect(run({ property: "group", relation: { is_not_empty: true } })).toEqual(sorted(["Alpha case", "alphabet soup", "Gamma Alpha"]));
+      expect(run({ property: "group", relation: { is_empty: true } })).toHaveLength(7);
+      expect(run({ and: [
+        { or: [{ property: "title", title: { contains: "alpha" } }, { property: "group", relation: { is_not_empty: true } }] },
+        { property: "score", number: { greater_than: 1 } },
+        { property: "note", rich_text: { is_not_empty: true } },
+      ] })).toEqual(sorted(["ALPHA upper", "alphabet soup", "Gamma Alpha", "Ålpha accent"]));
+    });
+
+    it("still omits unverified text operands and relation conditions as a whole", () => {
+      const noRelationTarget: ViewConversionContext = { properties: textCtx.properties.map(p => p.local.id === "t-group"
+        ? { ...p, local: { ...p.local, config: {} } } : p) };
+      for (const [filter, context] of [
+        [{ property: "title", title: { contains: " alpha" } }, textCtx],
+        [{ property: "title", title: { contains: "" } }, textCtx],
+        [{ property: "title", title: { contains: "x".repeat(501) } }, textCtx],
+        [{ property: "link", url: { contains: "example.org" } }, textCtx],
+        [{ property: "group", relation: { is_not_empty: false } }, textCtx],
+        [{ property: "group", relation: { is_not_empty: true } }, noRelationTarget],
+        [{ and: [{ property: "title", title: { contains: "alpha" } }, { property: "group", relation: { contains: "private-id" } }] }, textCtx],
+      ] as const) {
+        const v = convertNotionView({ ...viewFixture.views[0], filter, sorts: [], configuration: null }, context);
+        expect(v).toMatchObject({ outcome: "degraded", issues: [{ path: "filter", reason: "unsupported_filter_expression", mayShowMoreRows: true }] });
+        if (v.outcome === "omitted") throw new Error("View was omitted");
+        expect(v.config.filters).toBeUndefined();
+        expect(v.config.filterGroup).toBeUndefined();
+        expect(JSON.stringify(v)).not.toMatch(/private-id|example\.org/);
+      }
+    });
+  });
+
   it("converts file presence filters, in either direction, and rejects any other file operand", () => {
     for (const [op, local] of [["is_not_empty", "is_not_empty"], ["is_empty", "is_empty"]] as const) {
       const v = convertNotionView({ ...viewFixture.views[0], filter: { and: [{ property: "files", files: { [op]: true } }] } }, ctx);

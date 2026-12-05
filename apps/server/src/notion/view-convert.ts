@@ -83,6 +83,12 @@ const dateOps: Record<string, FilterOperator> = {
   equals: "is", before: "before", after: "after", on_or_before: "on_or_before", on_or_after: "on_or_after",
 };
 const optionOps: Record<string, FilterOperator> = { equals: "is", does_not_equal: "is_not" };
+/** Observed in source views: case and diacritics are ignored, other letters are not folded, inner spaces are kept,
+ * outer cell spaces are ignored and empty cells match the negative operators. The native text matcher does the same. */
+const textOps: Record<string, FilterOperator> = {
+  equals: "is", does_not_equal: "is_not", contains: "contains", does_not_contain: "not_contains",
+  starts_with: "starts_with", ends_with: "ends_with",
+};
 
 function predicate(raw: unknown, ctx: ViewConversionContext): ViewFilter | undefined {
   const f = object(raw);
@@ -115,13 +121,17 @@ function predicate(raw: unknown, ctx: ViewConversionContext): ViewFilter | undef
     if (kind === "multi_select") return op === "contains" ? make("contains", id) : op === "does_not_contain" ? make("not_contains", id) : undefined;
     return Object.hasOwn(optionOps, op) ? make(optionOps[op]!, id) : undefined;
   }
+  // Like files, references that could not be imported are dropped and reported per row.
+  if (kind === "relation" && type === "relation" && p.local.config.databaseId && (op === "is_empty" || op === "is_not_empty") && value === true) return make(op);
   if (kind === "relation" && type === "relation" && p.local.config.databaseId && text(value)) {
     if (op !== "contains" && op !== "does_not_contain") return undefined;
     const rowId = ctx.relationRowId?.(p.local, value);
     return isRelationIdentityValue(rowId) ? make(op === "contains" ? "contains_id" : "not_contains_id", rowId) : undefined;
   }
   if ((textTypes.includes(type) || type === "date") && (op === "is_empty" || op === "is_not_empty") && value === true) return make(op);
-  // Timestamp/time-zone, relative periods and text collation are not assumed equivalent.
+  // Only title and text were checked against the source. Native matching trims the operand, so an operand with outer spaces is not assumed equivalent.
+  if ((kind === "title" || kind === "rich_text") && Object.hasOwn(textOps, op) && text(value) && value.length <= 500 && value.trim() === value) return make(textOps[op]!, value);
+  // Timestamp/time-zone and relative periods are not assumed equivalent.
   if (kind === "date" && type === "date" && typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && Object.hasOwn(dateOps, op)) {
     const d = new Date(value);
     if (Number.isFinite(d.getTime()) && d.toISOString().slice(0, 10) === value) return make(dateOps[op]!, value);
