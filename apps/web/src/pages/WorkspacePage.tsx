@@ -68,12 +68,13 @@ export function WorkspacePage() {
     mutationFn: () => api(`/workspaces/${id}`, { method: "DELETE" }),
     // The space leaves the lists and the screen without waiting for the deletion; it comes back if that fails.
     onMutate: () => {
-      const restore = hideWorkspace(qc, id);
+      const done = hideWorkspace(qc, id);
       navigate("/");
-      return restore;
+      return done;
     },
-    onError: (error, _input, restore) => {
-      restore?.();
+    onSuccess: (_result, _input, done) => done(false),
+    onError: (error, _input, done) => {
+      done?.(true);
       alert(error.message);
     },
     onSettled: () => refreshAll(),
