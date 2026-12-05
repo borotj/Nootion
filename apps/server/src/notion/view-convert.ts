@@ -16,6 +16,8 @@ export interface ViewConversionContext {
   /** Include unmapped source properties: an unavailable ID must not resolve to another property's name. */
   sourceProperties?: readonly Pick<ViewPropertyBinding["source"], "id" | "name">[];
   relationRowId?: (property: DatabaseProperty, sourceRowId: string) => string | null;
+  /** Some source row titles exceed the native title limit and were shortened: title text predicates are then not equivalent. */
+  titlesTruncated?: boolean;
 }
 
 /** Bounded, sanitized source evidence for an omitted expression. This is import provenance,
@@ -90,6 +92,14 @@ const textOps: Record<string, FilterOperator> = {
   starts_with: "starts_with", ends_with: "ends_with",
 };
 
+/** Folded as the native matcher folds it. Refuse operands whose folding was not checked against the source
+ * (Hangul decomposes into letters, Greek sigma lowers by position) or that folding would empty or trim. */
+function textOperand(value: unknown): value is string {
+  if (!text(value) || value.length > 500 || /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af\u03a3\u03c2\u03c3]/.test(value)) return false;
+  const folded = value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  return folded.length > 0 && folded.trim() === folded;
+}
+
 function predicate(raw: unknown, ctx: ViewConversionContext): ViewFilter | undefined {
   const f = object(raw);
   if (!f || Object.keys(f).length !== 2) return undefined;
@@ -129,8 +139,8 @@ function predicate(raw: unknown, ctx: ViewConversionContext): ViewFilter | undef
     return isRelationIdentityValue(rowId) ? make(op === "contains" ? "contains_id" : "not_contains_id", rowId) : undefined;
   }
   if ((textTypes.includes(type) || type === "date") && (op === "is_empty" || op === "is_not_empty") && value === true) return make(op);
-  // Only title and text were checked against the source. Native matching trims the operand, so an operand with outer spaces is not assumed equivalent.
-  if ((kind === "title" || kind === "rich_text") && Object.hasOwn(textOps, op) && text(value) && value.length <= 500 && value.trim() === value) return make(textOps[op]!, value);
+  // Only title and text were checked against the source.
+  if ((kind === "rich_text" || (kind === "title" && !ctx.titlesTruncated)) && Object.hasOwn(textOps, op) && textOperand(value)) return make(textOps[op]!, value);
   // Timestamp/time-zone and relative periods are not assumed equivalent.
   if (kind === "date" && type === "date" && typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && Object.hasOwn(dateOps, op)) {
     const d = new Date(value);

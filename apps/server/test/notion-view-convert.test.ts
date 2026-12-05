@@ -193,6 +193,12 @@ describe("Notion saved view conversion", () => {
       ] })).toEqual(sorted(["ALPHA upper", "alphabet soup", "Gamma Alpha", "Ålpha accent"]));
     });
 
+    it("keeps text predicates when only titles were shortened on import", () => {
+      const v = convertNotionView({ ...viewFixture.views[0], filter: { property: "note", rich_text: { contains: "resume" } }, sorts: [], configuration: null },
+        { ...textCtx, titlesTruncated: true });
+      expect(v).toMatchObject({ outcome: "converted", config: { filters: [{ propertyId: "t-note", operator: "contains", value: "resume" }] } });
+    });
+
     it("still omits unverified text operands and relation conditions as a whole", () => {
       const noRelationTarget: ViewConversionContext = { properties: textCtx.properties.map(p => p.local.id === "t-group"
         ? { ...p, local: { ...p.local, config: {} } } : p) };
@@ -201,6 +207,11 @@ describe("Notion saved view conversion", () => {
         [{ property: "title", title: { contains: "" } }, textCtx],
         [{ property: "title", title: { contains: "x".repeat(501) } }, textCtx],
         [{ property: "link", url: { contains: "example.org" } }, textCtx],
+        [{ property: "note", rich_text: { contains: "\u0301" } }, textCtx],
+        [{ property: "note", rich_text: { contains: "a \u0301" } }, textCtx],
+        [{ property: "note", rich_text: { contains: "하" } }, textCtx],
+        [{ property: "note", rich_text: { contains: "ΟΔΟΣ" } }, textCtx],
+        [{ property: "title", title: { contains: "alpha" } }, { ...textCtx, titlesTruncated: true }],
         [{ property: "group", relation: { is_not_empty: false } }, textCtx],
         [{ property: "group", relation: { is_not_empty: true } }, noRelationTarget],
         [{ and: [{ property: "title", title: { contains: "alpha" } }, { property: "group", relation: { contains: "private-id" } }] }, textCtx],

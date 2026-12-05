@@ -862,7 +862,9 @@ export async function runNotionImport(o: ImportOptions): Promise<void> {
     if (item?.kind !== "database") return { properties: [] };
     const local = listProperties(db, owner.id);
     const links = existingColumns(owner.id);
+    const rows = rowsByDb.get(normId(item.database.id));
     return {
+      titlesTruncated: !rows || rows.some(row => pageTitle(row).length > 500),
       sourceProperties: Object.values(item.database.properties),
       properties: Object.values(item.database.properties).flatMap(source => {
         const mapping = links.get(source.id);
