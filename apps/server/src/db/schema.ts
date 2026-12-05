@@ -117,24 +117,28 @@ export const sessions = sqliteTable(
   (t) => [index("sessions_user_idx").on(t.userId)],
 );
 
-export const invitations = sqliteTable("invitations", {
-  id: text("id").primaryKey(),
-  tokenHash: text("token_hash").notNull().unique(),
-  email: text("email"),
-  role: text("role", { enum: ["admin", "member", "guest"] })
-    .notNull()
-    .default("member"),
-  createdBy: text("created_by")
-    .notNull()
-    .references(() => users.id, { onDelete: "cascade" }),
-  // A guest's invitation: the page shared with them, and how, once their account exists.
-  pageId: text("page_id").references((): AnySQLiteColumn => pages.id, { onDelete: "cascade" }),
-  pageRole: text("page_role", { enum: ["viewer", "commenter", "editor"] }),
-  expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
-  usedAt: integer("used_at", { mode: "timestamp_ms" }),
-  usedBy: text("used_by").references(() => users.id, { onDelete: "set null" }),
-  createdAt: createdAt(),
-});
+export const invitations = sqliteTable(
+  "invitations",
+  {
+    id: text("id").primaryKey(),
+    tokenHash: text("token_hash").notNull().unique(),
+    email: text("email"),
+    role: text("role", { enum: ["admin", "member", "guest"] })
+      .notNull()
+      .default("member"),
+    createdBy: text("created_by")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    // A guest's invitation: the page shared with them, and how, once their account exists.
+    pageId: text("page_id").references((): AnySQLiteColumn => pages.id, { onDelete: "cascade" }),
+    pageRole: text("page_role", { enum: ["viewer", "commenter", "editor"] }),
+    expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+    usedAt: integer("used_at", { mode: "timestamp_ms" }),
+    usedBy: text("used_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("invitations_page_idx").on(t.pageId)],
+);
 
 export const workspaces = sqliteTable("workspaces", {
   id: text("id").primaryKey(),
@@ -233,7 +237,7 @@ export const favorites = sqliteTable(
     position: integer("position").notNull(),
     createdAt: createdAt(),
   },
-  (t) => [primaryKey({ columns: [t.userId, t.pageId] })],
+  (t) => [primaryKey({ columns: [t.userId, t.pageId] }), index("favorites_page_idx").on(t.pageId)],
 );
 
 export const pagePermissions = sqliteTable(
@@ -385,7 +389,7 @@ export const uploadTickets = sqliteTable(
     insertIntoPage: integer("insert_into_page", { mode: "boolean" }).notNull().default(false),
     createdAt: createdAt(),
   },
-  (t) => [index("upload_tickets_user_idx").on(t.userId)],
+  (t) => [index("upload_tickets_user_idx").on(t.userId), index("upload_tickets_page_idx").on(t.pageId)],
 );
 
 export const databaseProperties = sqliteTable(
@@ -539,7 +543,7 @@ export const calendarFeeds = sqliteTable(
     blockId: text("block_id").notNull(),
     createdAt: createdAt(),
   },
-  (t) => [uniqueIndex("calendar_feeds_block_unique").on(t.userId, t.pageId, t.blockId)],
+  (t) => [uniqueIndex("calendar_feeds_block_unique").on(t.userId, t.pageId, t.blockId), index("calendar_feeds_page_idx").on(t.pageId)],
 );
 
 /** Last time each user opened each page, for "Recently visited". */
@@ -554,7 +558,7 @@ export const pageVisits = sqliteTable(
       .references(() => pages.id, { onDelete: "cascade" }),
     visitedAt: integer("visited_at", { mode: "timestamp_ms" }).notNull(),
   },
-  (t) => [primaryKey({ columns: [t.userId, t.pageId] }), index("page_visits_recent_idx").on(t.userId, t.visitedAt)],
+  (t) => [primaryKey({ columns: [t.userId, t.pageId] }), index("page_visits_recent_idx").on(t.userId, t.visitedAt), index("page_visits_page_idx").on(t.pageId)],
 );
 
 /** Versions of a page's content kept over time, for its history. */
@@ -770,7 +774,11 @@ export const commentNotifications = sqliteTable(
     readAt: integer("read_at", { mode: "timestamp_ms" }),
     createdAt: createdAt(),
   },
-  (t) => [index("comment_notifications_user_idx").on(t.userId, t.createdAt), uniqueIndex("comment_notifications_unique").on(t.userId, t.commentId)],
+  (t) => [
+    index("comment_notifications_user_idx").on(t.userId, t.createdAt),
+    uniqueIndex("comment_notifications_unique").on(t.userId, t.commentId),
+    index("comment_notifications_comment_idx").on(t.commentId),
+  ],
 );
 
 /** "When this happens to a row of the database, run these steps" (see automations.ts). */

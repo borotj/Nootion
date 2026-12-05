@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
-import { eq } from "drizzle-orm";
-import { pages } from "../src/db/schema.js";
+import { and, eq } from "drizzle-orm";
+import { auditEvents, pages, workspaceMembers, workspaces } from "../src/db/schema.js";
 import { Client, makeApp, setupAdmin } from "./helpers.js";
 
 let app: FastifyInstance;
@@ -73,5 +73,54 @@ describe("deleting a large space", () => {
     expect(res.statusCode).toBe(200);
     expect(res.json().deleted).toBe(40);
     expect(countPages(workspaceId)).toBe(0);
+  });
+
+  it("stops when the owner loses the role while the pages are deleted", async () => {
+    const created = await boris.post("/api/workspaces", { name: "Synthetic space" });
+    const workspaceId = created.json().workspace.id as string;
+    const borisId = await boris.id();
+    seedPages(workspaceId, borisId, 500);
+
+    const deletion = boris.delete(`/api/workspaces/${workspaceId}`);
+    // Once the first batches are gone, the role changes, as another request would do.
+    for (let turn = 0; countPages(workspaceId) === 500; turn++) {
+      expect(turn).toBeLessThan(10_000);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    app.db
+      .update(workspaceMembers)
+      .set({ role: "editor" })
+      .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, borisId)))
+      .run();
+    const res = await deletion;
+
+    expect(res.statusCode).toBe(404);
+    const left = countPages(workspaceId);
+    expect(left).toBeGreaterThan(0);
+    expect(app.db.select().from(workspaces).where(eq(workspaces.id, workspaceId)).get()).toBeDefined();
+    expect(app.db.select().from(auditEvents).where(eq(auditEvents.action, "workspace.deleted")).all()).toEqual([]);
+    // The pages already gone are on record.
+    const emptied = app.db.select().from(auditEvents).where(eq(auditEvents.action, "workspace.emptied")).all();
+    expect(emptied.map((entry) => entry.details)).toEqual([{ pages: 500 - left }]);
+  });
+
+  it("records one deletion when two requests delete the same space", async () => {
+    const created = await boris.post("/api/workspaces", { name: "Synthetic space" });
+    const workspaceId = created.json().workspace.id as string;
+    seedPages(workspaceId, await boris.id(), 200);
+
+    const statuses = (await Promise.all([boris.delete(`/api/workspaces/${workspaceId}`), boris.delete(`/api/workspaces/${workspaceId}`)])).map(
+      (res) => res.statusCode,
+    );
+
+    expect(statuses.sort()).toEqual([200, 404]);
+    expect(countPages(workspaceId)).toBe(0);
+    expect(app.db.select().from(workspaces).where(eq(workspaces.id, workspaceId)).get()).toBeUndefined();
+    const entries = app.db
+      .select()
+      .from(auditEvents)
+      .where(and(eq(auditEvents.action, "workspace.deleted"), eq(auditEvents.targetId, workspaceId)))
+      .all();
+    expect(entries).toHaveLength(1);
   });
 });
