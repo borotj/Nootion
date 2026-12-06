@@ -53,9 +53,14 @@ export function NotionImport() {
       setNewToken(false);
       setRefresh(false);
       // The new job shows at once, in place of the last one.
-      qc.setQueryData<NotionImportStatus>(["notion-import", workspaceId], (old) => ({ connected: true, lastImportAt: old?.lastImportAt ?? null, job }));
+      qc.setQueryData<NotionImportStatus>(["notion-import", workspaceId], (old) => ({ connected: true, lastImportAt: old?.lastImportAt ?? null, job, releasable: old?.releasable ?? null }));
       return qc.invalidateQueries({ queryKey: ["notion-import", workspaceId] });
     },
+  });
+  const release = useMutation({
+    mutationFn: (expected: number) =>
+      api<{ released: number }>(`/import/notion/release`, { method: "POST", body: { workspaceId, expected } }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["notion-import", workspaceId] }),
   });
   const forget = useMutation({
     mutationFn: () => api(`/import/notion/connection?workspaceId=${workspaceId}`, { method: "DELETE" }),
@@ -64,6 +69,7 @@ export function NotionImport() {
 
   if (workspaces.isLoading) return null;
   const askToken = !status.data?.connected || newToken;
+  const releasable = status.data?.releasable ?? 0;
 
   return (
     <div id="notion" className="space-y-6 rounded-lg border border-neutral-200 p-4 dark:border-neutral-800">
@@ -78,7 +84,7 @@ export function NotionImport() {
         <>
           <label className="block text-sm">
             <span className="mb-1 block font-medium">{t("notion.space")}</span>
-            <Select value={workspaceId} onChange={(e) => setChosen(e.target.value)} disabled={running}>
+            <Select value={workspaceId} onChange={(e) => { setChosen(e.target.value); release.reset(); }} disabled={running}>
               {editable.map((w) => (
                 <option key={w.id} value={w.id}>
                   {workspaceName(w)}
@@ -175,6 +181,25 @@ export function NotionImport() {
             )}
             <ErrorText error={start.error ?? forget.error ?? status.error} />
           </section>
+
+          {(releasable > 0 || release.isSuccess) && (
+            <section className="space-y-2 text-sm">
+              {releasable > 0 && (
+                <>
+                  <p className="text-neutral-600 dark:text-neutral-400">{t("notion.releaseHelp", { count: releasable })}</p>
+                  <Button
+                    variant="ghost"
+                    disabled={running || release.isPending}
+                    onClick={() => confirm(t("notion.confirmRelease", { count: releasable })) && release.mutate(releasable)}
+                  >
+                    {t("notion.release")}
+                  </Button>
+                </>
+              )}
+              {release.data && <p className="text-neutral-500">{t("notion.released", { count: release.data.released })}</p>}
+              <ErrorText error={release.error} />
+            </section>
+          )}
 
           {job && !start.isPending && <JobView job={job} />}
 
