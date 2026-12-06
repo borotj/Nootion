@@ -121,13 +121,13 @@ async function convertBlocks(blocks: BlockTree[], ctx: ConvertContext): Promise<
 const LISTS = new Set(["bulletList", "orderedList", "taskList"]);
 
 /** Toggle block: its summary holds plain text only (links to pages keep their title). */
-function toggle(summary: ProseMirrorNode[], content: ProseMirrorNode[], level?: number): ProseMirrorNode {
+function toggle(summary: ProseMirrorNode[], content: ProseMirrorNode[], level?: number, color: { color?: string } = {}): ProseMirrorNode {
   const texts = summary.flatMap((n): ProseMirrorNode[] =>
     n.type === "text" ? [n] : n.attrs?.title ? [{ type: "text", text: String(n.attrs.title), ...(n.marks ? { marks: n.marks } : {}) }] : [],
   );
   return {
     type: "details",
-    ...(level ? { attrs: { level } } : {}),
+    ...(level || color.color ? { attrs: { ...(level ? { level } : {}), ...color } } : {}),
     content: [
       { type: "detailsSummary", ...(texts.length ? { content: texts } : {}) },
       { type: "detailsContent", content: content.length ? content : [paragraph()] },
@@ -135,8 +135,15 @@ function toggle(summary: ProseMirrorNode[], content: ProseMirrorNode[], level?: 
   };
 }
 
+/** A block's color ("blue", "blue_background") as Nootion's ("blue", "blue-bg"), as attributes; none for the default. */
+function blockColor(color: string | undefined): { color: string } | Record<string, never> {
+  const m = /^([a-z]+?)(_background)?$/.exec(color ?? "");
+  return m && (OPTION_COLORS as readonly string[]).includes(m[1]!) ? { color: m[2] ? `${m[1]}-bg` : m[1]! } : {};
+}
+
 async function convertBlock(block: BlockTree, ctx: ConvertContext): Promise<ProseMirrorNode[]> {
   const data = (block[block.type] ?? {}) as { rich_text?: RichText[]; color?: string; [key: string]: unknown };
+  const color = blockColor(data.color);
   const inline = () => richText(data.rich_text, ctx);
   const note = (what: string, info?: string) => ctx.note(what, { blockId: block.id, ...(info ? { info } : {}) });
   const children = () => convertBlocks(block.children ?? [], ctx);
@@ -145,29 +152,29 @@ async function convertBlock(block: BlockTree, ctx: ConvertContext): Promise<Pros
     case "paragraph": {
       const nested = await children();
       // Indented paragraphs: Nootion has no indentation, the children follow the paragraph.
-      return [paragraph(inline()), ...nested];
+      return [{ ...paragraph(inline()), ...(color.color ? { attrs: color } : {}) }, ...nested];
     }
     case "heading_1":
     case "heading_2":
     case "heading_3": {
       const level = Number(block.type.slice(-1));
-      const heading: ProseMirrorNode = { type: "heading", attrs: { level }, ...(inline().length ? { content: inline() } : {}) };
-      if (data.is_toggleable) return [toggle(inline(), await children(), level)];
+      const heading: ProseMirrorNode = { type: "heading", attrs: { level, ...color }, ...(inline().length ? { content: inline() } : {}) };
+      if (data.is_toggleable) return [toggle(inline(), await children(), level, color)];
       return [heading, ...(await children())];
     }
     case "bulleted_list_item":
     case "numbered_list_item": {
-      const item: ProseMirrorNode = { type: "listItem", content: [paragraph(inline()), ...(await children())] };
+      const item: ProseMirrorNode = { type: "listItem", ...(color.color ? { attrs: color } : {}), content: [paragraph(inline()), ...(await children())] };
       return [{ type: block.type === "bulleted_list_item" ? "bulletList" : "orderedList", content: [item] }];
     }
     case "to_do": {
-      const item: ProseMirrorNode = { type: "taskItem", attrs: { checked: !!data.checked }, content: [paragraph(inline()), ...(await children())] };
+      const item: ProseMirrorNode = { type: "taskItem", attrs: { checked: !!data.checked, ...color }, content: [paragraph(inline()), ...(await children())] };
       return [{ type: "taskList", content: [item] }];
     }
     case "toggle":
-      return [toggle(inline(), await children())];
+      return [toggle(inline(), await children(), undefined, color)];
     case "quote": {
-      return [{ type: "blockquote", content: [paragraph(inline()), ...(await children())] }];
+      return [{ type: "blockquote", ...(color.color ? { attrs: color } : {}), content: [paragraph(inline()), ...(await children())] }];
     }
     case "callout": {
       const icon = data.icon as { type: string; emoji?: string } | null | undefined;
@@ -177,7 +184,7 @@ async function convertBlock(block: BlockTree, ctx: ConvertContext): Promise<Pros
       const own = inline();
       const nested = await children();
       const content = own.length || !nested.length ? [paragraph(own), ...nested] : nested;
-      return [{ type: "callout", attrs: { emoji }, content }];
+      return [{ type: "callout", attrs: { emoji, ...color }, content }];
     }
     case "code": {
       const code = plainText(data.rich_text);
