@@ -58,7 +58,8 @@ it("adds the indexes to an existing database and keeps its rows", () => {
     fs.cpSync(migrations, previous, { recursive: true });
     const journalPath = path.join(previous, "meta", "_journal.json");
     const journal = JSON.parse(fs.readFileSync(journalPath, "utf8"));
-    journal.entries = journal.entries.filter((entry: { tag: string }) => entry.tag !== "0057_cascade_indexes");
+    // Drizzle skips an entry older than the newest one applied: the previous set ends just before 0057.
+    journal.entries = journal.entries.slice(0, journal.entries.findIndex((entry: { tag: string }) => entry.tag === "0057_cascade_indexes"));
     fs.writeFileSync(journalPath, JSON.stringify(journal));
     sqlite.pragma("foreign_keys = ON");
     const db = drizzle(sqlite);

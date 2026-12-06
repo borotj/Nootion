@@ -13,6 +13,8 @@ import websocket from "@fastify/websocket";
 import { createCollab, registerCollabRoute, type Collab } from "./collab.js";
 import { syncMentions } from "./mentions.js";
 import { attachmentRoutes } from "./routes/attachments.js";
+import { coverRoutes } from "./routes/covers.js";
+import { createCoverSearch, type CoverEndpoints, type CoverSearch } from "./covers.js";
 import { databaseRoutes } from "./routes/databases.js";
 import { cleanOrphanFiles } from "./attachments.js";
 import { configureFileStore, fileStore } from "./files.js";
@@ -104,6 +106,7 @@ declare module "fastify" {
     sso: Sso;
     updates: Updates;
     liveEvents: LiveEvents;
+    coverSearch: CoverSearch;
   }
   interface FastifyRequest {
     user: UserRow | null;
@@ -154,7 +157,16 @@ function rateLimiter(perMinute: number) {
   };
 }
 
-export async function buildApp(opts: { db: Db; config: Config; logger?: boolean; pushSender?: PushSender; mailSender?: MailSender; bulkLifecycle?: BulkLifecycle | null }): Promise<FastifyInstance> {
+export async function buildApp(opts: {
+  db: Db;
+  config: Config;
+  logger?: boolean;
+  pushSender?: PushSender;
+  mailSender?: MailSender;
+  bulkLifecycle?: BulkLifecycle | null;
+  /** Stand-ins of the photo libraries, in tests. */
+  coverEndpoints?: Partial<CoverEndpoints>;
+}): Promise<FastifyInstance> {
   const app = Fastify({
     logger: opts.logger
       ? { serializers: { req: (req) => ({ method: req.method, url: redactRequestUrl(req.url), host: req.host, remoteAddress: req.ip, remotePort: req.socket?.remotePort }) } }
@@ -212,6 +224,7 @@ export async function buildApp(opts: { db: Db; config: Config; logger?: boolean;
   // E-mail, once administrators set a provider.
   const mailer = createMailer({ db: opts.db, appSecret: opts.config.appSecret, appUrl: opts.config.appUrl, log: app.log, sender: opts.mailSender });
   app.decorate("mailer", mailer);
+  app.decorate("coverSearch", createCoverSearch({ db: opts.db, appSecret: opts.config.appSecret, endpoints: opts.coverEndpoints, log: app.log }));
   // Single sign-on, once administrators set a provider.
   app.decorate("sso", createSso({ db: opts.db, appSecret: opts.config.appSecret, appUrl: opts.config.appUrl }));
   // Tells administrators when a newer Nootion is out.
@@ -446,6 +459,7 @@ export async function buildApp(opts: { db: Db; config: Config; logger?: boolean;
   await app.register(publicRoutes, { prefix: "/api/public" });
   await app.register(attachmentRoutes, { prefix: "/api" });
   await app.register(uploadRoutes, { prefix: "/api" });
+  await app.register(coverRoutes, { prefix: "/api" });
   await app.register(databaseRoutes, { prefix: "/api/databases" });
   await app.register(bulkReceiptAdminRoutes, { prefix: "/api/admin/bulk-receipts" });
   await app.register(exportRoutes, { prefix: "/api" });

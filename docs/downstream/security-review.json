@@ -1,7 +1,9 @@
 {
-  "status": "approved",
+  "status": "open",
   "owning_issue": 2,
-  "blockers": [],
+  "blockers": [
+    "Review runtime security and advisory coverage for upstream v4.4.0"
+  ],
   "accepted_residual_risks": [
     {
       "component": "tesseract-ocr 5.5.2-r0",

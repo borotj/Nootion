@@ -444,11 +444,14 @@ describe("additive bulk receipt migration", () => {
     // Seed through the historical tables, without invoking current read projections that
     // require migrations intentionally absent from this legacy database.
     const principal = await admin.id();
+    // Current page writes name the upstream cover credit column (a later migration): add it while seeding only.
+    previous.$client.exec("ALTER TABLE pages ADD cover_credit text");
     const database = { id: createDatabase(previous, { workspaceId: space, parentId: null, title: "Synthetic upgrade", position: 0, userId: principal }) };
     const title = listProperties(previous, database.id).find(p => p.type === "title")!.id;
     previous.$client.prepare("INSERT INTO pages (id, workspace_id, parent_id, kind, title, created_by, props) VALUES (?, ?, ?, 'row', ?, ?, ?)").run(randomUUID(), space, database.id, "Legacy row", principal, JSON.stringify({ [title]: "Legacy row" }));
     const issued = (await admin.post("/api/tokens", { name: "Synthetic persistent agent", workspaceIds: [space], readOnly: false, expiresInDays: null })).json();
     await legacyApp.close();
+    previous.$client.exec("ALTER TABLE pages DROP COLUMN cover_credit");
     previous.$client.close();
     apps.pop();
     const preV2 = path.join(dir, "pre-v2-migrations");
