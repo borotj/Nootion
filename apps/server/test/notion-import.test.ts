@@ -6,7 +6,7 @@ import { createImportNoteRecorder } from "../src/notion/importer.js";
 import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { eq } from "drizzle-orm";
-import { attachments, databaseProperties, notionLinks, notionPropertyLinks, notionViewLinks, pages } from "../src/db/schema.js";
+import { attachments, auditEvents, databaseProperties, notionLinks, notionPropertyLinks, notionViewLinks, pages } from "../src/db/schema.js";
 import { buildApp } from "../src/app.js";
 import { openDb } from "../src/db/index.js";
 import { editContent, setProsemirrorJSON, type ProseMirrorNode } from "../src/collab.js";
@@ -738,6 +738,65 @@ describe("Notion import", () => {
     expect((await getDb(tasks.id)).properties.some((p) => p.name === "Price")).toBe(false);
     expect(app.db.select().from(notionLinks).where(eq(notionLinks.pageId, notes.id)).get()).toBeDefined();
     expect(app.db.select().from(notionPropertyLinks).where(eq(notionPropertyLinks.propertyId, price.id)).get()).toBeDefined();
+  });
+
+  it("releases bindings to permanently deleted targets only on the owner's explicit request", async () => {
+    notion.enableViews();
+    await runImport();
+    const all = await tree();
+    const notes = all.find((p) => p.title === "Notes")!;
+    // A database with imported ordinary views, so that view bindings are orphaned with it.
+    const viewDb = app.db.select().from(notionViewLinks).all().find((l) => l.kind === "view")!.databaseId;
+    const tasks = all.find((p) => p.id === viewDb)!;
+    const status = async (who = boris) => (await who.get(`/api/import/notion?workspaceId=${ws}`)).json();
+    const release = (expected: number, who = boris) => who.post("/api/import/notion/release", { workspaceId: ws, expected });
+    expect((await status()).releasable).toBe(0);
+    // Trashed targets can still be restored: they keep their bindings.
+    for (const page of [notes, tasks]) expect((await boris.delete(`/api/pages/${page.id}`)).statusCode).toBe(200);
+    expect((await status()).releasable).toBe(0);
+    for (const page of [notes, tasks]) expect((await boris.delete(`/api/pages/${page.id}/permanent`)).statusCode).toBe(200);
+    // Without a release, the deleted targets stay tombstones.
+    await runImport({ refresh: true });
+    expect((await tree()).some((p) => p.id === notes.id || p.id === tasks.id || p.title === "Notes")).toBe(false);
+    const orphaned = (await status()).releasable as number;
+    expect(orphaned).toBeGreaterThan(2);
+    const liveIds = (await tree()).map((p) => p.id);
+    const existing = new Set(app.db.select({ id: pages.id }).from(pages).all().map((p) => p.id));
+    const liveLinks = app.db.select().from(notionLinks).all().filter((l) => existing.has(l.pageId));
+    expect(app.db.select().from(notionViewLinks).all().some((l) => l.databaseId === tasks.id)).toBe(true);
+
+    // Owners only: an editor of a shared space can import into it but not release its bindings.
+    const editor = await inviteUser(app, boris, { name: "Synthetic editor", email: "editor@example.org", password: "editor-password" });
+    const shared = (await boris.post("/api/workspaces", { name: "Synthetic shared space" })).json().workspace.id as string;
+    expect((await boris.put(`/api/workspaces/${shared}/members`, { userId: await editor.id(), role: "editor" })).statusCode).toBe(200);
+    expect((await editor.get(`/api/import/notion?workspaceId=${shared}`)).json().releasable).toBeNull();
+    expect((await editor.post("/api/import/notion/release", { workspaceId: shared, expected: 1 })).statusCode).toBe(404);
+    expect((await release(orphaned, editor)).statusCode).toBe(404);
+    const stale = await release(orphaned - 1);
+    expect(stale.statusCode).toBe(409);
+    expect(stale.json().error).toBe("bindings_changed");
+    expect((await status()).releasable).toBe(orphaned);
+
+    const done = await release(orphaned);
+    expect(done.statusCode, done.body).toBe(200);
+    expect(done.json().released).toBe(orphaned);
+    expect((await status()).releasable).toBe(0);
+    // Only orphaned bindings went; live pages and their bindings are untouched.
+    expect((await tree()).map((p) => p.id).sort()).toEqual([...liveIds].sort());
+    const remaining = app.db.select().from(notionLinks).all();
+    expect(remaining).toEqual(liveLinks);
+    expect(app.db.select().from(notionViewLinks).all().some((l) => l.databaseId === tasks.id)).toBe(false);
+    const event = app.db.select().from(auditEvents).where(eq(auditEvents.action, "import.bindings_released")).get()!;
+    expect(event.details).toEqual({ bindings: orphaned });
+    expect((await release(1)).statusCode).toBe(409);
+
+    // The next import recreates the released sources.
+    await runImport({ refresh: true });
+    const recreated = await tree();
+    expect(recreated.some((p) => p.title === "Notes" && p.id !== notes.id)).toBe(true);
+    const again = recreated.find((p) => p.title === tasks.title && p.id !== tasks.id)!;
+    expect(again).toBeDefined();
+    expect((await getDb(again.id)).views.length).toBeGreaterThan(0);
   });
 
   it("does not certify incomplete pagination or infer deletion from absence", async () => {

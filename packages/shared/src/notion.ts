@@ -12,6 +12,13 @@ export const notionImportInput = z.object({
 });
 export type NotionImportInput = z.infer<typeof notionImportInput>;
 
+/** Releases the source bindings of a space whose local target was permanently deleted; `expected` is the count shown. */
+export const notionReleaseInput = z.object({
+  workspaceId: z.string().min(1),
+  expected: z.number().int().min(1),
+});
+export type NotionReleaseInput = z.infer<typeof notionReleaseInput>;
+
 export interface NotionImportReport {
   pages: number;
   databases: number;
@@ -62,4 +69,6 @@ export interface NotionImportStatus {
   connected: boolean;
   lastImportAt: string | null;
   job: NotionImportJob | null;
+  /** Source bindings to permanently deleted targets, which keep them from being imported again; null unless owner. */
+  releasable: number | null;
 }
