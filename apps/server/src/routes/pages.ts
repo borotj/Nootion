@@ -51,7 +51,6 @@ import { fromAutomation, rowSnapshot } from "../automations.js";
 import { checkContent, parseMarkdown } from "../markdown-in.js";
 import { assertUnlocked, lockedError } from "../locks.js";
 import { appendDocToPage } from "../attachments.js";
-import { releaseCoverFile } from "../covers.js";
 import { canReadSynced, inlineSyncedBlocks } from "../synced-blocks.js";
 import { audit, personTarget } from "../audit.js";
 
@@ -334,7 +333,6 @@ export const pageRoutes: FastifyPluginAsync = async (app) => {
       .returning(pageMeta)
       .get();
     // The file of a cover tried and dropped doesn't stay in the storage.
-    if (input.cover !== undefined && current.cover !== page.cover) await releaseCoverFile(db, app.config.dataDir, page.id, current.cover, page.cover);
     // Open editors of the page reconnect, and open it read-only (or editable again).
     if (input.locked !== undefined && input.locked !== current.locked) app.collab.closeConnections(page.id);
     // A template's dates remind nobody; they come back when it is a page again.
