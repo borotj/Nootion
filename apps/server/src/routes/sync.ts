@@ -1,7 +1,7 @@
 import type { FastifyPluginAsync } from "fastify";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
-import { DESCRIPTION_MAX, t } from "@nootion/shared";
+import { coverCreditSchema, DESCRIPTION_MAX, t } from "@nootion/shared";
 import { validateIdentitySyncView } from "../relation-identity-sync.js";
 import { fileStore } from "../files.js";
 import { attachments } from "../db/schema.js";
@@ -21,6 +21,8 @@ const page = z.object({
   fullWidth: z.boolean(),
   cover: z.string().max(10_000).nullable(),
   coverPosition: z.number().int().min(0).max(100),
+  // Absent from older peers.
+  coverCredit: coverCreditSchema.optional(),
   position: z.number().int(),
   createdBy: id.nullable(),
   createdAt: ms,
