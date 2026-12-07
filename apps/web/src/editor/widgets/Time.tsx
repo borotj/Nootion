@@ -89,7 +89,7 @@ export function ProgressView({ node, updateAttributes, editor, extension }: Node
         <p role="alert" data-widget-invalid-view className={empty}>{identityUnavailable ? t("filter.identityUnavailable") : `${t("widget.view")}: ${t("error.notFound")}`}</p>
       ) : a.mode === "database" && !a.databaseId ? (
         <p className={empty}>{t("widget.progressChoose")}</p>
-      ) : calculated && (!data || db.isFetching) && !db.isError ? (
+      ) : calculated && (!data || (!calculationReady && db.isFetching)) && !db.isError ? (
         <p className={empty}>{t("common.loading")}</p>
       ) : calculated && computedShare === null ? (
         <p role="alert" data-widget-value-unavailable className={empty}>{t("widget.valueUnavailable")}</p>

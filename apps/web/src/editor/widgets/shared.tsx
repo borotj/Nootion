@@ -1,15 +1,16 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Settings2 } from "lucide-react";
 import { allViewFilters, applyViewOrUnavailable, hasRelationIdentityFilters, isComputedVisualProperty, t, type ViewContext } from "@nootion/shared";
 import { useConnectivityGeneration, useOnline } from "../../lib/api";
 import { useOfflineQueue } from "../../lib/offline";
-import { useIsMutating } from "@tanstack/react-query";
+import { useIsMutating, useQueryClient } from "@tanstack/react-query";
 import { useSession } from "../../lib/session";
 import { pageTitle } from "../../lib/tree";
 import { pageIcon } from "../../lib/icons";
-import { isNativeDatabaseSnapshot, useDatabase, useDatabaseList } from "../../database/hooks";
+import { dbKey, isNativeDatabaseSnapshot, useDatabase, useDatabaseList } from "../../database/hooks";
 import { Popover } from "../../database/Popover";
 import { tool } from "../HomeWidgets";
+import { isCalculationReady } from "./calculation";
 
 export const field =
   "w-full rounded border border-neutral-300 bg-transparent px-2 py-1 text-sm outline-none focus:border-blue-500 dark:border-neutral-700 dark:bg-neutral-900 dark:[color-scheme:dark]";
@@ -101,8 +102,14 @@ export function useViewRows(databaseId: string | null, viewId: string | null) {
     return ctx && !missingView ? applyViewOrUnavailable(ctx, view?.config ?? {}) : [];
   }, [ctx, missingView, view?.config, online, db.isError]);
   const identityUnavailable = evaluated === null;
-  // Computed widgets must not present cached/offline or optimistic values as newly resolved data.
-  const calculationReady = online && db.isSuccess && db.isFetchedAfterMount && !db.isFetching && isNativeDatabaseSnapshot(data, connectivityGeneration) && pending === 0 && mutating === 0;
+  const qc = useQueryClient();
+  // Invalidation is query state, not part of the tracked query result: subscribe to it.
+  const invalidated = useSyncExternalStore(
+    useCallback((notify: () => void) => qc.getQueryCache().subscribe(notify), [qc]),
+    () => !!databaseId && qc.getQueryState(dbKey(databaseId))?.isInvalidated === true,
+  );
+  const calculationReady = isCalculationReady({ online, success: db.isSuccess, fetchedAfterMount: db.isFetchedAfterMount,
+    native: isNativeDatabaseSnapshot(data, connectivityGeneration), invalidated, pending, mutating });
   const { hasComputedFilters, computedFilterUnavailable } = useMemo(() => {
     const computedFilters = allViewFilters(view?.config ?? {})
       .map(f => data?.properties.find(p => p.id === f.propertyId))
