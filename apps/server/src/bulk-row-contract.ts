@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { V2_ID } from "./bulk-lifecycle.js";
 
-export const MAX_BULK_ROWS = 30;
+export const MAX_BULK_ROWS = 100;
 export const MAX_BULK_BYTES = 256 * 1024;
 export const MAX_ITEM_BYTES = 32 * 1024;
 export const MAX_MARKDOWN_BYTES = 16 * 1024;
@@ -52,6 +52,7 @@ export type BulkResult = {
   historicalRevision?: string;
   code?: string;
   retryable?: boolean;
+  retryAfterSeconds?: number;
 };
 
 export function bytes(value: unknown): number {

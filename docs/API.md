@@ -54,7 +54,7 @@ token is read-only." }` (the message is in your interface language):
 | 404 | `not_found` | It doesn't exist, or the token can't reach it (they are not told apart). |
 | 409 | Conflict | Stale guard, conflicting identity or closed bulk admission (see route contract). |
 | 423 | Locked | Native structure/host lock prevents the write. |
-| 429 | `too_many_requests` | More than 300 requests in a minute with this token (`API_RATE_LIMIT` on the server changes it). |
+| 429 | `too_many_requests` | More than 300 requests in a minute with this token (`API_RATE_LIMIT` on the server changes it). `Retry-After` gives the seconds until the next request counts. |
 
 Ids are UUIDs except opaque server-issued bulk operation identities. Dates are ISO 8601. The native [token allowlist](../apps/server/src/api-tokens.ts) and route schemas are authoritative for access and parameters; not every internal browser route is exposed to API tokens.
 
@@ -150,6 +150,7 @@ A database is a page of kind `database`; its rows are pages of kind `row`, with 
 | `GET /api/databases?includeBulkContract=true` | Fresh authorized database list and bulk capability (no-store). |
 | `POST /api/databases/:id/bulk-operation-ids` | Issues nonrenewable operation IDs for new bulk writes; no reservation. |
 | `GET /api/databases/:id/bulk-receipt-capacity` | Advisory caller/database receipt counts; database viewer required. |
+| `POST /api/databases/:id/bulk-receipts/status` | Read-only status of the caller's own receipts by `operationIds` (1–`maxItems`); database viewer required, allowed to read-only tokens; never reserves. |
 | `GET /api/databases/:id/rows/:rowId` | Exact row read, including individually shared rows; opt-in file membership and revision. |
 | `PATCH /api/databases/:id/properties/:propId` | Changes native property settings. |
 | `DELETE /api/databases/:id/properties/:propId` | Removes a property (REST; not exposed by MCP). |
@@ -203,8 +204,11 @@ POST /api/databases/:id/query
 ```
 
 All fields are optional. `viewId` uses a view's filters and sorts instead. Columns are named by id or name.
-The answer is `{ "rows", "total", "nextCursor", "properties", "people", "related" }`: pass `nextCursor` as `cursor`
-for the next rows, until it is `null`. `limit` goes up to 1000. A read-only token can query.
+The answer is `{ "rows", "total", "nextCursor", "properties", "people", "related" }`: pass `nextCursor` (opaque; it
+resumes after the last row returned) as `cursor` for the next rows, until it is `null`. Numeric offsets are still accepted.
+`columns` (ids or names) limits the properties and values returned. With `groupBy` (a property id or name) the answer is
+`{ "total", "groupBy", "groups": [{ "value", "label", "count" }], "truncated" }` instead of rows; `limit`, `cursor`,
+`sorts` and `columns` are then ignored. `limit` goes up to 1000. A read-only token can query.
 
 Operators, by column type:
 

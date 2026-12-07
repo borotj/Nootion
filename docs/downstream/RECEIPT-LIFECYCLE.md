@@ -6,7 +6,7 @@ Scope: [#64](https://github.com/borotj/Nootion/issues/64), native single-instanc
 
 Discover the authenticated V2 bulk contract before a new workload or resume. Issue server-generated identities for new intents, bound to principal, database, operation kind and update row. The in-memory signer changes at boot and at most every 24 running hours. A retired or unknown identity cannot reserve; absent legacy UUIDs are refused. SQLite serializes the existing-receipt lookup, capacity check and durable reservation before side effects. Exact retained replay rechecks native permissions and request digest. Pending reserved/core receipts are indeterminate, never automatically repeated.
 
-Keep exact request and identity in the caller's journal before dispatch. Retry only that identity; a new identity is not a retry. An unused active identity can reserve on dispatch, so replay is not read-only status discovery. A missing receipt does not prove nonexecution. Reconcile or quarantine uncertain intent; cooperate with prior writers before resuming. No semantic deduplication across different identities, distributed writer lease or external exactly-once guarantee.
+Keep exact request and identity in the caller's journal before dispatch. Retry only that identity; a new identity is not a retry. An unused active identity can reserve on dispatch, so replay is not read-only status discovery; use the read-only receipt status route instead. A missing receipt does not prove nonexecution. Reconcile or quarantine uncertain intent; cooperate with prior writers before resuming. No semantic deduplication across different identities, distributed writer lease or external exactly-once guarantee.
 
 ## Retention and maintenance
 
