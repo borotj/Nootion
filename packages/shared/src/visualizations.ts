@@ -118,3 +118,17 @@ export function aggregateVisualGroups(
   }
   return list;
 }
+
+/** Whether a property can restrict a chart to the rows linked to the page that shows it. */
+export function hostRelationProperty(prop: VisualProperty): boolean {
+  return prop.type === "relation" && !!prop.config.databaseId;
+}
+
+/** Rows whose relation `prop` links to the host page; none when the page is unknown. */
+export function rowsLinkedToHost(rows: DatabaseRow[], prop: Pick<DatabaseProperty, "id">, hostPageId: string | null | undefined): DatabaseRow[] {
+  if (!hostPageId) return [];
+  return rows.filter(row => {
+    const v = row.values[prop.id];
+    return Array.isArray(v) && (v as unknown[]).includes(hostPageId);
+  });
+}

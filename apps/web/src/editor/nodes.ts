@@ -384,7 +384,7 @@ export const FavoritesList = widget("favoritesList", FavoritesListView);
 export const TasksList = widget("tasksList", TasksListView, { limit: 5 });
 export const UpcomingEvents = widget("upcomingEvents", UpcomingEventsView, { sources: [], days: 14 });
 export const DatabaseRows = widget("databaseRows", DatabaseRowsView, { databaseId: null, viewId: null, limit: 5 });
-export const Chart = widget("chart", ChartView, { databaseId: null, viewId: null, kind: "bar", groupBy: null, measure: "count" });
+export const Chart = widget("chart", ChartView, { databaseId: null, viewId: null, kind: "bar", groupBy: null, measure: "count", hostRelation: null });
 export const ProgressBar = widget("progressBar", ProgressView, {
   mode: "year",
   label: "",

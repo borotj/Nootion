@@ -2463,6 +2463,8 @@ export const es: Catalogue = {
   "widget.chartGroupBy": "Agrupar por",
   "widget.chartKind": "Tipo de gráfico",
   "widget.chartMeasure": "Valor",
+  "widget.chartHostRelation": "Solo filas vinculadas a esta página",
+  "widget.chartHostRelationNone": "Todas las filas de la vista",
   "widget.chartNone": "Vacío",
   "widget.chartOther": "Otros",
   "widget.chartSum": "Suma de {name}",

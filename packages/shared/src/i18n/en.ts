@@ -2439,6 +2439,8 @@ export const en = {
   "widget.chartGroupBy": "Group by",
   "widget.chartKind": "Chart type",
   "widget.chartMeasure": "Value",
+  "widget.chartHostRelation": "Only rows linked to this page",
+  "widget.chartHostRelationNone": "All rows of the view",
   "widget.chartNone": "Empty",
   "widget.chartOther": "Others",
   "widget.chartSum": "Sum of {name}",

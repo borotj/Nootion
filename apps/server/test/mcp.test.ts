@@ -884,6 +884,45 @@ describe("MCP server", () => {
     expect(queried.rows[0].values.Image).toEqual(["pixel.png"]);
   });
 
+  it("appends a chart restricted to rows linked to the page that shows it", async () => {
+    const client = await connect(await token([personal], false));
+    const invoke = async (name: string, args: Record<string, unknown>) => {
+      const result = await call(client, name, args);
+      expect(result.error, result.text).toBe(false);
+      return result.json();
+    };
+    const editions = await invoke("create_database", { spaceId: personal, title: "Synthetic editions", columns: [] });
+    const items = await invoke("create_database", { spaceId: personal, title: "Synthetic items", columns: [{ name: "Theme", type: "text" }] });
+    const link = (await boris.post(`/api/databases/${items.id}/properties`, { name: "Edition", type: "relation", config: { databaseId: editions.id } })).json().property;
+    const edition = await invoke("add_database_row", { databaseId: editions.id, values: {} });
+    await invoke("append_database_chart", { pageId: edition.id, databaseId: items.id, groupBy: items.columns.find((c: { name: string }) => c.name === "Theme").id, hostRelation: link.id });
+    expect(await invoke("list_database_charts", { pageId: edition.id })).toEqual([expect.objectContaining({ databaseId: items.id, hostRelation: link.id })]);
+    // Moving the chart to another database through the widget tools drops the relation of the previous one.
+    const layout = await invoke("list_dashboard_widgets", { pageId: edition.id });
+    const chart = layout.blocks.find((b: { kind: string }) => b.kind === "chart");
+    await invoke("update_dashboard_widget", { pageId: edition.id, blockId: chart.blockId, expectedRevision: layout.revision, config: { kind: "chart", databaseId: editions.id, groupBy: null } });
+    expect(await invoke("list_database_charts", { pageId: edition.id })).toEqual([expect.objectContaining({ databaseId: editions.id, hostRelation: null })]);
+  });
+
+  it("accepts plain attachment IDs for a file cell and refuses IDs of another page", async () => {
+    const client = await connect(await token([personal], false));
+    const db = (await call(client, "create_database", { spaceId: personal, title: "Synthetic files", columns: [{ name: "Files", type: "file" }] })).json();
+    const row = (await call(client, "add_database_row", { databaseId: db.id, values: {} })).json();
+    const other = (await call(client, "add_database_row", { databaseId: db.id, values: {} })).json();
+    const upload = async (pageId: string, filename: string) =>
+      (await call(client, "upload_attachment", { pageId, filename, mimeType: "text/plain", data: Buffer.from(filename).toString("base64") })).json();
+    const a = await upload(row.id, "a.txt");
+    const b = await upload(row.id, "b.txt");
+    const foreign = await upload(other.id, "foreign.txt");
+    const mixed = await call(client, "update_database_row", { databaseId: db.id, rowId: row.id, values: { Files: [b.id, { id: a.id, name: "renamed.txt" }] } });
+    expect(mixed.error, mixed.text).toBe(false);
+    const native = (await boris.get(`/api/databases/${db.id}/rows/${row.id}`)).json();
+    const fileProp = db.columns.find((c: { name: string }) => c.name === "Files").id;
+    expect(native.row.values[fileProp]).toEqual([{ id: b.id, name: "b.txt" }, { id: a.id, name: "renamed.txt" }]);
+    expect((await call(client, "update_database_row", { databaseId: db.id, rowId: row.id, values: { Files: [foreign.id] } })).error).toBe(true);
+    expect((await call(client, "update_database_row", { databaseId: db.id, rowId: row.id, values: { Files: ["not-an-id"] } })).error).toBe(true);
+  });
+
   it("reads exact ordered file membership and safely reconciles single and guarded bulk writes", async () => {
     const client = await connect(await token([personal], false));
     const read = await connect(await token([personal], true));
@@ -1063,7 +1102,8 @@ describe("MCP server", () => {
     expect(filtered.rows.map((r: { title: string }) => r.title)).toEqual(["High"]);
     const page = await invoke("create_page", { spaceId: personal, title: "Dashboard", markdown: "Keep this text." });
     await invoke("append_database_chart", { pageId: page.id, databaseId: db.id, viewId: table.id, kind: "bar", groupBy: group, measure: score });
-    expect(await invoke("list_database_charts", { pageId: page.id })).toEqual([expect.objectContaining({ databaseId: db.id, viewId: table.id, kind: "bar", groupBy: group, measure: score })]);
+    expect(await invoke("list_database_charts", { pageId: page.id })).toEqual([expect.objectContaining({ databaseId: db.id, viewId: table.id, kind: "bar", groupBy: group, measure: score, hostRelation: null })]);
+    expect((await call(client, "append_database_chart", { pageId: page.id, databaseId: db.id, hostRelation: score })).error).toBe(true);
     expect((await invoke("query_database", { databaseId: db.id })).total).toBe(2);
     expect((await call(client, "read_page", { pageId: page.id })).text).toContain("Keep this text.");
   });

@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import type { NodeViewProps } from "@tiptap/react";
 import { NodeViewWrapper } from "@tiptap/react";
 import { BarChart3 } from "lucide-react";
-import { aggregateVisualGroups, intlLocale, isComputedVisualProperty, nativeChartGroupTypes, orderedOptions, t, visualGroupProperty, visualGroupIdentity, visualGroupValue, visualNumericProperty, visualRollupKind, type DatabaseProperty, type DatabaseRow, type DateValue, type VisualGroupKey } from "@nootion/shared";
+import { aggregateVisualGroups, hostRelationProperty, intlLocale, isComputedVisualProperty, nativeChartGroupTypes, orderedOptions, rowsLinkedToHost, t, visualGroupProperty, visualGroupIdentity, visualGroupValue, visualNumericProperty, visualRollupKind, type DatabaseProperty, type DatabaseRow, type DateValue, type VisualGroupKey } from "@nootion/shared";
 import { useUserDirectory } from "../../lib/queries";
 import { pageTitle } from "../../lib/tree";
 import { pageIcon } from "../../lib/icons";
@@ -87,10 +87,12 @@ function groups(rows: DatabaseRow[], group: DatabaseProperty | undefined, measur
 }
 
 export function ChartView({ node, updateAttributes, editor, extension }: NodeViewProps) {
-  const attrs = node.attrs as { databaseId: string | null; viewId: string | null; kind: Kind; groupBy: string | null; measure: string };
+  const attrs = node.attrs as { databaseId: string | null; viewId: string | null; kind: Kind; groupBy: string | null; measure: string; hostRelation?: string | null };
+  // The page this chart is shown in, for "only rows linked to this page".
+  const hostPageId = (extension.options as { pageId?: string | null }).pageId ?? null;
   const editable = editor.isEditable && !isPublic(extension);
   const settings = useSettings();
-  const { db, data, rows, invalidView, identityUnavailable, calculationReady, hasComputedFilters, computedFilterUnavailable } = useViewRows(isPublic(extension) ? null : attrs.databaseId, attrs.viewId);
+  const { db, data, rows: viewRows, invalidView, identityUnavailable, calculationReady, hasComputedFilters, computedFilterUnavailable } = useViewRows(isPublic(extension) ? null : attrs.databaseId, attrs.viewId);
   const directory = useUserDirectory();
   const people = useMemo(() => Object.fromEntries((directory.data ?? []).map((u) => [u.id, u.name])), [directory.data]);
   const props = useMemo(() => data?.properties ?? [], [data?.properties]);
@@ -98,7 +100,9 @@ export function ChartView({ node, updateAttributes, editor, extension }: NodeVie
     ? props.find(p => p.type === "status" || p.type === "select") ?? props.find(p => GROUPABLE.includes(p.type))
     : props.find(p => p.id === attrs.groupBy && visualGroupProperty(p));
   const numberProp = attrs.measure === "count" ? undefined : props.find(p => p.id === attrs.measure && visualNumericProperty(p));
-  const invalidConfig = (attrs.groupBy != null && !groupProp) || (attrs.measure !== "count" && !numberProp);
+  const hostProp = attrs.hostRelation ? props.find(p => p.id === attrs.hostRelation && hostRelationProperty(p)) : undefined;
+  const rows = useMemo(() => (attrs.hostRelation ? (hostProp ? rowsLinkedToHost(viewRows, hostProp, hostPageId) : []) : viewRows), [attrs.hostRelation, hostProp, viewRows, hostPageId]);
+  const invalidConfig = (attrs.groupBy != null && !groupProp) || (attrs.measure !== "count" && !numberProp) || (!!attrs.hostRelation && !hostProp);
   const computed = hasComputedFilters || !!(groupProp && isComputedVisualProperty(groupProp)) || !!(numberProp && isComputedVisualProperty(numberProp));
   const list = useMemo(
     () => data && !invalidConfig && !computedFilterUnavailable && (!computed || calculationReady)
@@ -146,7 +150,7 @@ export function ChartView({ node, updateAttributes, editor, extension }: NodeVie
           <DatabaseFields
             databaseId={attrs.databaseId}
             viewId={attrs.viewId}
-            onChange={(a) => updateAttributes(a.databaseId ? { ...a, groupBy: null, measure: "count" } : a)}
+            onChange={(a) => updateAttributes(a.databaseId ? { ...a, groupBy: null, measure: "count", hostRelation: null } : a)}
           />
           {data && (
             <>
@@ -184,6 +188,19 @@ export function ChartView({ node, updateAttributes, editor, extension }: NodeVie
                     .map((p) => (
                       <option key={p.id} value={p.id}>
                         {t("widget.chartSum", { name: p.name })}
+                      </option>
+                    ))}
+                </select>
+              </Field>
+              <Field label={t("widget.chartHostRelation")}>
+                <select className={field} value={attrs.hostRelation ?? ""} onChange={(e) => updateAttributes({ hostRelation: e.target.value || null })}>
+                  {attrs.hostRelation != null && !hostProp && <option value={attrs.hostRelation} disabled>{t("widget.valueUnavailable")}</option>}
+                  <option value="">{t("widget.chartHostRelationNone")}</option>
+                  {props
+                    .filter(hostRelationProperty)
+                    .map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
                       </option>
                     ))}
                 </select>

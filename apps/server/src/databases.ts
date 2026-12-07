@@ -770,6 +770,23 @@ export function checkFormula(properties: DatabaseProperty[], propId: string | nu
 }
 
 /**
+ * A file cell may also be given as plain attachment IDs (or a mix): each ID takes the name the attachment was uploaded with.
+ * IDs not attached to the row are left as they are, so that validation refuses them.
+ */
+function fileEntries(db: DbLike, rowId: string | null, raw: unknown): unknown {
+  // Oversized lists are left to the schema, which refuses them before any lookup.
+  if (!Array.isArray(raw) || raw.length > 50 || !raw.some(item => typeof item === "string")) return raw;
+  const ids = raw.filter((item): item is string => typeof item === "string");
+  const names = new Map(
+    rowId
+      ? db.select({ id: attachments.id, filename: attachments.filename }).from(attachments)
+        .where(and(eq(attachments.pageId, rowId), inArray(attachments.id, ids))).all().map(a => [a.id, a.filename])
+      : [],
+  );
+  return raw.map(item => (typeof item === "string" ? { id: item, name: (names.get(item) ?? "").slice(0, 255) } : item));
+}
+
+/**
  * Checks values sent for a row and returns those to store. Throws 400 on anything invalid:
  * unknown or computed column, wrong type, unknown option, unknown person, file of another page.
  */
@@ -781,7 +798,7 @@ export function validateValues(db: DbLike, properties: DatabaseProperty[], rowId
     const prop = byId.get(propId);
     if (!prop) throw new HttpError(400, "unknown_property", t("error.unknownProperty"));
     if (COMPUTED_TYPES.includes(prop.type)) throw new HttpError(400, "computed_property", t("error.computedProperty", { name: prop.name }));
-    const parsed = valueSchema(prop.type).safeParse(raw);
+    const parsed = valueSchema(prop.type).safeParse(prop.type === "file" ? fileEntries(db, rowId, raw) : raw);
     if (!parsed.success) throw new HttpError(400, "invalid_value", t("error.invalidValue", { name: prop.name }));
     let value = parsed.data;
     if (typeof value === "string" && value === "" && prop.type !== "title") value = null;
