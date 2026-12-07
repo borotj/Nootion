@@ -65,6 +65,7 @@ describe("MCP server", () => {
       "create_database",
       "create_database_property",
       "update_database_property",
+      "delete_database_property",
       "create_database_view",
       "update_database_view",
       "append_database_chart",
@@ -293,7 +294,7 @@ describe("MCP server", () => {
       const client = await connect(await token([personal], readOnly));
       try {
         const { tools } = await client.listTools();
-        expect(tools).toHaveLength(readOnly ? 14 : 41);
+        expect(tools).toHaveLength(readOnly ? 14 : 42);
         for (const tool of tools) checkPatterns(tool.inputSchema, tool.name);
         for (const name of ["read_page", "query_database"]) {
           const schema = tools.find(t => t.name === name)!.inputSchema;
@@ -631,6 +632,90 @@ describe("MCP server", () => {
       await scoped.close();
       await full.close();
     }
+  });
+
+  it("deletes properties and options only when no calculation depends on them, with confirmation for values", async () => {
+    const client = await connect(await token([personal], false));
+    const invoke = async (name: string, args: Record<string, unknown>) => {
+      const result = await call(client, name, args);
+      expect(result.error, result.text).toBe(false);
+      return result.json();
+    };
+    const refusal = async (name: string, args: Record<string, unknown>) => {
+      const result = await call(client, name, args);
+      expect(result.error).toBe(true);
+      return result.text;
+    };
+    const projects = await invoke("create_database", { spaceId: personal, title: "Projects", columns: [{ name: "Budget", type: "number" }] });
+    const tasks = await invoke("create_database", { spaceId: personal, title: "Tasks", columns: [{ name: "Score", type: "number" }, { name: "Spare", type: "text" }, { name: "Note", type: "text" }] });
+    const schema = async (databaseId: string) => (await invoke("get_database_schema", { databaseId })).properties as { id: string; name: string; type: string; config: Record<string, unknown> }[];
+    const prop = async (databaseId: string, name: string) => (await schema(databaseId)).find((p) => p.name === name)!;
+    const create = (databaseId: string, name: string, type: string, config: object = {}, twoWay?: boolean) =>
+      invoke("create_database_property", { databaseId, name, type, config, ...(twoWay === undefined ? {} : { twoWay }) });
+    const del = (databaseId: string, propertyId: string, confirm?: boolean) => call(client, "delete_database_property", { databaseId, propertyId, ...(confirm ? { confirm } : {}) });
+    const score = await prop(tasks.id, "Score");
+    const budget = await prop(projects.id, "Budget");
+    const link = await create(projects.id, "Tasks", "relation", { databaseId: tasks.id }, true);
+    const rollup = await create(projects.id, "Total", "rollup", { relationPropertyId: link.id, targetPropertyId: score.id, rollupFunction: "sum" });
+    const double = await create(projects.id, "Double", "formula", { expression: 'prop("Budget") * 2' });
+    const related = await create(projects.id, "Notes", "formula", { expression: 'prop("Tasks").map(current.prop("Note")).join(", ")' });
+
+    // A target of another database's rollup, a formula input, a rollup's relation, a related formula reference.
+    const byRollup = await refusal("delete_database_property", { databaseId: tasks.id, propertyId: score.id });
+    expect(byRollup).toContain(`rollup "Total" (${rollup.id})`);
+    expect(await refusal("delete_database_property", { databaseId: projects.id, propertyId: budget.id })).toContain(`formula "Double" (${double.id})`);
+    expect(await refusal("delete_database_property", { databaseId: projects.id, propertyId: link.id })).toContain(`rollup "Total" (${rollup.id})`);
+    expect(await refusal("delete_database_property", { databaseId: tasks.id, propertyId: (await prop(tasks.id, "Note")).id })).toContain(`formula "Notes" (${related.id})`);
+    expect(await refusal("delete_database_property", { databaseId: tasks.id, propertyId: (await schema(tasks.id)).find((p) => p.type === "title")!.id })).toBeTruthy();
+
+    // Dependents the token cannot reach are counted, not named.
+    const remote = (await boris.post("/api/databases", { workspaceId: team, title: "Remote" })).json().database;
+    const remoteLink = (await boris.post(`/api/databases/${remote.id}/properties`, { name: "Link", type: "relation", config: { databaseId: tasks.id } })).json().property;
+    const hiddenSum = (await boris.post(`/api/databases/${remote.id}/properties`, { name: "Hidden sum", type: "rollup", config: { relationPropertyId: remoteLink.id, targetPropertyId: (await prop(tasks.id, "Spare")).id, rollupFunction: "count_values" } })).json();
+    expect(hiddenSum.property, JSON.stringify(hiddenSum)).toBeTruthy();
+    const hidden = await refusal("delete_database_property", { databaseId: tasks.id, propertyId: (await prop(tasks.id, "Spare")).id });
+    expect(hidden).toContain("1 inaccessible property");
+    expect(hidden).not.toContain("Hidden sum");
+    expect(hidden).not.toContain(remote.id);
+
+    // Values need confirmation; an empty, unused property goes at once.
+    const empty = await create(tasks.id, "Empty", "text");
+    expect(await invoke("delete_database_property", { databaseId: tasks.id, propertyId: empty.id })).toEqual({ deleted: true, propertyId: empty.id });
+    await invoke("delete_database_property", { databaseId: projects.id, propertyId: related.id });
+    const note = await prop(tasks.id, "Note");
+    const row = await invoke("add_database_row", { databaseId: tasks.id, values: { Note: "kept" } });
+    expect((await del(tasks.id, note.id)).text).toContain("1 row holds values");
+    expect((await prop(tasks.id, "Note")).id).toBe(note.id);
+    expect((await del(tasks.id, note.id, true)).error).toBe(false);
+    expect((await schema(tasks.id)).some((p) => p.id === note.id)).toBe(false);
+    const read = await invoke("read_page", { pageId: row.id });
+    expect(JSON.stringify(read)).not.toContain("kept");
+
+    // Deleting one side of a two-way relation keeps the other as one-way.
+    await invoke("delete_database_property", { databaseId: projects.id, propertyId: rollup.id });
+    const deleted = await invoke("delete_database_property", { databaseId: projects.id, propertyId: link.id });
+    expect(deleted).toEqual({ deleted: true, propertyId: link.id, reciprocalNowOneWay: link.config.twinPropertyId });
+    expect((await schema(tasks.id)).find((p) => p.id === link.config.twinPropertyId)!.config.twinPropertyId).toBeNull();
+
+    // Options: rename keeps the ID, removal of a used option needs confirmation and clears its cells.
+    const status = await create(tasks.id, "Stage", "select", { options: [{ id: "a", name: "Draft", color: "gray" }, { id: "b", name: "Done", color: "green" }] });
+    const staged = await invoke("add_database_row", { databaseId: tasks.id, values: { Stage: "Done" } });
+    const renamed = await invoke("update_database_property", { databaseId: tasks.id, propertyId: status.id, config: { options: [{ id: "a", name: "Idea", color: "gray" }, { id: "b", name: "Done", color: "green" }] } });
+    expect(renamed.config.options.map((o: { id: string; name: string }) => [o.id, o.name])).toEqual([["a", "Idea"], ["b", "Done"]]);
+    expect(await invoke("update_database_property", { databaseId: tasks.id, propertyId: status.id, config: { options: [{ id: "b", name: "Done", color: "green" }] } })).toMatchObject({ id: status.id });
+    const used = await refusal("update_database_property", { databaseId: tasks.id, propertyId: status.id, config: { options: [] } });
+    expect(used).toContain("1 row holds values");
+    await invoke("update_database_property", { databaseId: tasks.id, propertyId: status.id, config: { options: [] }, confirm: true });
+    const values = (await invoke("query_database", { databaseId: tasks.id })).rows.find((r: { id: string }) => r.id === staged.id).values;
+    expect(values.Stage).toBeUndefined();
+
+    // Native requests without the guard keep their behavior.
+    const plain = await create(tasks.id, "Plain", "number");
+    await invoke("add_database_row", { databaseId: tasks.id, values: { Plain: 1 } });
+    expect((await boris.delete(`/api/databases/${tasks.id}/properties/${plain.id}`)).statusCode).toBe(200);
+
+    const readClient = await connect(await token([personal], true));
+    expect((await readClient.listTools()).tools.map(t => t.name)).not.toContain("delete_database_property");
   });
 
   it("keeps schema mutations within the token scope and rejects destructive configuration changes", async () => {
