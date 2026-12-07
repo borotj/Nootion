@@ -54,7 +54,7 @@ token is read-only." }` (the message is in your interface language):
 | 404 | `not_found` | It doesn't exist, or the token can't reach it (they are not told apart). |
 | 409 | Conflict | Stale guard, conflicting identity or closed bulk admission (see route contract). |
 | 423 | Locked | Native structure/host lock prevents the write. |
-| 429 | `too_many_requests` | More than 300 requests in a minute with this token (`API_RATE_LIMIT` on the server changes it). |
+| 429 | `too_many_requests` | More than 300 requests in a minute with this token (`API_RATE_LIMIT` on the server changes it). `Retry-After` gives the seconds until the next request counts. |
 
 Ids are UUIDs except opaque server-issued bulk operation identities. Dates are ISO 8601. The native [token allowlist](../apps/server/src/api-tokens.ts) and route schemas are authoritative for access and parameters; not every internal browser route is exposed to API tokens.
 

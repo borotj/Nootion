@@ -134,7 +134,7 @@ const ALLOWED: [methods: string, path: RegExp][] = [
   ["GET POST PUT PATCH DELETE", /^\/api\/databases\/[^/]+(\/.*)?$/],
 ];
 // Reading with a request body: allowed to read-only tokens.
-const READS = [/^\/api\/databases\/[^/]+\/query$/];
+const READS = [/^\/api\/databases\/[^/]+\/query$/, /^\/api\/databases\/[^/]+\/bulk-receipts\/status$/];
 
 /** Why a token can't make this request, or null when it can. */
 export function tokenRefusal(scope: TokenScope, method: string, url: string): "not_allowed" | "read_only" | null {
@@ -181,7 +181,7 @@ const ACTIONS: Record<string, AgentAction> = {
 
 /** What a successful request made with a token changed, or null when it only read. */
 export function agentAction(method: string, route: string | undefined): AgentAction | null {
-  if (!route || method === "GET" || method === "HEAD" || route === "/api/databases/:id/query") return null;
+  if (!route || method === "GET" || method === "HEAD" || route === "/api/databases/:id/query" || route === "/api/databases/:id/bulk-receipts/status") return null;
   return ACTIONS[`${method} ${route}`] ?? (route.startsWith("/api/databases/") ? "database.update" : null);
 }
 

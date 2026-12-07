@@ -53,7 +53,7 @@ describe("MCP server", () => {
   it("gives read-only tokens the reading tools only", async () => {
     const client = await connect(await token([personal], true));
     const names = (await client.listTools()).tools.map((t) => t.name);
-    const readTools = ["search", "list_spaces", "list_pages", "read_page", "list_databases", "get_database", "get_database_schema", "query_database", "download_attachment", "list_database_views", "list_database_charts", "list_linked_database_views", "list_dashboard_widgets", "list_dashboard_layout"];
+    const readTools = ["search", "list_spaces", "list_pages", "read_page", "list_databases", "get_database", "get_database_schema", "query_database", "download_attachment", "list_database_views", "list_database_charts", "list_linked_database_views", "list_dashboard_widgets", "list_dashboard_layout", "get_bulk_receipts"];
     const writeTools = [
       "create_page",
       "capture_to_inbox",
@@ -293,7 +293,7 @@ describe("MCP server", () => {
       const client = await connect(await token([personal], readOnly));
       try {
         const { tools } = await client.listTools();
-        expect(tools).toHaveLength(readOnly ? 14 : 41);
+        expect(tools).toHaveLength(readOnly ? 15 : 42);
         for (const tool of tools) checkPatterns(tool.inputSchema, tool.name);
         for (const name of ["read_page", "query_database"]) {
           const schema = tools.find(t => t.name === name)!.inputSchema;
@@ -306,7 +306,7 @@ describe("MCP server", () => {
           for (const name of ["add_database_rows", "update_database_rows"]) {
             const schema = tools.find(t => t.name === name)!.inputSchema;
             expect(schema.properties?.items).toMatchObject({
-              type: "array", minItems: 1, maxItems: 30,
+              type: "array", minItems: 1, maxItems: 100,
               items: { type: "object", properties: { operationId: { type: "string" }, values: { type: "object" } } },
             });
           }

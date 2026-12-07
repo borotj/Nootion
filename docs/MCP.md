@@ -55,6 +55,7 @@ Agents that only know OAuth connect as Claude does above.
 | `read_page` | A page as Markdown, with its place in the tree; for a database row, its cell values too. |
 | `list_databases`, `get_database` | Databases and a database's columns, select options and views. Use list_databases for fresh bulk contract discovery. |
 | `issue_bulk_operation_ids` | Issue bounded, nonrenewable V2 operation identities for newly intended bulk writes. |
+| `get_bulk_receipts` | Read-only status of your own bulk operations by identity, without reserving them. |
 | `get_database_schema` | Property IDs, types, positions and native configuration, without row values. |
 | `download_attachment` | Reads an authorized attachment as bounded base64 chunks with SHA-256. |
 | `upload_attachment` | Uploads bounded base64 file bytes (up to 1 MiB) to a page or row. |
@@ -99,12 +100,12 @@ View settings (`create_database_view`, `update_database_view`, `update_linked_da
 
 ### Bulk rows and receipts
 
-`add_database_rows` and `update_database_rows` perform bounded sequential native writes within one database. Use native row/property IDs or unambiguous property names. Omitted cells stay unchanged, null clears, arrays replace membership. No upsert, deletion, moves, uploads, symbolic intra-batch references or schema changes. Bounds: 1–30 items, 256 KiB serialized UTF-8 arguments, 32 KiB/item, 16 KiB Markdown and 100 property keys/item. Duplicate IDs/row targets, mixed guards and malformed/oversized input fail before dispatch. Stop starting items after the 15-second soft budget, connection closure, rate limit or uncertain outcome; the active operation may finish later. Each attempted item, including replay, uses one native authenticated API request; no limiter or permission bypass, hard time bound or whole-batch transaction.
+`add_database_rows` and `update_database_rows` perform bounded sequential native writes within one database. Use native row/property IDs or unambiguous property names. Omitted cells stay unchanged, null clears, arrays replace membership. No upsert, deletion, moves, uploads, symbolic intra-batch references or schema changes. Bounds: 1–100 items, 256 KiB serialized UTF-8 arguments, 32 KiB/item, 16 KiB Markdown and 100 property keys/item. Duplicate IDs/row targets, mixed guards and malformed/oversized input fail before dispatch. Stop starting items after the 15-second soft budget, connection closure, rate limit or uncertain outcome; the active operation may finish later. Each attempted item, including replay, uses one native authenticated API request; no limiter or permission bypass, hard time bound or whole-batch transaction.
 
-**Discover and issue.** Before each new workload or resume, call `list_databases({includeBulkContract:true})` on the actual authenticated connection. Default output is an array; opt-in is `{databases,bulkContract}`. Require exactly:
+**Discover and issue.** Before each new workload or resume, call `list_databases({includeBulkContract:true})` on the actual authenticated connection. Default output is an array; opt-in is `{databases,bulkContract}`. Require exactly these values, except `maxItems`, an integer of at least 30 that bounds both issuance and each bulk call (100 on this version):
 
 ```json
-{"contractVersion":2,"admissionMode":"v2_only","legacyReplay":"retained_only","identityFormat":"server_issued_v2","maxItems":30}
+{"contractVersion":2,"admissionMode":"v2_only","legacyReplay":"retained_only","identityFormat":"server_issued_v2","maxItems":100}
 ```
 
 Refresh on reconnect, schema refresh or mode change. Missing/unknown/closed capability, stale catalogues and trial mutations are not authorization; no silent single-row fallback. Read-only clients can discover, not issue. Individually shared rows may have no database-list entry.
@@ -125,6 +126,8 @@ Persist stable intent, target, exact payload, guard, issued ID and dispatch mark
 Opt in to `includeRowRevision:true` on query or exact row read for a current opaque revision. Bulk updates default to require_revision; only explicitly authorized unguarded items use unconditional_patch (no mixed guards). The guard and patch share a SQLite transaction and cover native identity, stored editable state, lock/schema, even equal timestamps. It does not fence remote writers, related/external effects, history or ABA. Reciprocal updates can invalidate later guards; historicalRevision is not a current guard. Native row editor permission suffices for individually shared rows; no wider database access follows.
 
 The receipt key is scoped to authenticated user/database, not expiring token; replays recheck current permissions and relation access. Inaccessible/moved/trashed rows are not recovered through receipts; a different request under a reserved key conflicts. Pending reserved/core receipts never age out; retained exact replays preserve their historical outcome. An absent retired identity is never admissible and does not prove nonexecution. Explicit unknown closure returns indeterminate/operation_reconciled_unknown while retained. Capacity is 10,000 receipts per principal/database and 100,000 per instance; resolved retention defaults to 90 credited running days (see receipt lifecycle). Admission refusal codes (`legacy_admission_closed`, `operation_identity_retired`, `invalid_operation_identity`, `bulk_admission_closed`) are nonretryable and stop ordered dispatch; remaining items have not_attempted with previous_identity_refused or admission_closed as applicable. Receipt initialization failures close new bulk admission, not ordinary application access.
+
+**Status and reruns.** `get_bulk_receipts` reads the caller's retained receipts in one database (up to `maxItems` identities): `committed` (with `rowId` when the row is still readable), `conflict`, `indeterminate` with its code, or `unknown` when no receipt is retained, which does not prove the operation never ran. It never reserves, replays or issues an identity, so it is the safe way to check an uncertain dispatch; receipts belong to the user, not to one token. To rerun a migration without duplicates, keep a stable source key in a property, query existing rows by that key before issuing identities for new intents, and check journaled identities with `get_bulk_receipts` before retrying them.
 
 Reuse an exact retained/eligible identity, never replace an uncertain create. A retry of an unused active ID may reserve it, so it is **not a read-only status check**. Fresh issuance is safe only for journal-proven never-dispatched intent across attempts or separately reconciled new intent; otherwise quarantine. Cooperatively stop/drain prior writers before takeover; no fencing or exactly-once external delivery. Read back the exact row for guarded reconciliation; compare values before deciding whether a new patch is necessary.
 
@@ -187,6 +190,6 @@ The server speaks MCP's Streamable HTTP transport, without sessions: `POST /mcp`
 `/api/oauth/revoke`. Redirect addresses must be `https://…` or on `localhost`.
 
 The tools call the [REST API](API.md) as the token's user, so they follow the same permissions and the same rate
-limit (300 requests a minute, `API_RATE_LIMIT`).
+limit (300 requests a minute per token by default, `API_RATE_LIMIT`). The limit counts the native requests a tool makes: most tools make one to three, and a bulk call makes one per attempted item. Agents sharing one connection share its budget. A refused request answers `429` with a `Retry-After` header; tool errors repeat it as "Retry after N s." and bulk results as `retryAfterSeconds` on the `rate_limited` item.
 
 For gallery views, `update_database_view` and linked view settings accept `previewPropertyId` as an optional file property ID, or `null` to restore legacy cover/content previews. Omitted settings are preserved; file previews render only in authenticated online native UI sessions. No new MCP tool or attachment access is granted.
