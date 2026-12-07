@@ -98,6 +98,7 @@ describe("row body previews", () => {
     expect((await boris.post(`/api/databases/${d.id}/rows/delete`, { ids: [rows[1]!] })).statusCode).toBe(200);
     expect((await bodies(alice, d.id, view, [rows[1]!])).json().rows[rows[1]!]).toBeNull();
     expect((await bodies(alice, d.id, view, [])).statusCode).toBe(400);
+    expect((await alice.get(`/api/databases/${d.id}/views/${view}/bodies?rows=${rows[0]}&rows=${rows[1]}`)).statusCode).toBe(400);
     expect((await bodies(alice, d.id, view, Array.from({ length: 11 }, (_, i) => `r${i}`))).statusCode).toBe(400);
     expect((await bodies(alice, d.id, other.view, [other.rows[0]!])).statusCode).toBe(404);
   });

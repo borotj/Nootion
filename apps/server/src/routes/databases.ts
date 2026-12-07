@@ -34,6 +34,7 @@ import {
   bodyPreviewOf,
   BODY_PREVIEW_BATCH,
   BODY_PREVIEW_DEFAULT_BLOCKS,
+  BODY_PREVIEW_MAX_BLOCKS,
   type DatabaseData,
   type RowBodyPreview,
   type ViewOwner,
@@ -421,11 +422,13 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
     if (!view || !info || !mode) throw notFound();
     const owner = ownerOf(view);
     if (owner) requirePageRole(db, user.id, owner.pageId, "viewer");
-    const ids = [...new Set((req.query.rows ?? "").split(",").filter(Boolean))];
+    const ids = typeof req.query.rows === "string" ? [...new Set(req.query.rows.split(",").filter(Boolean))] : [];
     if (!ids.length || ids.length > BODY_PREVIEW_BATCH || ids.some(r => r.length > 64)) {
       throw new HttpError(400, "invalid_input", `Ask for 1 to ${BODY_PREVIEW_BATCH} rows.`);
     }
-    const limit = mode === "excerpt" ? info.config.bodyPreviewBlocks ?? BODY_PREVIEW_DEFAULT_BLOCKS : Infinity;
+    // Stored settings may come from older or synced writes: clamp them rather than trust them.
+    const blocks = Number(info.config.bodyPreviewBlocks ?? BODY_PREVIEW_DEFAULT_BLOCKS);
+    const limit = mode === "excerpt" ? Math.min(BODY_PREVIEW_MAX_BLOCKS, Math.max(1, Number.isInteger(blocks) ? blocks : BODY_PREVIEW_DEFAULT_BLOCKS)) : Infinity;
     const canSynced = canReadSynced(db, user.id);
     const rows: Record<string, RowBodyPreview> = {};
     for (const rowId of ids) {

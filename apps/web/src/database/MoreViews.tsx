@@ -21,7 +21,7 @@ import { CoverFill } from "../components/PageCover";
 import { pageTitle } from "../lib/tree";
 import { pageIcon } from "../lib/icons";
 import { ShowMoreRows, useShownRows } from "./progressive";
-import { RowBody, useRowBodies } from "./RowBodies";
+import { RowBody, hasBody, useRowBodies } from "./RowBodies";
 
 export interface MoreViewProps {
   data: DatabaseData;
@@ -129,7 +129,7 @@ function LineView(props: MoreViewProps) {
             <span className="flex max-w-full flex-wrap items-center justify-end gap-x-3 text-neutral-500">
               <RowValues {...props} row={row} className="max-w-56 truncate" />
             </span>
-            {excerpt && <RowBody body={body(row.id)} excerpt className="row-body-clamp basis-full text-neutral-600 dark:text-neutral-400" />}
+            {excerpt && <RowBody rowId={row.id} body={body(row.id)} excerpt className="row-body-clamp basis-full text-neutral-600 dark:text-neutral-400" />}
           </li>
         ))}
       </ul>
@@ -168,7 +168,7 @@ function ReadingView(props: MoreViewProps) {
               <RowValues {...props} row={row} className="max-w-full" />
             </span>
           </header>
-          <RowBody body={body(row.id)} />
+          <RowBody rowId={row.id} body={body(row.id)} />
         </article>
       ))}
       <ShowMoreRows shown={Math.min(limit, rows.length)} total={rows.length} onMore={more} />
@@ -233,8 +233,8 @@ export function GalleryView(props: MoreViewProps) {
                 ) : <div data-file-preview-unavailable className="flex h-full items-center justify-center text-neutral-300 dark:text-neutral-600"><FileText size={32} strokeWidth={1.5} /></div>
               ) : row.cover ? (
                 <CoverFill cover={coverUrl(row.cover)} position={row.coverPosition} />
-              ) : excerpt && body(row.id) !== null ? (
-                <RowBody body={body(row.id)} excerpt className="row-body-card h-full overflow-hidden px-3 pt-2.5 text-neutral-600 dark:text-neutral-400" />
+              ) : excerpt && (body(row.id) === undefined || hasBody(body(row.id))) ? (
+                <RowBody rowId={row.id} body={body(row.id)} excerpt className="row-body-card h-full overflow-hidden px-3 pt-2.5 text-neutral-600 dark:text-neutral-400" />
               ) : (
                 <div className="flex h-full items-center justify-center text-4xl text-neutral-300 dark:text-neutral-600">
                   {pageIcon(row.icon) ?? <FileText size={32} strokeWidth={1.5} />}

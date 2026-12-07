@@ -1,4 +1,4 @@
-import { createContext, useContext } from "react";
+import { createContext, useContext, useMemo, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQueries } from "@tanstack/react-query";
 import { EditorContent, useEditor } from "@tiptap/react";
@@ -30,25 +30,34 @@ export function useRowBodies(databaseId: string, view: DatabaseViewInfo, rows: D
           `/databases/${encodeURIComponent(databaseId)}/views/${encodeURIComponent(view.id)}/bodies?rows=${batch.map((r) => encodeURIComponent(r.id)).join(",")}`,
         ),
       staleTime: 30_000,
+      // Once, for a body asked just before the view's new setting reached the server.
+      retry: 1,
     })),
   });
+  // Bodies already shown stay while their batch reloads (an edit, a new row shifting the batches): no flashes.
+  const shown = useRef(new Map<string, RowBodyPreview>());
+  for (const r of results) if (r.data) for (const [id, body] of Object.entries(r.data.rows)) shown.current.set(id, body);
   return (id: string): RowBodyPreview | undefined => {
     if (!on) return null;
     for (const r of results) if (r.data && id in r.data.rows) return r.data.rows[id];
+    if (shown.current.has(id)) return shown.current.get(id);
     return results.some((r) => r.isError) ? null : undefined;
   };
 }
 
+/** Whether a body has something to show (a page often ends with an empty paragraph). */
+export const hasBody = (body: RowBodyPreview | undefined) => !!body?.content.content?.some(hasText);
+
 /** A row's body, read-only, as the page shows it (headings, marks, links, mentions, images). */
-export function RowBody({ body, excerpt = false, className = "" }: { body: RowBodyPreview | undefined; excerpt?: boolean; className?: string }) {
+export function RowBody({ rowId, body, excerpt = false, className = "" }: { rowId: string; body: RowBodyPreview | undefined; excerpt?: boolean; className?: string }) {
   if (body === undefined)
     return (
       <div className={`text-neutral-400 ${className}`} data-row-body-loading>
         {t("common.loading")}
       </div>
     );
-  if (!body || !body.content.content?.some(hasText)) return null;
-  return <Body content={body.content as JSONContent} excerpt={excerpt} className={className} />;
+  if (!body || !hasBody(body)) return null;
+  return <Body rowId={rowId} content={body.content as JSONContent} excerpt={excerpt} className={className} />;
 }
 
 const hasText = (node: unknown): boolean => {
@@ -56,22 +65,28 @@ const hasText = (node: unknown): boolean => {
   return (n.type === "text" && !!n.text?.trim()) || (n.type !== "paragraph" && n.type !== "text") || !!n.content?.some(hasText);
 };
 
-function Body({ content, excerpt, className }: { content: JSONContent; excerpt: boolean; className: string }) {
+const NO_PLUGINS: ClientPluginInfo[] = [];
+
+function Body({ rowId, content, excerpt, className }: { rowId: string; content: JSONContent; excerpt: boolean; className: string }) {
   const plugins = usePlugins();
+  // The same body fetched again keeps its editor.
+  const json = JSON.stringify(content);
+  const stable = useMemo(() => JSON.parse(json) as JSONContent, [json]);
   if (!plugins.data && !plugins.isError) return null;
-  return <BodyEditor content={content} excerpt={excerpt} className={className} plugins={plugins.data ?? []} />;
+  return <BodyEditor rowId={rowId} content={stable} excerpt={excerpt} className={className} plugins={plugins.data ?? NO_PLUGINS} />;
 }
 
-function BodyEditor({ content, excerpt, className, plugins }: { content: JSONContent; excerpt: boolean; className: string; plugins: ClientPluginInfo[] }) {
+function BodyEditor({ rowId, content, excerpt, className, plugins }: { rowId: string; content: JSONContent; excerpt: boolean; className: string; plugins: ClientPluginInfo[] }) {
   const navigate = useNavigate();
   const editor = useEditor(
     {
       editable: false,
       content,
-      extensions: baseExtensions({ collaborative: false, plugins, navigate }),
+      // Blocks in the body (linked views, buttons…) belong to the row page, as when it is open.
+      extensions: baseExtensions({ collaborative: false, plugins, navigate, pageId: rowId }),
       editorProps: { attributes: { class: `nootion-content row-body${excerpt ? " row-body-excerpt" : ""}` } },
     },
-    [content, plugins, excerpt],
+    [rowId, content, plugins, excerpt],
   );
   return (
     <InsideRowBody.Provider value>
