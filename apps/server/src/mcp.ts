@@ -726,6 +726,24 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
   );
 
   tool(
+    "delete_database_view",
+    {
+      title: "Delete database view",
+      description: "Permanently deletes one ordinary view of a database; rows, properties and other views are unchanged. Refused for the database's last view. Linked page views are not deleted here.",
+      inputSchema: { databaseId: id("database"), viewId: id("view") },
+      annotations: { ...write, destructiveHint: true },
+    },
+    async ({ databaseId, viewId }) => {
+      const database = await readSchema(call, databaseId);
+      if (!database.views.some(v => v.id === viewId)) throw new ApiError("View not found in this database.");
+      if (database.views.length === 1) throw new ApiError("A database keeps at least one view: this is its last view.");
+      await call("DELETE", "/databases/" + encodeURIComponent(databaseId) + "/views/" + encodeURIComponent(viewId));
+      const remaining = (await readSchema(call, databaseId)).views.map(v => ({ id: v.id, name: v.name, type: v.type }));
+      return json({ deleted: true, viewId, remainingViews: remaining });
+    },
+  );
+
+  tool(
     "append_database_chart",
     {
       title: "Append a database chart",
