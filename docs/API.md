@@ -206,7 +206,8 @@ All fields are optional. `viewId` uses a view's filters and sorts instead. Colum
 The answer is `{ "rows", "total", "nextCursor", "properties", "people", "related" }`: pass `nextCursor` (opaque; it
 resumes after the last row returned) as `cursor` for the next rows, until it is `null`. Numeric offsets are still accepted.
 `columns` (ids or names) limits the properties and values returned. With `groupBy` (a property id or name) the answer is
-`{ "total", "groupBy", "groups": [{ "value", "label", "count" }], "truncated" }` instead of rows. `limit` goes up to 1000. A read-only token can query.
+`{ "total", "groupBy", "groups": [{ "value", "label", "count" }], "truncated" }` instead of rows; `limit`, `cursor`,
+`sorts` and `columns` are then ignored. `limit` goes up to 1000. A read-only token can query.
 
 Operators, by column type:
 

@@ -472,7 +472,10 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
     });
     if (input.groupBy) {
       const prop = properties.find((p) => p.id === idOf(input.groupBy!))!;
-      return { total: rows.length, groupBy: prop.id, ...aggregateRows(prop, rows, people, related) };
+      // A rollup's values are labelled like the property it reads.
+      const relation = prop.type === "rollup" ? properties.find((p) => p.id === prop.config.relationPropertyId) : undefined;
+      const target = relation?.config.databaseId ? listProperties(db, relation.config.databaseId).find((p) => p.id === prop.config.targetPropertyId) : undefined;
+      return { total: rows.length, groupBy: prop.id, ...aggregateRows(prop, rows, people, related, target) };
     }
     const start = cursorStart(input.cursor, rows);
     const slice = rows.slice(start, start + input.limit);

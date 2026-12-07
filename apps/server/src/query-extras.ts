@@ -45,7 +45,7 @@ export function projectColumns<R extends QueryRow>(properties: DatabaseProperty[
 export const MAX_GROUPS = 500;
 
 /** Row counts per value of one property over every matching row. Multi-valued cells count once per value. */
-export function aggregateRows(prop: DatabaseProperty, rows: QueryRow[], people: Record<string, string>, related: Record<string, RelatedRow>) {
+export function aggregateRows(prop: DatabaseProperty, rows: QueryRow[], people: Record<string, string>, related: Record<string, RelatedRow>, labelProp: DatabaseProperty = prop) {
   const groups = new Map<string, { value: string | null; label: string | null; count: number }>();
   const add = (value: string | null, label: string | null) => {
     const key = value === null ? "\u0000" : "v" + value;
@@ -53,10 +53,18 @@ export function aggregateRows(prop: DatabaseProperty, rows: QueryRow[], people: 
     group.count++;
     groups.set(key, group);
   };
-  const option = (id: string) => prop.config.options?.find((o) => o.id === id)?.name ?? id;
+  const option = (id: string) => labelProp.config.options?.find((o) => o.id === id)?.name ?? id;
   for (const row of rows) {
     let v: unknown = row.values[prop.id];
-    if (v !== null && typeof v === "object" && !Array.isArray(v) && "value" in v) v = (v as { value: unknown }).value;
+    // Calculated cells: { kind, value } or, for rollups showing the original values, { kind: "list", values }.
+    if (v !== null && typeof v === "object" && !Array.isArray(v)) {
+      const calculated = v as { kind?: string; value?: unknown; values?: unknown };
+      if (calculated.kind === "error") {
+        add("error", "error");
+        continue;
+      }
+      v = "values" in calculated ? calculated.values : "value" in calculated ? calculated.value : v;
+    }
     const list = Array.isArray(v) ? v : v === null || v === undefined || v === "" ? [] : [v];
     if (prop.type === "checkbox") {
       add(String(v === true), String(v === true));
@@ -67,9 +75,10 @@ export function aggregateRows(prop: DatabaseProperty, rows: QueryRow[], people: 
       continue;
     }
     for (const item of list) {
-      if (typeof item === "string" && (isSingleOption(prop.type) || prop.type === "multi_select")) add(item, option(item));
-      else if (typeof item === "string" && ["person", "created_by", "last_edited_by"].includes(prop.type)) add(item, people[item] ?? item);
-      else if (typeof item === "string" && prop.type === "relation") add(item, related[item]?.title ?? null);
+      const type = labelProp.type;
+      if (typeof item === "string" && (isSingleOption(type) || type === "multi_select")) add(item, option(item));
+      else if (typeof item === "string" && ["person", "created_by", "last_edited_by"].includes(type)) add(item, people[item] ?? item);
+      else if (typeof item === "string" && type === "relation") add(item, related[item]?.title ?? null);
       else {
         const text = typeof item === "object" ? JSON.stringify(item) : String(item);
         add(text, text);

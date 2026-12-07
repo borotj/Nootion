@@ -770,6 +770,10 @@ describe("MCP server", () => {
     expect(count(await invoke(client, "aggregate_database", { databaseId: db.id, groupBy: "Tags" }))).toEqual({ a: 6, b: 3 });
     expect(count(await invoke(client, "aggregate_database", { databaseId: db.id, groupBy: "Read" }))).toEqual({ true: 1, false: 5 });
     expect(count(await invoke(client, "aggregate_database", { databaseId: db.id, groupBy: link.id }))).toEqual({ Climate: 2, "(empty)": 4 });
+    const kinds = await invoke(writer, "create_database_property", { databaseId: themes.id, name: "Kind", type: "select", config: { options: [{ id: "k1", name: "Policy", color: "blue" }] } });
+    await invoke(writer, "update_database_row", { databaseId: themes.id, rowId: theme.id, values: { Kind: "Policy" } });
+    const shown = await invoke(writer, "create_database_property", { databaseId: db.id, name: "Theme kind", type: "rollup", config: { relationPropertyId: link.id, targetPropertyId: kinds.id, rollupFunction: "show_original" } });
+    expect(count(await invoke(client, "aggregate_database", { databaseId: db.id, groupBy: shown.id }))).toEqual({ Policy: 2, "(empty)": 4 });
     const filtered = await invoke(client, "aggregate_database", { databaseId: db.id, groupBy: "Section", filters: [{ column: "Minutes", operator: "gte", value: 3 }] });
     expect(filtered.total).toBe(3);
 
