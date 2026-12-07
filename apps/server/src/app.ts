@@ -16,6 +16,7 @@ import { attachmentRoutes } from "./routes/attachments.js";
 import { coverRoutes } from "./routes/covers.js";
 import { createCoverSearch, type CoverEndpoints, type CoverSearch } from "./covers.js";
 import { databaseRoutes } from "./routes/databases.js";
+import { bulkReceiptStatusRoutes } from "./routes/bulk-receipt-status.js";
 import { cleanOrphanFiles } from "./attachments.js";
 import { configureFileStore, fileStore } from "./files.js";
 import { DEFAULT_TRUST_PROXY, type Config } from "./config.js";
@@ -141,14 +142,15 @@ export const CONTENT_SECURITY_POLICY = [
 /** Requests a personal token can make per minute. */
 const TOKEN_REQUESTS_PER_MINUTE = Number(process.env.API_RATE_LIMIT ?? 300);
 
-/** Counts requests per key over a sliding minute; false once the limit is reached. */
+/** Counts requests per key over a sliding minute; once the limit is reached, the seconds until a request is counted again. */
 function rateLimiter(perMinute: number) {
   const hits = new Map<string, number[]>();
-  return (key: string, now = Date.now()) => {
+  return (key: string, now = Date.now()): true | number => {
     const recent = (hits.get(key) ?? []).filter((t) => now - t < 60_000);
     if (recent.length >= perMinute) {
       hits.set(key, recent);
-      return false;
+      if (perMinute <= 0) return 60;
+      return Math.max(1, Math.ceil((recent[recent.length - perMinute]! + 60_000 - now) / 1000));
     }
     recent.push(now);
     hits.set(key, recent);
@@ -300,7 +302,11 @@ export async function buildApp(opts: {
       req.user = found.user;
       const refusal = tokenRefusal(found.scope, req.method, req.url);
       if (refusal) throw new HttpError(403, `token_${refusal}`, say(refusal === "read_only" ? "error.tokenReadOnly" : "error.tokenNotAllowed"));
-      if (!tokenLimiter(found.scope.tokenId)) throw new HttpError(429, "too_many_requests", say("error.tooManyRequests"));
+      const allowed = tokenLimiter(found.scope.tokenId);
+      if (allowed !== true) {
+        reply.header("retry-after", String(allowed));
+        throw new HttpError(429, "too_many_requests", say("error.tooManyRequests"));
+      }
       req.tokenScope = found.scope;
       return;
     }
@@ -463,6 +469,7 @@ export async function buildApp(opts: {
   await app.register(uploadRoutes, { prefix: "/api" });
   await app.register(coverRoutes, { prefix: "/api" });
   await app.register(databaseRoutes, { prefix: "/api/databases" });
+  await app.register(bulkReceiptStatusRoutes, { prefix: "/api/databases" });
   await app.register(bulkReceiptAdminRoutes, { prefix: "/api/admin/bulk-receipts" });
   await app.register(exportRoutes, { prefix: "/api" });
   await app.register(searchRoutes, { prefix: "/api/search" });
