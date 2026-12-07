@@ -53,7 +53,7 @@ describe("MCP server", () => {
   it("gives read-only tokens the reading tools only", async () => {
     const client = await connect(await token([personal], true));
     const names = (await client.listTools()).tools.map((t) => t.name);
-    const readTools = ["search", "list_spaces", "list_pages", "read_page", "list_databases", "get_database", "get_database_schema", "query_database", "download_attachment", "list_database_views", "list_database_charts", "list_linked_database_views", "list_dashboard_widgets", "list_dashboard_layout", "list_page_versions", "read_page_version", "get_bulk_receipts"];
+    const readTools = ["search", "list_spaces", "list_pages", "read_page", "list_databases", "get_database", "get_database_schema", "query_database", "download_attachment", "list_database_views", "list_database_charts", "list_linked_database_views", "list_dashboard_widgets", "list_dashboard_layout", "list_page_versions", "read_page_version", "get_bulk_receipts", "aggregate_database"];
     const writeTools = [
       "create_page",
       "capture_to_inbox",
@@ -296,7 +296,7 @@ describe("MCP server", () => {
       const client = await connect(await token([personal], readOnly));
       try {
         const { tools } = await client.listTools();
-        expect(tools).toHaveLength(readOnly ? 17 : 47);
+        expect(tools).toHaveLength(readOnly ? 18 : 48);
         for (const tool of tools) checkPatterns(tool.inputSchema, tool.name);
         for (const name of ["read_page", "query_database"]) {
           const schema = tools.find(t => t.name === name)!.inputSchema;
@@ -789,6 +789,53 @@ describe("MCP server", () => {
 
     const readClient = await connect(await token([personal], true));
     expect((await readClient.listTools()).tools.map(t => t.name)).not.toContain("delete_database_property");
+  });
+
+  it("projects columns, counts rows by value and pages stably during writes", async () => {
+    const client = await connect(await token([personal], true));
+    const writer = await connect(await token([personal], false));
+    const invoke = async (c: McpClient, name: string, args: Record<string, unknown>) => {
+      const result = await call(c, name, args);
+      expect(result.error, result.text).toBe(false);
+      return result.json();
+    };
+    const themes = await invoke(writer, "create_database", { spaceId: personal, title: "Themes", columns: [] });
+    const db = await invoke(writer, "create_database", { spaceId: personal, title: "Articles", columns: [
+      { name: "Minutes", type: "number" }, { name: "Section", type: "select", options: ["News", "Tech"] }, { name: "Tags", type: "multi_select", options: ["a", "b"] }, { name: "Read", type: "checkbox" },
+    ] });
+    const link = await invoke(writer, "create_database_property", { databaseId: db.id, name: "Theme", type: "relation", config: { databaseId: themes.id } });
+    const theme = await invoke(writer, "add_database_row", { databaseId: themes.id, values: {} });
+    await invoke(writer, "update_page", { pageId: theme.id, title: "Climate" });
+    const rows = [];
+    for (let i = 0; i < 6; i++) {
+      rows.push(await invoke(writer, "add_database_row", { databaseId: db.id, values: { Minutes: i, Section: i % 3 ? "News" : "Tech", Tags: i % 2 ? ["a", "b"] : ["a"], Read: i === 0, Theme: i < 2 ? [theme.id] : [] } }));
+    }
+    const projected = await invoke(client, "query_database", { databaseId: db.id, columns: ["Minutes"] });
+    expect(Object.keys(projected.rows[0].values)).toContain("Minutes");
+    expect(Object.keys(projected.rows[0].values)).not.toContain("Section");
+    expect(Object.keys(projected.rows[0].values)).not.toContain("Tags");
+    const count = (r: { groups: { label: string | null; count: number }[] }) => Object.fromEntries(r.groups.map((g) => [g.label ?? "(empty)", g.count]));
+    expect(count(await invoke(client, "aggregate_database", { databaseId: db.id, groupBy: "Section" }))).toEqual({ News: 4, Tech: 2 });
+    expect(count(await invoke(client, "aggregate_database", { databaseId: db.id, groupBy: "Tags" }))).toEqual({ a: 6, b: 3 });
+    expect(count(await invoke(client, "aggregate_database", { databaseId: db.id, groupBy: "Read" }))).toEqual({ true: 1, false: 5 });
+    expect(count(await invoke(client, "aggregate_database", { databaseId: db.id, groupBy: link.id }))).toEqual({ Climate: 2, "(empty)": 4 });
+    const kinds = await invoke(writer, "create_database_property", { databaseId: themes.id, name: "Kind", type: "select", config: { options: [{ id: "k1", name: "Policy", color: "blue" }] } });
+    await invoke(writer, "update_database_row", { databaseId: themes.id, rowId: theme.id, values: { Kind: "Policy" } });
+    const shown = await invoke(writer, "create_database_property", { databaseId: db.id, name: "Theme kind", type: "rollup", config: { relationPropertyId: link.id, targetPropertyId: kinds.id, rollupFunction: "show_original" } });
+    expect(count(await invoke(client, "aggregate_database", { databaseId: db.id, groupBy: shown.id }))).toEqual({ Policy: 2, "(empty)": 4 });
+    const filtered = await invoke(client, "aggregate_database", { databaseId: db.id, groupBy: "Section", filters: [{ column: "Minutes", operator: "gte", value: 3 }] });
+    expect(filtered.total).toBe(3);
+
+    // Rows inserted or removed before the anchor neither repeat nor skip later rows.
+    const sorts = [{ column: "Minutes", direction: "asc" }];
+    const first = await invoke(client, "query_database", { databaseId: db.id, sorts, limit: 3 });
+    expect(first.rows.map((r: { values: { Minutes: number } }) => r.values.Minutes)).toEqual([0, 1, 2]);
+    await invoke(writer, "add_database_row", { databaseId: db.id, values: { Minutes: -1 } });
+    await invoke(writer, "trash_page", { pageId: rows[0].id });
+    const second = await invoke(client, "query_database", { databaseId: db.id, sorts, limit: 3, cursor: first.nextCursor });
+    expect(second.rows.map((r: { values: { Minutes: number } }) => r.values.Minutes)).toEqual([3, 4, 5]);
+    expect(second.nextCursor).toBeNull();
+    expect((await call(client, "query_database", { databaseId: db.id, cursor: "k1.bm90LWpzb24" })).error).toBe(true);
   });
 
   it("keeps schema mutations within the token scope and rejects destructive configuration changes", async () => {

@@ -436,13 +436,14 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
           .optional(),
         viewId: z.string().optional().describe("Use a view's filters and sorts instead."),
         limit: z.number().int().min(1).max(200).optional(),
-        cursor: z.string().optional(),
+        cursor: z.string().optional().describe("nextCursor from the previous page. It resumes after the last row returned, even if rows were added or removed before it."),
+        columns: z.array(z.string().min(1).max(200)).min(1).max(100).optional().describe("Only these properties (IDs or names) in the values; the title is always included."),
         includeRowRevision,
         includeFileProperties,
       },
       annotations: read,
     },
-    async ({ databaseId, filters, filterMode, sorts, viewId, limit, cursor, includeRowRevision, includeFileProperties }) => {
+    async ({ databaseId, filters, filterMode, sorts, viewId, limit, cursor, columns, includeRowRevision, includeFileProperties }) => {
       const res = await call<QueryAnswer>("POST", `/databases/${encodeURIComponent(databaseId)}/query`, {
         ...(filters ? { filters: filters.map((f) => ({ propertyId: f.column, operator: f.operator, value: f.value ?? null })) } : {}),
         ...(filterMode ? { filterMode } : {}),
@@ -450,6 +451,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
         ...(viewId ? { viewId } : {}),
         limit: limit ?? 50,
         ...(cursor ? { cursor } : {}),
+        ...(columns ? { columns } : {}),
         ...(includeRowRevision ? { includeRowRevision: true } : {}),
         ...(includeFileProperties ? { includeFileProperties: true } : {}),
       });
@@ -459,6 +461,29 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
         rows: res.rows.map((r) => ({ id: r.id, title: r.title, values: readable(res.properties, r.values, res.people, res.related, includeFileProperties ? r.fileProperties ?? {} : undefined), updatedAt: r.updatedAt, ...(includeRowRevision && r.revision ? { revision: r.revision } : {}), ...(includeFileProperties ? { fileProperties: r.fileProperties ?? {} } : {}) })),
       });
     },
+  );
+
+  tool(
+    "aggregate_database",
+    {
+      title: "Count rows by value",
+      description: "Counts the rows matching filters (or a view) per value of one property, without returning rows. Multi-valued cells (multi-select, person, relation) count once per value; empty cells form a null group; computed values are grouped by their result. At most 500 groups, largest first.",
+      inputSchema: {
+        databaseId: id("database"),
+        groupBy: z.string().min(1).max(200).describe("Property ID or name."),
+        filters: z.array(filterSchema).max(20).optional(),
+        filterMode: z.enum(["and", "or"]).optional(),
+        viewId: z.string().optional().describe("Use a view's filters instead."),
+      },
+      annotations: read,
+    },
+    async ({ databaseId, groupBy, filters, filterMode, viewId }) =>
+      json(await call("POST", `/databases/${encodeURIComponent(databaseId)}/query`, {
+        groupBy,
+        ...(filters ? { filters: filters.map((f) => ({ propertyId: f.column, operator: f.operator, value: f.value ?? null })) } : {}),
+        ...(filterMode ? { filterMode } : {}),
+        ...(viewId ? { viewId } : {}),
+      })),
   );
 
   tool(

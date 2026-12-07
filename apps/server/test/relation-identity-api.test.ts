@@ -63,7 +63,7 @@ describe("relation identity filters through native REST and MCP", () => {
     const f = filter(p.id, a.id);
     const first = await query(admin, source, { filters: [f], limit: 1 });
     expect(first.statusCode, first.body).toBe(200);
-    expect(first.json()).toMatchObject({ total: 2, nextCursor: "1" });
+    expect(first.json()).toMatchObject({ total: 2, nextCursor: expect.stringMatching(/^k1\./) });
     expect(ids(first)).toEqual([one.id]);
     expect(ids(await query(admin, source, { filters: [f], limit: 1, cursor: "1" }))).toEqual([both.id]);
     expect(ids(await query(admin, source, { filters: [filter(p.id, a.id, "not_contains_id")] }))).toEqual([two.id, empty.id, other.id]);
