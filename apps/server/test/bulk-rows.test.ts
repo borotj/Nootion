@@ -63,7 +63,7 @@ describe("bounded bulk row safety", () => {
     const client = await connect(f.base, f.bearer);
     expect(await invoke(client, "list_databases", {})).toEqual(expect.any(Array));
     const discovery = await invoke(client, "list_databases", { includeBulkContract: true });
-    expect(discovery.bulkContract).toEqual({ contractVersion: 2, admissionMode: "v2_only", legacyReplay: "retained_only", identityFormat: "server_issued_v2", maxItems: 30 });
+    expect(discovery.bulkContract).toEqual({ contractVersion: 2, admissionMode: "v2_only", legacyReplay: "retained_only", identityFormat: "server_issued_v2", maxItems: 100 });
     const issued = await invoke(client, "issue_bulk_operation_ids", { databaseId: f.databaseId, targets: [{ kind: "create" }] });
     const operationId = issued.operationIds[0] as string;
     expect(operationId).toMatch(/^v2\./);
@@ -172,7 +172,7 @@ describe("bounded bulk row safety", () => {
       expect(result.isError).toBe(true);
     };
     const valid = f.item({ [f.score]: 1 });
-    await reject("add_database_rows", { databaseId: f.databaseId, items: Array.from({ length: 31 }, () => f.item({})) });
+    await reject("add_database_rows", { databaseId: f.databaseId, items: Array.from({ length: 101 }, () => f.item({})) });
     await reject("add_database_rows", { databaseId: f.databaseId, items: [valid], unexpected: "ignored field" });
     await reject("add_database_rows", { databaseId: f.databaseId, items: [valid, valid] });
     await reject("add_database_rows", { databaseId: f.databaseId, items: [{ ...valid, operationId: valid.operationId.toUpperCase() }] });
@@ -397,8 +397,33 @@ describe("bounded bulk row safety", () => {
     const second = f.item({ [f.score]: 2 });
     const add = (items: ReturnType<typeof f.item>[]) => invoke(client, "add_database_rows", { databaseId: f.databaseId, items });
     expect((await add([first, second])).results.map((r: { status: string }) => r.status)).toEqual(["committed", "not_attempted"]);
-    expect((await add([first])).results[0]).toMatchObject({ status: "not_attempted", code: "rate_limited" });
+    const limited = (await add([first])).results[0];
+    expect(limited).toMatchObject({ status: "not_attempted", code: "rate_limited", retryable: true });
+    expect(limited.retryAfterSeconds).toBeGreaterThanOrEqual(1);
+    expect(limited.retryAfterSeconds).toBeLessThanOrEqual(60);
+    const refused = await f.app.inject({ method: "GET", url: "/api/auth/me", headers: { authorization: "Bearer " + f.bearer } });
+    expect(refused.statusCode).toBe(429);
+    expect(Number(refused.headers["retry-after"])).toBeGreaterThanOrEqual(1);
     expect((await f.admin.post("/api/databases/" + f.databaseId + "/query", {})).json().total).toBe(1);
+  });
+
+  it("reads receipt status without reserving identities", async () => {
+    const f = await fixture();
+    const client = await connect(f.base, f.bearer);
+    const done = f.item({ [f.score]: 1 });
+    const created = (await invoke(client, "add_database_rows", { databaseId: f.databaseId, items: [done] })).results[0];
+    const unused = f.item({ [f.score]: 2 });
+    const status = await invoke(client, "get_bulk_receipts", { databaseId: f.databaseId, operationIds: [done.operationId, unused.operationId] });
+    expect(status.receipts).toEqual([
+      { operationId: done.operationId, kind: "create", status: "committed", rowId: created.rowId },
+      { operationId: unused.operationId, status: "unknown" },
+    ]);
+    // The unused identity is still admissible: a status read never reserved it.
+    expect((await invoke(client, "add_database_rows", { databaseId: f.databaseId, items: [unused] })).results[0].status).toBe("committed");
+    const readOnly = (await f.admin.post("/api/tokens", { name: "Reader", workspaceIds: [f.space], readOnly: true, expiresInDays: null })).json().token;
+    const reader = await connect(f.base, readOnly);
+    // Receipts belong to the user, not to one token; read-only tokens may read them.
+    expect((await invoke(reader, "get_bulk_receipts", { databaseId: f.databaseId, operationIds: [done.operationId] })).receipts[0].status).toBe("committed");
   });
 
   it("keeps a bounded durable receipt keyspace without silent eviction", async () => {

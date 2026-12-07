@@ -12,7 +12,7 @@ import { linkedCreate, linkedAdd, linkedUpdate } from "./linked-view-contract.js
 import { widgetCreate, widgetUpdate } from "./dashboard-widget-contract.js";
 
 import { columnGroupCreate, columnGroupResize } from "./dashboard-layout-contract.js";
-import { bulkId, bulkCreateItem, bulkUpdateItem, conflictPolicy, bytes, itemLimitError, issuanceTargets, normalizeOperationId, identityStop, nonRetryableTail, BULK_BUDGET_MS, MAX_BULK_BYTES, MAX_BULK_ROWS, type BulkResult } from "./bulk-row-contract.js";
+import { bulkId, operationId as bulkOperationId, bulkCreateItem, bulkUpdateItem, conflictPolicy, bytes, itemLimitError, issuanceTargets, normalizeOperationId, identityStop, nonRetryableTail, BULK_BUDGET_MS, MAX_BULK_BYTES, MAX_BULK_ROWS, type BulkResult } from "./bulk-row-contract.js";
 import type { ProseMirrorNode } from "./collab.js";
 import { contentRevision } from "./dashboard-blocks.js";
 import { toMarkdown } from "./markdown.js";
@@ -27,7 +27,7 @@ Prefer append_to_page to add to a page and replace_page_section to change one pa
 
 /** An error to show the agent: what the API answered. */
 class ApiError extends Error {
-  constructor(message: string, readonly status?: number, readonly code?: string) { super(message); }
+  constructor(message: string, readonly status?: number, readonly code?: string, readonly retryAfterSeconds?: number) { super(message); }
 }
 
 type Call = <T>(method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", url: string, body?: unknown) => Promise<T>;
@@ -46,7 +46,12 @@ function apiCaller(app: FastifyInstance, req: FastifyRequest): Call {
       ...(body === undefined ? {} : { payload: JSON.stringify(body) }),
     });
     const json = res.body ? JSON.parse(res.body) : {};
-    if (res.statusCode >= 400) throw new ApiError(json.message ?? json.error ?? `HTTP ${res.statusCode}`, res.statusCode, typeof json.error === "string" ? json.error : undefined);
+    if (res.statusCode >= 400) {
+      const retry = res.statusCode === 429 ? Number(res.headers["retry-after"]) : NaN;
+      const retryAfter = Number.isFinite(retry) && retry > 0 ? retry : undefined;
+      const message = json.message ?? json.error ?? `HTTP ${res.statusCode}`;
+      throw new ApiError(retryAfter ? `${message} Retry after ${retryAfter} s.` : message, res.statusCode, typeof json.error === "string" ? json.error : undefined, retryAfter);
+    }
     return json;
   };
 }
@@ -539,6 +544,12 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     async ({ pageId }) => json(await call("GET", "/pages/" + encodeURIComponent(pageId) + "/dashboard-layout")),
   );
 
+  tool("get_bulk_receipts", {
+    title: "Read bulk receipt status",
+    description: "Read-only status of your own bulk operations in one database by operationId: committed, conflict, indeterminate or unknown (no retained receipt, which does not prove the operation never ran). Never reserves, replays or issues identities, unlike retrying an operation.",
+    inputSchema: { databaseId: bulkId, operationIds: z.array(bulkOperationId).min(1).max(MAX_BULK_ROWS) },
+    annotations: read,
+  }, async ({ databaseId, operationIds }) => json(await call("POST", "/databases/" + encodeURIComponent(databaseId) + "/bulk-receipts/status", { operationIds })), true);
   tool(
     "list_page_versions",
     {
@@ -1045,7 +1056,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
           if (error instanceof ApiError && error.status !== undefined && error.status < 500) {
             const code = error.code && /^[a-z0-9_]{1,64}$/.test(error.code) ? error.code : "native_rejection";
             if (error.status === 429) {
-              result = { status: "not_attempted", code: "rate_limited", retryable: true };
+              result = { status: "not_attempted", code: "rate_limited", retryable: true, ...(error.retryAfterSeconds ? { retryAfterSeconds: error.retryAfterSeconds } : {}) };
               stop = "rate_limited";
             } else {
               result = { status: error.status === 409 ? "conflict" : "rejected", code };
@@ -1067,21 +1078,21 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
 
   tool("issue_bulk_operation_ids", {
     title: "Issue bounded bulk operation identities",
-    description: "Issue 1–30 nonrenewable V2 identities for newly intended operations after fresh list_databases(includeBulkContract=true) discovery. Persist the exact identity and request before dispatch. Never issue a replacement for an uncertain previous mutation.",
+    description: "Issue 1–100 nonrenewable V2 identities for newly intended operations after fresh list_databases(includeBulkContract=true) discovery. Persist the exact identity and request before dispatch. Never issue a replacement for an uncertain previous mutation.",
     inputSchema: { databaseId: bulkId, targets: issuanceTargets },
     annotations: write,
   }, async ({ databaseId, targets }) => json(await call("POST", "/databases/" + encodeURIComponent(databaseId) + "/bulk-operation-ids", { targets })), true);
 
   tool("add_database_rows", {
     title: "Add database rows (bounded bulk)",
-    description: "Create 1–30 rows in one database. Obtain V2 operationIds from issue_bulk_operation_ids and retain them across retries; legacy UUIDs are replay-only. Sequential partial success; never blindly repeat indeterminate items. Values use native property IDs or names. Optional Markdown; bounded payload.",
+    description: "Create 1–100 rows in one database. Obtain V2 operationIds from issue_bulk_operation_ids and retain them across retries; legacy UUIDs are replay-only. Sequential partial success; never blindly repeat indeterminate items. Values use native property IDs or names. Optional Markdown; bounded payload.",
     inputSchema: { databaseId: bulkId, items: z.array(bulkCreateItem).min(1).max(MAX_BULK_ROWS) },
     annotations: write,
   }, async (args, signal) => bulkRows(args, "create", signal), true);
 
   tool("update_database_rows", {
     title: "Update database rows (bounded bulk)",
-    description: "Patch 1–30 existing rows in one database. Default requires each expectedRevision from query_database(includeRowRevision=true); use unconditional_patch explicitly only when intended. Use server-issued V2 identities for new intents and reuse exact identities for retries; legacy UUIDs are replay-only.",
+    description: "Patch 1–100 existing rows in one database. Default requires each expectedRevision from query_database(includeRowRevision=true); use unconditional_patch explicitly only when intended. Use server-issued V2 identities for new intents and reuse exact identities for retries; legacy UUIDs are replay-only.",
     inputSchema: { databaseId: bulkId, items: z.array(bulkUpdateItem).min(1).max(MAX_BULK_ROWS), conflictPolicy: conflictPolicy.optional() },
     annotations: write,
   }, async (args, signal) => bulkRows(args, "update", signal), true);

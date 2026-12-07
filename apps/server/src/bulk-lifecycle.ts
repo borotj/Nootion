@@ -4,6 +4,7 @@ import type { Db, DbLike } from "./db/index.js";
 import { auditEvents, bulkReceiptState, bulkRowReceipts } from "./db/schema.js";
 import { HttpError } from "./http.js";
 import { timeOrderedId } from "./audit.js";
+import { MAX_BULK_ROWS } from "./bulk-row-contract.js";
 
 export const RECEIPT_LIMIT = 100_000;
 export const SCOPED_RECEIPT_LIMIT = 10_000;
@@ -26,7 +27,7 @@ const stateWhere = eq(bulkReceiptState.id, stateId);
 const terminal = sql`${bulkRowReceipts.phase} in ('committed','conflict','closed_unknown')`;
 
 export const receiptContract = (admissionMode: "v2_only" | "closed") => ({
-  contractVersion: 2, admissionMode, legacyReplay: "retained_only", identityFormat: "server_issued_v2", maxItems: 30,
+  contractVersion: 2, admissionMode, legacyReplay: "retained_only", identityFormat: "server_issued_v2", maxItems: MAX_BULK_ROWS,
 } as const);
 
 /** Native single-instance server. SQLite serializes reservations; the signer stays in memory. */
@@ -153,7 +154,7 @@ export class BulkLifecycle {
 
   issue(scope: Scope, targets: Target[]) {
     if (this.draining) throw closed();
-    if (!targets.length || targets.length > 30) throw new HttpError(400, "invalid_input", "Issue 1–30 operation identities.");
+    if (!targets.length || targets.length > MAX_BULK_ROWS) throw new HttpError(400, "invalid_input", `Issue 1–${MAX_BULK_ROWS} operation identities.`);
     this.rotateIfDue();
     const { sample } = this.clock(this.db, false);
     if (sample - this.generationStart >= ADMISSION_MS) throw closed();
