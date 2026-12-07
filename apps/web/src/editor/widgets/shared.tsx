@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Settings2 } from "lucide-react";
 import { allViewFilters, applyViewOrUnavailable, hasRelationIdentityFilters, isComputedVisualProperty, t, type ViewContext } from "@nootion/shared";
 import { useConnectivityGeneration, useOnline } from "../../lib/api";
@@ -103,8 +103,11 @@ export function useViewRows(databaseId: string | null, viewId: string | null) {
   }, [ctx, missingView, view?.config, online, db.isError]);
   const identityUnavailable = evaluated === null;
   const qc = useQueryClient();
-  // Read at each render: starting and ending the refetch that clears it re-render the widget.
-  const invalidated = !!databaseId && qc.getQueryState(dbKey(databaseId))?.isInvalidated === true;
+  // Invalidation is query state, not part of the tracked query result: subscribe to it.
+  const invalidated = useSyncExternalStore(
+    useCallback((notify: () => void) => qc.getQueryCache().subscribe(notify), [qc]),
+    () => !!databaseId && qc.getQueryState(dbKey(databaseId))?.isInvalidated === true,
+  );
   const calculationReady = isCalculationReady({ online, success: db.isSuccess, fetchedAfterMount: db.isFetchedAfterMount,
     native: isNativeDatabaseSnapshot(data, connectivityGeneration), invalidated, pending, mutating });
   const { hasComputedFilters, computedFilterUnavailable } = useMemo(() => {
