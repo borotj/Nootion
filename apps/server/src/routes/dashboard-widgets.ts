@@ -226,6 +226,8 @@ export const dashboardWidgetRoutes: FastifyPluginAsync = async (app) => {
           attrs.sources = next.sources.map(s => ({ ...old.find(o => o.databaseId === s.databaseId), ...s }));
         } else attrs[nativeKey(key)] = nextFields[key];
       }
+      // A chart restricted to rows linked to its page names a relation of the previous database: drop it with the database.
+      if (next.kind === "chart" && "databaseId" in attrs && block.node.attrs?.hostRelation != null) attrs.hostRelation = null;
       if (input.legacyPath) attrs.blockId = input.blockId;
       changed = Object.keys(attrs).length > 0;
       return changed ? { path: block.path, attrs } : null;

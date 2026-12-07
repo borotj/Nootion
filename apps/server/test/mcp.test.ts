@@ -897,6 +897,11 @@ describe("MCP server", () => {
     const edition = await invoke("add_database_row", { databaseId: editions.id, values: {} });
     await invoke("append_database_chart", { pageId: edition.id, databaseId: items.id, groupBy: items.columns.find((c: { name: string }) => c.name === "Theme").id, hostRelation: link.id });
     expect(await invoke("list_database_charts", { pageId: edition.id })).toEqual([expect.objectContaining({ databaseId: items.id, hostRelation: link.id })]);
+    // Moving the chart to another database through the widget tools drops the relation of the previous one.
+    const layout = await invoke("list_dashboard_widgets", { pageId: edition.id });
+    const chart = layout.blocks.find((b: { kind: string }) => b.kind === "chart");
+    await invoke("update_dashboard_widget", { pageId: edition.id, blockId: chart.blockId, expectedRevision: layout.revision, config: { kind: "chart", databaseId: editions.id, groupBy: null } });
+    expect(await invoke("list_database_charts", { pageId: edition.id })).toEqual([expect.objectContaining({ databaseId: editions.id, hostRelation: null })]);
   });
 
   it("accepts plain attachment IDs for a file cell and refuses IDs of another page", async () => {

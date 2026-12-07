@@ -770,15 +770,12 @@ export function checkFormula(properties: DatabaseProperty[], propId: string | nu
 }
 
 /**
- * Checks values sent for a row and returns those to store. Throws 400 on anything invalid:
- * unknown or computed column, wrong type, unknown option, unknown person, file of another page.
- */
-/**
  * A file cell may also be given as plain attachment IDs (or a mix): each ID takes the name the attachment was uploaded with.
  * IDs not attached to the row are left as they are, so that validation refuses them.
  */
 function fileEntries(db: DbLike, rowId: string | null, raw: unknown): unknown {
-  if (!Array.isArray(raw) || !raw.some(item => typeof item === "string")) return raw;
+  // Oversized lists are left to the schema, which refuses them before any lookup.
+  if (!Array.isArray(raw) || raw.length > 50 || !raw.some(item => typeof item === "string")) return raw;
   const ids = raw.filter((item): item is string => typeof item === "string");
   const names = new Map(
     rowId
@@ -789,6 +786,10 @@ function fileEntries(db: DbLike, rowId: string | null, raw: unknown): unknown {
   return raw.map(item => (typeof item === "string" ? { id: item, name: (names.get(item) ?? "").slice(0, 255) } : item));
 }
 
+/**
+ * Checks values sent for a row and returns those to store. Throws 400 on anything invalid:
+ * unknown or computed column, wrong type, unknown option, unknown person, file of another page.
+ */
 export function validateValues(db: DbLike, properties: DatabaseProperty[], rowId: string | null, input: Record<string, unknown>) {
   const byId = new Map(properties.map((p) => [p.id, p]));
   const out: Record<string, CellValue> = {};
