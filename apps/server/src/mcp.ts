@@ -173,7 +173,6 @@ function validateSchemaConfig(type: PropertyType, config: PropertyConfig, existi
   if (config.options) {
     const ids = new Set(config.options.map((option) => option.id));
     if (ids.size !== config.options.length) throw new ApiError("Option IDs must be unique.");
-    if (existing?.config.options?.some((option) => !ids.has(option.id))) throw new ApiError("Removing options is not supported.");
   }
   return merged;
 }
@@ -937,11 +936,11 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     "update_database_property",
     {
       title: "Update database property",
-      description: "Renames a property or changes supported settings without changing its type, deleting options or retargeting relations. Use property IDs from get_database_schema.",
-      inputSchema: { databaseId: id("database"), propertyId: id("property"), name: z.string().trim().min(1).max(100).optional(), config: schemaConfig.optional() },
+      description: "Renames a property or changes supported settings without changing its type or retargeting relations. Options keep their IDs: rename one by changing its name; omit one to remove it. Removing options that rows use is refused while a formula or rollup reads the property, and otherwise needs confirm: true (those cells are cleared). Use property IDs from get_database_schema.",
+      inputSchema: { databaseId: id("database"), propertyId: id("property"), name: z.string().trim().min(1).max(100).optional(), config: schemaConfig.optional(), confirm: z.boolean().optional().describe("Allow removing options that rows still use; their cells are cleared. Default false.") },
       annotations: write,
     },
-    async ({ databaseId, propertyId, name, config }) => {
+    async ({ databaseId, propertyId, name, config, confirm }) => {
       const database = await readSchema(call, databaseId);
       const existing = database.properties.find((p) => p.id === propertyId);
       if (!existing) throw new ApiError("Property not found.");
@@ -949,8 +948,26 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
       if (name === undefined && config === undefined) throw new ApiError("Supply a name or configuration.");
       const validated = config === undefined ? undefined : validateSchemaConfig(existing.type, config, existing);
       if (validated !== undefined) await checkSchemaTarget(call, existing.type, validated, database.properties);
-      const { property } = await call<{ property: DatabaseProperty }>("PATCH", `/databases/${encodeURIComponent(databaseId)}/properties/${encodeURIComponent(propertyId)}`, { ...(name !== undefined ? { name } : {}), ...(validated !== undefined ? { config: validated } : {}) });
+      const { property } = await call<{ property: DatabaseProperty }>("PATCH", `/databases/${encodeURIComponent(databaseId)}/properties/${encodeURIComponent(propertyId)}?guard=removal${confirm ? "&confirm=true" : ""}`, { ...(name !== undefined ? { name } : {}), ...(validated !== undefined ? { config: validated } : {}) });
       return json(property);
+    },
+  );
+
+  tool(
+    "delete_database_property",
+    {
+      title: "Delete database property",
+      description: "Permanently deletes a property and its values in every row; values are not kept in page history. Refused while a formula or rollup depends on it (they are listed), for the title and for sub-item or dependency properties. A property that still holds values needs confirm: true. Deleting one side of a two-way relation leaves the other side as a one-way relation.",
+      inputSchema: { databaseId: id("database"), propertyId: id("property"), confirm: z.boolean().optional().describe("Allow erasing existing values. Default false.") },
+      annotations: { ...write, destructiveHint: true },
+    },
+    async ({ databaseId, propertyId, confirm }) => {
+      const database = await readSchema(call, databaseId);
+      const existing = database.properties.find((p) => p.id === propertyId);
+      if (!existing) throw new ApiError("Property not found.");
+      await call("DELETE", `/databases/${encodeURIComponent(databaseId)}/properties/${encodeURIComponent(propertyId)}?guard=removal${confirm ? "&confirm=true" : ""}`);
+      const reciprocal = existing.type === "relation" ? existing.config.twinPropertyId ?? null : null;
+      return json({ deleted: true, propertyId, ...(reciprocal ? { reciprocalNowOneWay: reciprocal } : {}) });
     },
   );
 

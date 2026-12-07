@@ -77,13 +77,15 @@ Agents that only know OAuth connect as Claude does above.
 | `list_page_versions`, `read_page_version`, `restore_page_version` | Lists, reads and restores versions from a page's history. |
 | `update_page`, `move_page`, `trash_page` | Renames, moves, or moves to the trash (from which you can restore it). |
 | `create_database` | A new database with the columns asked for. |
-| `create_database_property`, `update_database_property` | Creates typed properties, including two-way relations, rollups and formulas; renames or updates safe settings. |
+| `create_database_property`, `update_database_property` | Creates typed properties, including two-way relations, rollups and formulas; renames or updates safe settings and select options. |
+| `delete_database_property` | Deletes a property no formula or rollup depends on; erasing values needs explicit confirmation. |
 | `add_database_row`, `update_database_row` | Adds a row (with its page content), or changes cells. |
 | `add_database_rows`, `update_database_rows` | Bounded sequential creation or guarded patch of rows in one database; durable operation receipts. |
 
 With read-only access, an agent only gets the reading tools. It acts as you: it can't reach what you can't, and its
-changes show at once to people who have the page open. It can't delete anything for good, change sharing, public
-links, your account or the administration.
+changes show at once to people who have the page open. It can't delete pages for good, change sharing, public
+links, your account or the administration; deleting a database property or option is permanent and needs explicit
+confirmation when values would be lost.
 
 The runtime tool catalogue (`tools/list`) and its input schemas are the authority for parameters, limits, allowed types and defaults. The sections below describe behavior that is not apparent from the schema. See [API.md](API.md) for native routes and [source](../apps/server/src/mcp.ts) for the definitions.
 
@@ -95,7 +97,9 @@ The runtime tool catalogue (`tools/list`) and its input schemas are the authorit
 
 ### Database properties and queries
 
-Read stable property IDs using `get_database_schema`. Property creation supports typed native config, including two-way relations (the reciprocal ID is returned), rollups and formulas. Updates preserve omitted settings; deletion, type conversion, retargeting and option removal are not exposed by MCP. Read the schema before retrying uncertain creation; it is not atomically idempotent. Native roles, scope, locks and validation apply. Unique ID prefixes are trimmed, up to 20 Unicode letters/numbers/underscores (empty allowed); the runtime enforces this without a client-facing Unicode regex.
+Read stable property IDs using `get_database_schema`. Property creation supports typed native config, including two-way relations (the reciprocal ID is returned), rollups and formulas. Updates preserve omitted settings; type conversion and retargeting are not exposed by MCP. Options keep their IDs: change a name to rename one, omit one to remove it. Read the schema before retrying uncertain creation; it is not atomically idempotent. Native roles, scope, locks and validation apply. Unique ID prefixes are trimmed, up to 20 Unicode letters/numbers/underscores (empty allowed); the runtime enforces this without a client-facing Unicode regex.
+
+`delete_database_property` refuses while a formula or rollup reads the property in any live database, including formulas reading a column of that name through `current.prop()` (matched by name in every database, conservatively). Option removal applies the same check when rows use a removed option; removing unused options changes no result. Accessible dependents are listed by name, ID and database; others are only counted. Title, sub-item and dependency properties cannot be deleted this way. When rows still hold values (for options: the removed ones), the call is refused with the row count unless `confirm: true`; values are then erased and are not kept in page history. Deleting one side of a two-way relation leaves the other as a one-way relation. The checks run in the same request as the native deletion.
 
 Nested formulas may read numeric rollups, and another database may roll up that formula. Use row identity rather than titles for traversal and deduplication (e.g. `prop("Groups").map(current.prop("Entries")).flat().unique().map(id(current))`). Serialized formula lists are display strings, not relations; do identity traversal before serialization. A failed configured rollup is omitted from MCP values, not zero; dependent formulas return native errors. See [calculation semantics](API.md#nested-calculation-semantics) for limits and permission rules.
 
