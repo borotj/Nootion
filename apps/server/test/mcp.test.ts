@@ -71,6 +71,7 @@ describe("MCP server", () => {
       "delete_database_property",
       "create_database_view",
       "update_database_view",
+      "delete_database_view",
       "append_database_chart",
       "create_dashboard_widget",
       "create_dashboard_column_group",
@@ -297,7 +298,7 @@ describe("MCP server", () => {
       const client = await connect(await token([personal], readOnly));
       try {
         const { tools } = await client.listTools();
-        expect(tools).toHaveLength(readOnly ? 18 : 48);
+        expect(tools).toHaveLength(readOnly ? 18 : 49);
         for (const tool of tools) checkPatterns(tool.inputSchema, tool.name);
         for (const name of ["read_page", "query_database"]) {
           const schema = tools.find(t => t.name === name)!.inputSchema;
@@ -1124,6 +1125,42 @@ describe("MCP server", () => {
     expect((await call(client, "append_database_chart", { pageId: page.id, databaseId: db.id, hostRelation: score })).error).toBe(true);
     expect((await invoke("query_database", { databaseId: db.id })).total).toBe(2);
     expect((await call(client, "read_page", { pageId: page.id })).text).toContain("Keep this text.");
+  });
+
+  it("deletes ordinary database views, never the last one", async () => {
+    const client = await connect(await token([personal], false));
+    const invoke = async (name: string, args: Record<string, unknown>) => {
+      const result = await call(client, name, args);
+      expect(result.error, result.text).toBe(false);
+      return result.json();
+    };
+    const db = await invoke("create_database", { spaceId: personal, title: "View cleanup", columns: [{ name: "Note", type: "text" }] });
+    const other = await invoke("create_database", { spaceId: personal, title: "Other views", columns: [{ name: "X", type: "text" }] });
+    const title = db.columns.find((p: { type: string }) => p.type === "title").name;
+    await invoke("add_database_row", { databaseId: db.id, values: { [title]: "Kept" } });
+    const leftover = await invoke("create_database_view", { databaseId: db.id, name: "Leftover", type: "table" });
+    const before = await invoke("list_database_views", { databaseId: db.id });
+    expect((await call(client, "delete_database_view", { databaseId: other.id, viewId: leftover.id })).error).toBe(true);
+    expect((await call(client, "delete_database_view", { databaseId: db.id, viewId: randomUUID() })).error).toBe(true);
+    expect(await invoke("list_database_views", { databaseId: db.id })).toEqual(before);
+    const deleted = await invoke("delete_database_view", { databaseId: db.id, viewId: leftover.id });
+    expect(deleted).toMatchObject({ deleted: true, viewId: leftover.id });
+    const after = await invoke("list_database_views", { databaseId: db.id });
+    expect(after.map((v: { id: string }) => v.id)).not.toContain(leftover.id);
+    expect(deleted.remainingViews.map((v: { id: string }) => v.id)).toEqual(after.map((v: { id: string }) => v.id));
+    expect(after).toHaveLength(before.length - 1);
+    while ((await invoke("list_database_views", { databaseId: db.id })).length > 1) {
+      const [first] = await invoke("list_database_views", { databaseId: db.id });
+      await invoke("delete_database_view", { databaseId: db.id, viewId: first.id });
+    }
+    const [last] = await invoke("list_database_views", { databaseId: db.id });
+    const refused = await call(client, "delete_database_view", { databaseId: db.id, viewId: last.id });
+    expect(refused.error).toBe(true);
+    expect(refused.text).toContain("last view");
+    expect(await invoke("list_database_views", { databaseId: db.id })).toHaveLength(1);
+    expect((await invoke("query_database", { databaseId: db.id })).total).toBe(1);
+    const readonly = await connect(await token([personal], true));
+    expect((await readonly.listTools()).tools.map(t => t.name)).not.toContain("delete_database_view");
   });
 
   it("creates and edits all six native database-backed widgets with guarded identity", async () => {
