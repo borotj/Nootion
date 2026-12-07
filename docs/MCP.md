@@ -71,6 +71,7 @@ Agents that only know OAuth connect as Claude does above.
 | `create_database_view`, `update_database_view` | Creates and configures ordinary database views. |
 | `append_database_chart` | Appends a native dynamic chart to an authorized page. |
 | `query_database` | Rows filtered and sorted, with their values by column name. |
+| `aggregate_database` | Counts matching rows per value of one property. |
 | `create_page` | A new page, with its content in Markdown. |
 | `capture_to_inbox` | Drops a quick note in your inbox, to file later. |
 | `append_to_page`, `replace_page_content` | Adds to a page, or rewrites it (the previous content stays in its history). |
@@ -108,7 +109,7 @@ For relation filters, use `contains_id` / `not_contains_id` with one native targ
 
 View settings (`create_database_view`, `update_database_view`, `update_linked_database_view`) accept `filterGroup`: a tree of `{ "mode": "and" | "or", "children": [...] }` groups whose leaves are ordinary filters, nested up to 8 levels with at most 50 conditions. It replaces `filters` and `filterMode` for that view; `simpleFilters` still apply on top. `null` removes the tree. Setting a tree drops the flat `filters` and `filterMode`, and setting only `filters` drops the tree. Each node is either a condition (`propertyId`, `operator`, `value` only) or a group, never both. The tools reject conditions with an unknown property or an incomplete value; an inactive condition stored through another route is ignored, and so is a group left without any. Ad-hoc `query_database` filters stay flat; saved views carry the tree. Relation identity rules inside the tree are checked like flat ones.
 
-`query_database` paginates (at most 200 rows per MCP call). Follow the cursor; do not infer completeness from a truncated result. `read_page` uses the exact native row read, including individually shared rows within token scope without parent database access. Plain pages and templates retain the page-only projection.
+`query_database` paginates (at most 200 rows per MCP call). Follow the cursor; do not infer completeness from a truncated result. The cursor is opaque and resumes after the last row returned, so rows added or removed before it neither repeat nor skip later rows; if that row no longer matches, paging resumes at its former position. Rows whose sort value changes between pages can still move. `columns` limits the values returned (the title is always included); it reduces the answer, not the server's calculation. `aggregate_database` counts matching rows per value of one property without returning rows (multi-valued cells count once per value, empty cells form a null group, at most 500 groups). `read_page` uses the exact native row read, including individually shared rows within token scope without parent database access. Plain pages and templates retain the page-only projection.
 
 ### Bulk rows and receipts
 
