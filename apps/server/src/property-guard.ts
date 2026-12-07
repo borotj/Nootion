@@ -3,7 +3,7 @@ import { atLeast, formulaReferences, parseFormula, type DatabaseProperty, type F
 import { databaseProperties, pages } from "./db/schema.js";
 import type { Db } from "./db/index.js";
 import { HttpError } from "./http.js";
-import { getPageRole } from "./permissions.js";
+import { getChain, getPageRole, isTrashed } from "./permissions.js";
 import { listRowPages } from "./databases.js";
 
 /** A property whose calculation reads the one being removed. */
@@ -61,7 +61,7 @@ function relatedReferences(node: FormulaNode): string[] {
 
 /**
  * Formulas and rollups, in any live database, that read `prop` of `databaseId`.
- * Related formula references (current.prop) are matched by name in every database related to this one: conservative.
+ * Related formula references (current.prop, possibly over several relations) are matched by name in every database: conservative.
  */
 export function propertyDependents(db: Db, databaseId: string, prop: DatabaseProperty): PropertyDependent[] {
   const rows = db
@@ -70,7 +70,6 @@ export function propertyDependents(db: Db, databaseId: string, prop: DatabasePro
     .innerJoin(pages, eq(pages.id, databaseProperties.databaseId))
     .where(and(inArray(databaseProperties.type, ["formula", "rollup", "relation"]), isNull(pages.deletedAt)))
     .all();
-  const relatedDatabases = new Set(rows.filter((r) => r.type === "relation" && r.config.databaseId === databaseId).map((r) => r.databaseId));
   const out: PropertyDependent[] = [];
   for (const r of rows) {
     if (r.id === prop.id) continue;
@@ -80,10 +79,10 @@ export function propertyDependents(db: Db, databaseId: string, prop: DatabasePro
     } else if (r.type === "formula") {
       const node = parse(r.config.expression);
       if (node) {
-        uses = (r.databaseId === databaseId && formulaReferences(node).includes(prop.name)) || (relatedDatabases.has(r.databaseId) && relatedReferences(node).includes(prop.name));
+        uses = (r.databaseId === databaseId && formulaReferences(node).includes(prop.name)) || relatedReferences(node).includes(prop.name);
       }
     }
-    if (uses) out.push({ databaseId: r.databaseId, propertyId: r.id, name: r.name, type: r.type as "formula" | "rollup" });
+    if (uses && !isTrashed(getChain(db, r.databaseId))) out.push({ databaseId: r.databaseId, propertyId: r.id, name: r.name, type: r.type as "formula" | "rollup" });
   }
   return out;
 }
@@ -93,7 +92,7 @@ export function rowsWithValues(db: Db, databaseId: string, prop: DatabasePropert
   let count = 0;
   for (const row of listRowPages(db, databaseId)) {
     const v = (row.props as Record<string, unknown> | null)?.[prop.id];
-    if (v === null || v === undefined || v === "" || (Array.isArray(v) && !v.length)) continue;
+    if (v === null || v === undefined || v === "" || v === false || (Array.isArray(v) && !v.length)) continue;
     if (optionIds && !(Array.isArray(v) ? v : [v]).some((x) => typeof x === "string" && optionIds.has(x))) continue;
     count++;
   }
@@ -101,11 +100,13 @@ export function rowsWithValues(db: Db, databaseId: string, prop: DatabasePropert
 }
 
 /**
- * Refuses a guarded removal while calculations depend on it, or while it would erase values without confirmation.
+ * Refuses a guarded removal while calculations depend on it (for options: on values they hold), or while it would erase values without confirmation.
  * Dependents the caller cannot read (or that are outside the token's scope) are counted, never named.
  */
 export function assertRemovable(db: Db, userId: string, databaseId: string, prop: DatabaseProperty, guard: RemovalGuard, removedOptions?: Set<string>) {
-  if (!removedOptions) {
+  // Removing options no row uses changes no calculated result.
+  const count = rowsWithValues(db, databaseId, prop, removedOptions);
+  if (!removedOptions || count) {
     const dependents = propertyDependents(db, databaseId, prop);
     if (dependents.length) {
       const visible = dependents.filter((d) => atLeast(getPageRole(db, userId, d.databaseId), "viewer"));
@@ -115,9 +116,7 @@ export function assertRemovable(db: Db, userId: string, databaseId: string, prop
       throw new HttpError(409, "property_in_use", `Property is used by: ${names.join("; ")}. Update or remove them first.`);
     }
   }
-  if (guard.confirm) return;
-  const count = rowsWithValues(db, databaseId, prop, removedOptions);
-  if (count) {
+  if (count && !guard.confirm) {
     throw new HttpError(409, "values_present", `${count} ${count === 1 ? "row holds" : "rows hold"} values that would be erased. Repeat with confirm: true to remove them.`);
   }
 }

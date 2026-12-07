@@ -878,7 +878,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     "update_database_property",
     {
       title: "Update database property",
-      description: "Renames a property or changes supported settings without changing its type or retargeting relations. Options keep their IDs: rename one by changing its name; omit one to remove it. Removal is refused while values use a removed option unless confirm is true (those cells are cleared). Use property IDs from get_database_schema.",
+      description: "Renames a property or changes supported settings without changing its type or retargeting relations. Options keep their IDs: rename one by changing its name; omit one to remove it. Removing options that rows use is refused while a formula or rollup reads the property, and otherwise needs confirm: true (those cells are cleared). Use property IDs from get_database_schema.",
       inputSchema: { databaseId: id("database"), propertyId: id("property"), name: z.string().trim().min(1).max(100).optional(), config: schemaConfig.optional(), confirm: z.boolean().optional().describe("Allow removing options that rows still use; their cells are cleared. Default false.") },
       annotations: write,
     },

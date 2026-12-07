@@ -709,6 +709,30 @@ describe("MCP server", () => {
     const values = (await invoke("query_database", { databaseId: tasks.id })).rows.find((r: { id: string }) => r.id === staged.id).values;
     expect(values.Stage).toBeUndefined();
 
+    // Used options cannot be removed while a calculation reads the property, even with confirmation.
+    const kind = await create(tasks.id, "Kind", "select", { options: [{ id: "x", name: "Bug", color: "red" }, { id: "y", name: "Chore", color: "gray" }] });
+    await invoke("add_database_row", { databaseId: tasks.id, values: { Kind: "Bug" } });
+    const isBug = await create(tasks.id, "Is bug", "formula", { expression: 'prop("Kind") == "Bug"' });
+    expect(await refusal("update_database_property", { databaseId: tasks.id, propertyId: kind.id, config: { options: [{ id: "y", name: "Chore", color: "gray" }] }, confirm: true })).toContain(`formula "Is bug" (${isBug.id})`);
+    await invoke("update_database_property", { databaseId: tasks.id, propertyId: kind.id, config: { options: [{ id: "x", name: "Bug", color: "red" }] } });
+
+    // A formula two relations away, and dependents under a trashed page, unchecked boxes as empty.
+    const chain = await invoke("create_database", { spaceId: personal, title: "Chain", columns: [] });
+    const hop = await create(chain.id, "Projects", "relation", { databaseId: projects.id });
+    const outer = await create(projects.id, "Tasks again", "relation", { databaseId: tasks.id });
+    const far = await create(chain.id, "Far", "formula", { expression: 'prop("Projects").map(current.prop("Tasks again")).flat().map(current.prop("Spare")).join(",")' });
+    expect(hop.id && outer.id).toBeTruthy();
+    expect(await refusal("delete_database_property", { databaseId: tasks.id, propertyId: (await prop(tasks.id, "Spare")).id })).toContain(`formula "Far" (${far.id})`);
+    const folder = await boris.createPage(personal, "Archive");
+    const archived = (await boris.post("/api/databases", { workspaceId: personal, title: "Archived", parentId: folder })).json().database;
+    const archivedLink = (await boris.post(`/api/databases/${archived.id}/properties`, { name: "Link", type: "relation", config: { databaseId: tasks.id } })).json().property;
+    const done = await create(tasks.id, "Done", "checkbox");
+    (await boris.post(`/api/databases/${archived.id}/properties`, { name: "Done sum", type: "rollup", config: { relationPropertyId: archivedLink.id, targetPropertyId: done.id, rollupFunction: "count_values" } })).json();
+    expect(await refusal("delete_database_property", { databaseId: tasks.id, propertyId: done.id })).toContain("Done sum");
+    expect((await boris.delete(`/api/pages/${folder}`)).statusCode).toBe(200);
+    await invoke("add_database_row", { databaseId: tasks.id, values: { Done: false } });
+    expect(await invoke("delete_database_property", { databaseId: tasks.id, propertyId: done.id })).toEqual({ deleted: true, propertyId: done.id });
+
     // Native requests without the guard keep their behavior.
     const plain = await create(tasks.id, "Plain", "number");
     await invoke("add_database_row", { databaseId: tasks.id, values: { Plain: 1 } });
