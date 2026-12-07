@@ -5,6 +5,7 @@ import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { Client, inviteUser, makeApp, setupAdmin } from "./helpers.js";
 import { writeContent } from "../src/collab.js";
+import { englishErrorsHeader } from "../src/i18n.js";
 import * as Y from "yjs";
 import { aggregateVisualGroups, visualProgress, type DatabaseData } from "@nootion/shared";
 
@@ -1039,6 +1040,10 @@ describe("MCP server", () => {
     // Messages to agents are in English, whatever the user's interface language (French here).
     const foreign = await call(owner, "update_database_row", { databaseId: db.id, rowId: other.id, values: { Files: [{ id: a.id, name: a.filename }] } });
     expect(foreign).toMatchObject({ error: true, text: "Unknown file: upload it to this row first." });
+    // Zod's own messages too, for the MCP server's calls only.
+    const invalid = { workspaceId: 42, title: "x" };
+    expect((await boris.post("/api/pages", invalid)).json().message).toContain("attendu");
+    expect((await boris.post("/api/pages", invalid, englishErrorsHeader)).json().message).toContain("expected");
     expect((await boris.patch("/api/databases/" + db.id + "/rows/" + other.id, { values: { Files: [{ id: a.id, name: a.filename }] } })).json().message).toBe("Fichier inconnu : envoyez-le d'abord sur cette ligne.");
     expect((await boris.put("/api/pages/" + row.id + "/shares", { userId: memberId, role: "viewer" })).statusCode).toBe(200);
     // The existing token retains its space scope after membership is revoked; only the row share remains.

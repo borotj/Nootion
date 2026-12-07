@@ -44,18 +44,18 @@ export function localeLabel(locale: Locale): string {
   return done < 100 ? `${LOCALE_NAMES[locale]} (${numberFormat({ style: "percent" }, INTL[locale]).format(done / 100)})` : LOCALE_NAMES[locale];
 }
 
-let resolveLocale: (key?: MessageKey) => Locale = () => DEFAULT_LOCALE;
+let resolveLocale: (key?: string) => Locale = () => DEFAULT_LOCALE;
 
 /**
  * Tells t() where to find the current language: the browser keeps it in memory,
- * the server reads it from the request being handled. `key` is the message being translated, if any.
+ * the server reads it from the request being handled. `key` names the message being translated, if any.
  */
-export function setLocaleResolver(resolve: (key?: MessageKey) => Locale): void {
+export function setLocaleResolver(resolve: (key?: string) => Locale): void {
   resolveLocale = resolve;
 }
 
-export function currentLocale(): Locale {
-  return resolveLocale();
+export function currentLocale(key?: string): Locale {
+  return resolveLocale(key);
 }
 
 export function isLocale(value: unknown): value is Locale {

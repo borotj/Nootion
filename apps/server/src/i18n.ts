@@ -1,12 +1,12 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import type { FastifyRequest } from "fastify";
-import { DEFAULT_LOCALE, isLocale, matchLocale, setLocaleResolver, type Locale, type MessageKey } from "@nootion/shared";
+import { DEFAULT_LOCALE, isLocale, matchLocale, setLocaleResolver, type Locale } from "@nootion/shared";
 
 // Messages built while handling a request (errors, exports, default names) use the language of the
 // signed-in user, or the browser's language for visitors.
 const storage = new AsyncLocalStorage<{ locale: Locale; englishErrors: boolean }>();
-const isError = (key: MessageKey) => /(^|\.)error\.|^validation\./.test(key);
+const isError = (key: string) => /(^|\.)error\.|^validation\./.test(key);
 setLocaleResolver((key) => {
   const store = storage.getStore();
   return store?.englishErrors && key && isError(key) ? "en" : (store?.locale ?? DEFAULT_LOCALE);

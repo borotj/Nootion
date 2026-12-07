@@ -53,7 +53,7 @@ function RowValues({
           className={`flex items-start text-xs [&_[role=gridcell]]:min-h-0 [&_[role=gridcell]]:py-0.5 [&_[role=gridcell]]:hover:bg-transparent ${className}`}
           title={c.prop.name}
         >
-          {labelledOnCard(c.prop) && <span className={cardLabelClass(c.prop)}>{c.prop.name}</span>}
+          {labelledOnCard(c.prop) && <span className={cardLabelClass(c.prop)} aria-hidden={c.prop.type === "checkbox" || undefined}>{c.prop.name}</span>}
           <div className="min-w-0 flex-1">
             <Cell
               prop={c.prop}
