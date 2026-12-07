@@ -22,7 +22,7 @@ import { t } from "@nootion/shared";
 import { pageIcon } from "../lib/icons";
 import { ShowMoreRows } from "./progressive";
 import { usePrinting } from "../lib/print";
-import { isEmpty, shownOnCard } from "./cardValues";
+import { cardLabelClass, isEmpty, labelledOnCard, shownOnCard } from "./cardValues";
 export { isEmpty, shownOnCard };
 
 /** Cards shown at first in each column, and added each time it is scrolled to the bottom. */
@@ -112,6 +112,8 @@ export function BoardView({
               key={row.id}
               draggable={movable}
               onDragStart={(e) => {
+                // In a page, the block around the view must not take over the drag (its preview and selection).
+                e.stopPropagation();
                 e.dataTransfer.effectAllowed = "move";
                 setDragging({ rowId: row.id, from: g.key });
               }}
@@ -135,24 +137,27 @@ export function BoardView({
                 .map((c) => (
                   <div
                     key={c.prop.id}
-                    className="-mx-2 text-xs [&_[role=gridcell]]:min-h-0 [&_[role=gridcell]]:py-0.5 [&_[role=gridcell]]:hover:bg-transparent"
+                    className="-mx-2 flex items-start text-xs [&_[role=gridcell]]:min-h-0 [&_[role=gridcell]]:py-0.5 [&_[role=gridcell]]:hover:bg-transparent"
                     title={c.prop.name}
                   >
-                    <Cell
-                      prop={c.prop}
-                      value={row.values[c.prop.id] ?? null}
-                      rowId={row.id}
-                      databaseId={data.id}
-                      people={data.people}
-                      editable={false}
-                      variant="panel"
-                      fileUrl={fileUrl}
-                      related={data.related}
-                      rollupTarget={data.rollupTargets[c.prop.id]}
-                      rowHref={(id) => rowHref({ id } as DatabaseRow)}
-                      onChange={() => {}}
-                      onCreateOption={() => Promise.reject(new Error("read-only"))}
-                    />
+                    {labelledOnCard(c.prop) && <span className={cardLabelClass(c.prop)}>{c.prop.name}</span>}
+                    <div className="min-w-0 flex-1">
+                      <Cell
+                        prop={c.prop}
+                        value={row.values[c.prop.id] ?? null}
+                        rowId={row.id}
+                        databaseId={data.id}
+                        people={data.people}
+                        editable={false}
+                        variant="panel"
+                        fileUrl={fileUrl}
+                        related={data.related}
+                        rollupTarget={data.rollupTargets[c.prop.id]}
+                        rowHref={(id) => rowHref({ id } as DatabaseRow)}
+                        onChange={() => {}}
+                        onCreateOption={() => Promise.reject(new Error("read-only"))}
+                      />
+                    </div>
                   </div>
                 ))}
             </article>
