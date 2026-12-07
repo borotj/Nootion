@@ -3,11 +3,11 @@ import { Settings2 } from "lucide-react";
 import { allViewFilters, applyViewOrUnavailable, hasRelationIdentityFilters, isComputedVisualProperty, t, type ViewContext } from "@nootion/shared";
 import { useConnectivityGeneration, useOnline } from "../../lib/api";
 import { useOfflineQueue } from "../../lib/offline";
-import { useIsMutating } from "@tanstack/react-query";
+import { useIsMutating, useQueryClient } from "@tanstack/react-query";
 import { useSession } from "../../lib/session";
 import { pageTitle } from "../../lib/tree";
 import { pageIcon } from "../../lib/icons";
-import { isNativeDatabaseSnapshot, useDatabase, useDatabaseList } from "../../database/hooks";
+import { dbKey, isNativeDatabaseSnapshot, useDatabase, useDatabaseList } from "../../database/hooks";
 import { Popover } from "../../database/Popover";
 import { tool } from "../HomeWidgets";
 import { isCalculationReady } from "./calculation";
@@ -102,8 +102,11 @@ export function useViewRows(databaseId: string | null, viewId: string | null) {
     return ctx && !missingView ? applyViewOrUnavailable(ctx, view?.config ?? {}) : [];
   }, [ctx, missingView, view?.config, online, db.isError]);
   const identityUnavailable = evaluated === null;
+  const qc = useQueryClient();
+  // Read at each render: starting and ending the refetch that clears it re-render the widget.
+  const invalidated = !!databaseId && qc.getQueryState(dbKey(databaseId))?.isInvalidated === true;
   const calculationReady = isCalculationReady({ online, success: db.isSuccess, fetchedAfterMount: db.isFetchedAfterMount,
-    native: isNativeDatabaseSnapshot(data, connectivityGeneration), pending, mutating });
+    native: isNativeDatabaseSnapshot(data, connectivityGeneration), invalidated, pending, mutating });
   const { hasComputedFilters, computedFilterUnavailable } = useMemo(() => {
     const computedFilters = allViewFilters(view?.config ?? {})
       .map(f => data?.properties.find(p => p.id === f.propertyId))
