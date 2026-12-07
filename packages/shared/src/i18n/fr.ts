@@ -1657,6 +1657,7 @@ export const fr: Messages = {
   "property.decimalsFormula": "Décimales (résultats numériques)",
   "property.delete": "Supprimer la colonne",
   "property.hideInView": "Masquer dans cette vue",
+  "property.hideInAllViews": "Masquer dans toutes les vues",
   "property.includeTime": "Inclure l'heure",
   "property.name": "Nom de la colonne",
   "property.options": "Options",

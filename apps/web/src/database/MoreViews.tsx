@@ -11,7 +11,7 @@ import {
 } from "@nootion/shared";
 import { Cell } from "./Cell";
 import { orderedColumns } from "./DatabaseTable";
-import { isEmpty } from "./BoardView";
+import { shownOnCard } from "./cardValues";
 import { galleryRefreshOf, isNativeDatabaseSnapshot, type useDatabaseActions } from "./hooks";
 import { useConnectivityGeneration, useOnline } from "../lib/api";
 import { useSession } from "../lib/session";
@@ -34,7 +34,7 @@ export interface MoreViewProps {
 
 /** Properties shown on a line or a card: the view's visible ones that have a value. */
 function shownProps(data: DatabaseData, view: DatabaseViewInfo, row: DatabaseRow) {
-  return orderedColumns(data.properties, view.config.columns).filter((c) => !c.col.hidden && c.prop.type !== "title" && !isEmpty(row.values[c.prop.id]));
+  return orderedColumns(data.properties, view.config.columns).filter((c) => !c.col.hidden && c.prop.type !== "title" && shownOnCard(c.prop, row.values[c.prop.id]));
 }
 
 function RowValues({
