@@ -53,13 +53,15 @@ describe("MCP server", () => {
   it("gives read-only tokens the reading tools only", async () => {
     const client = await connect(await token([personal], true));
     const names = (await client.listTools()).tools.map((t) => t.name);
-    const readTools = ["search", "list_spaces", "list_pages", "read_page", "list_databases", "get_database", "get_database_schema", "query_database", "download_attachment", "list_database_views", "list_database_charts", "list_linked_database_views", "list_dashboard_widgets", "list_dashboard_layout"];
+    const readTools = ["search", "list_spaces", "list_pages", "read_page", "list_databases", "get_database", "get_database_schema", "query_database", "download_attachment", "list_database_views", "list_database_charts", "list_linked_database_views", "list_dashboard_widgets", "list_dashboard_layout", "list_page_versions", "read_page_version"];
     const writeTools = [
       "create_page",
       "capture_to_inbox",
       "update_page",
       "append_to_page",
       "replace_page_content",
+      "replace_page_section",
+      "restore_page_version",
       "move_page",
       "trash_page",
       "create_database",
@@ -293,7 +295,7 @@ describe("MCP server", () => {
       const client = await connect(await token([personal], readOnly));
       try {
         const { tools } = await client.listTools();
-        expect(tools).toHaveLength(readOnly ? 14 : 41);
+        expect(tools).toHaveLength(readOnly ? 16 : 45);
         for (const tool of tools) checkPatterns(tool.inputSchema, tool.name);
         for (const name of ["read_page", "query_database"]) {
           const schema = tools.find(t => t.name === name)!.inputSchema;
@@ -631,6 +633,53 @@ describe("MCP server", () => {
       await scoped.close();
       await full.close();
     }
+  });
+
+  it("rewrites one page section in place and restores earlier versions", async () => {
+    const client = await connect(await token([personal], false));
+    const invoke = async (name: string, args: Record<string, unknown>) => {
+      const result = await call(client, name, args);
+      expect(result.error, result.text).toBe(false);
+      return result.text;
+    };
+    const pageId = await boris.createPage(personal, "Synthetic edition");
+    await writeContent(app.collab, app.db, pageId, { type: "doc", content: [
+      { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Summary" }] },
+      { type: "paragraph", content: [{ type: "text", text: "Old summary" }] },
+      { type: "heading", attrs: { level: 3 }, content: [{ type: "text", text: "Detail" }] },
+      { type: "paragraph", content: [{ type: "text", text: "Old detail" }] },
+      { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Charts" }] },
+      { type: "chart", attrs: { blockId: "c1", databaseId: "d1", viewId: null, kind: "bar", groupBy: null, measure: "count" } },
+      { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Twice" }] },
+      { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Twice" }] },
+    ] });
+    const head = JSON.parse((await invoke("read_page", { pageId })).split("\n\n")[0]!);
+    expect(head.contentRevision).toMatch(/^[0-9a-f]{64}$/);
+    const section = async (args: Record<string, unknown>) => call(client, "replace_page_section", { pageId, ...args });
+    expect((await section({ heading: "Missing", markdown: "x" })).error).toBe(true);
+    expect((await section({ heading: "Twice", markdown: "x" })).error).toBe(true);
+    expect((await section({ heading: "Summary", markdown: "x", expectedRevision: "0".repeat(64) })).error).toBe(true);
+    const done = await section({ heading: "Summary", markdown: "New **summary**\n\n- one\n- two", expectedRevision: head.contentRevision });
+    expect(done.error, done.text).toBe(false);
+    expect(done.json()).toMatchObject({ ok: true, replacedBlocks: 3, insertedBlocks: 2 });
+    const doc = (await boris.get(`/api/pages/${pageId}/content`)).json().content;
+    expect(doc.content.map((n: { type: string }) => n.type)).toEqual(["heading", "paragraph", "bulletList", "heading", "chart", "heading", "heading"]);
+    expect(doc.content[4].attrs.blockId).toBe("c1");
+
+    const versions = JSON.parse(await invoke("list_page_versions", { pageId }));
+    expect(versions.versions.length).toBeGreaterThanOrEqual(2);
+    const original = versions.versions.find((v: { agent: string | null }) => !v.agent);
+    expect(await invoke("read_page_version", { pageId, versionId: original.id })).toContain("Old detail");
+    await invoke("restore_page_version", { pageId, versionId: original.id });
+    expect((await boris.get(`/api/pages/${pageId}/content`)).json().markdown).toContain("Old summary");
+
+    await boris.patch(`/api/pages/${pageId}`, { locked: true });
+    expect((await section({ heading: "Charts", markdown: "x" })).error).toBe(true);
+    const readClient = await connect(await token([personal], true));
+    const readTools = (await readClient.listTools()).tools.map(t => t.name);
+    expect(readTools).toContain("list_page_versions");
+    expect(readTools).not.toContain("replace_page_section");
+    expect(readTools).not.toContain("restore_page_version");
   });
 
   it("keeps schema mutations within the token scope and rejects destructive configuration changes", async () => {
