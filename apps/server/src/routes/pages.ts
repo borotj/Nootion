@@ -45,6 +45,7 @@ import { isSyncedSpace, moveSubtreeToSpace, subtreeIds } from "../spaces-move.js
 import { syncReminders } from "../reminders.js";
 import { listBacklinks } from "../backlinks.js";
 import { getSnapshot, listVersions, recordAgentVersion, recordSnapshot } from "../history.js";
+import { currentTokenScope } from "../api-tokens.js";
 import { hasLinkLine, linkChildPage, unlinkChildPage, readContent, writeContent, type ProseMirrorNode } from "../collab.js";
 import { toMarkdown } from "../markdown.js";
 import { fromAutomation, rowSnapshot } from "../automations.js";
@@ -282,7 +283,7 @@ export const pageRoutes: FastifyPluginAsync = async (app) => {
     recordSnapshot(db, page.id, { content: readContent(app.collab, db, page.id), force: true });
     await writeContent(app.collab, db, page.id, snapshot.content as ProseMirrorNode);
     db.update(pages).set({ title: snapshot.title, updatedAt: new Date(), updatedBy: user.id }).where(eq(pages.id, page.id)).run();
-    recordSnapshot(db, page.id, { content: snapshot.content as ProseMirrorNode, authors: [user.id], force: true, restoredFrom: snapshot.createdAt });
+    recordSnapshot(db, page.id, { content: snapshot.content as ProseMirrorNode, authors: [user.id], force: true, restoredFrom: snapshot.createdAt, agent: currentTokenScope()?.name });
     return { ok: true };
   });
 
