@@ -1666,6 +1666,7 @@ export const it: Catalogue = {
   "property.decimalsFormula": "Decimali (risultati numerici)",
   "property.delete": "Elimina la colonna",
   "property.hideInView": "Nascondi in questa vista",
+  "property.hideInAllViews": "Nascondi in tutte le viste",
   "property.includeTime": "Includi l'ora",
   "property.name": "Nome della colonna",
   "property.options": "Opzioni",
