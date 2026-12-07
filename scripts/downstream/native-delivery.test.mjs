@@ -25,7 +25,7 @@ test('bootstrap, retry and ordinary delivery distinguish absent and incomplete c
   assert.throws(()=>planDelivery({...base,attempt:'2'}));
 });
 test('stale, unprotected, untrusted, or unsupported events cannot publish',()=>{
-  for(const change of [{current:'b'.repeat(40)},{protectedRef:false},{actor:'bot'},{trigger:'other'},{event:'pull_request'},{event:'schedule'},{event:'workflow_dispatch',purpose:'validate'}])
+  for(const change of [{current:'b'.repeat(40)},{protectedRef:false},{actor:'bot'},{trigger:'other'},{event:'pull_request'},{event:'schedule'},{event:'workflow_dispatch',purpose:'validate'},{event:'workflow_dispatch',purpose:'monitor'}])
     assert.throws(()=>planDelivery({...base,...change}));
 });
 test('native provenance binds exact subject and single invocation',()=>{
