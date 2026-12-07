@@ -83,6 +83,7 @@ import { fromAutomation, rowSnapshot } from "../automations.js";
 import { assertUnlocked } from "../locks.js";
 import { checkRoleLinks, keepOneParent, roleTwin, setStructure, shiftDependents } from "../subitems.js";
 import { recordActivity } from "../api-tokens.js";
+import { aggregateRows, cursorStart, encodeCursor, projectColumns } from "../query-extras.js";
 import { assertRemovable, removalGuard } from "../property-guard.js";
 import { receiptContract } from "../bulk-lifecycle.js";
 import { bulkOperation, bulkValues, itemLimitError, issuanceRequest, operationId as operationIdentity, normalizeOperationId, type BulkOperation, type BulkResult } from "../bulk-row-contract.js";
@@ -165,9 +166,11 @@ const queryInput = z.object({
   filterMode: z.enum(["and", "or"]).optional(),
   sorts: z.array(viewSortSchema.extend({ propertyId: z.string().min(1).max(200) })).max(20).optional(),
   limit: z.number().int().min(1).max(1000).default(100),
-  cursor: z.string().regex(/^\d+$/).optional(),
+  cursor: z.string().regex(/^(\d+|k1\.[A-Za-z0-9_-]{1,200})$/).optional(),
   includeRowRevision: z.boolean().optional(),
   includeFileProperties: z.boolean().optional(),
+  columns: z.array(z.string().min(1).max(200)).min(1).max(100).optional(),
+  groupBy: z.string().min(1).max(200).optional(),
 });
 
 /** After a row's links were written: a row given as a sub-item leaves its previous parent. */
@@ -467,9 +470,13 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
       simpleFilters,
       sorts,
     });
-    const start = Number(input.cursor ?? 0);
+    if (input.groupBy) {
+      const prop = properties.find((p) => p.id === idOf(input.groupBy!))!;
+      return { total: rows.length, groupBy: prop.id, ...aggregateRows(prop, rows, people, related) };
+    }
+    const start = cursorStart(input.cursor, rows);
     const slice = rows.slice(start, start + input.limit);
-    const next = start + input.limit < rows.length ? String(start + input.limit) : null;
+    const next = start + input.limit < rows.length ? encodeCursor(slice[slice.length - 1]!.id, start + input.limit) : null;
     const responseRows = input.includeRowRevision || input.includeFileProperties ? slice.map(row => {
       const visible = atLeast(getPageRole(db, user.id, row.id), "viewer");
       return {
@@ -478,6 +485,7 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
         ...(input.includeFileProperties ? { fileProperties: visible ? readFileProperties(db, properties, row) : {} } : {}),
       };
     }) : slice;
+    if (input.columns) return { ...projectColumns(properties, responseRows, input.columns.map(idOf)), total: rows.length, nextCursor: next, people, related };
     return { properties, rows: responseRows, total: rows.length, nextCursor: next, people, related };
   });
 
