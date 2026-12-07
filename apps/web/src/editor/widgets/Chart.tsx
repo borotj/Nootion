@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import type { NodeViewProps } from "@tiptap/react";
 import { NodeViewWrapper } from "@tiptap/react";
@@ -109,6 +109,12 @@ export function ChartView({ node, updateAttributes, editor, extension }: NodeVie
       ? groups(rows, groupProp, numberProp, people, data.rollupTargets, attrs.kind) : null,
     [data, rows, groupProp, numberProp, people, attrs.kind, invalidConfig, computedFilterUnavailable, computed, calculationReady],
   );
+  // Keeps the chart's height while it waits for a fresh calculation, so the page does not jump.
+  const body = useRef<HTMLDivElement>(null);
+  const lastHeight = useRef<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (body.current) lastHeight.current = body.current.offsetHeight;
+  });
   const fmt = (n: number) => numberProp && data ? visualFormat(n, numberProp, data.rollupTargets) : n.toLocaleString(intlLocale());
   if (isPublic(extension)) return <NodeViewWrapper />;
 
@@ -137,13 +143,15 @@ export function ChartView({ node, updateAttributes, editor, extension }: NodeVie
       ) : invalidView ? (
         <p role="alert" data-widget-invalid-view className={empty}>{identityUnavailable ? t("filter.identityUnavailable") : `${t("widget.view")}: ${t("error.notFound")}`}</p>
       ) : !data || (computed && !calculationReady && db.isFetching) ? (
-        <p className={empty}>{t("common.loading")}</p>
+        <p className={empty} style={{ minHeight: lastHeight.current }}>{t("common.loading")}</p>
       ) : list === null || (!list.length && rows.length > 0) ? (
         <p role="alert" data-widget-value-unavailable className={empty}>{t("widget.valueUnavailable")}</p>
       ) : !list.length ? (
         <p className={empty}>{t("widget.rowsEmpty")}</p>
       ) : (
-        <ChartBody kind={attrs.kind} list={list} fmt={fmt} />
+        <div ref={body}>
+          <ChartBody kind={attrs.kind} list={list} fmt={fmt} />
+        </div>
       )}
       {settings.panel(
         <>

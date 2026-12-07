@@ -10,6 +10,7 @@ import { pageIcon } from "../../lib/icons";
 import { isNativeDatabaseSnapshot, useDatabase, useDatabaseList } from "../../database/hooks";
 import { Popover } from "../../database/Popover";
 import { tool } from "../HomeWidgets";
+import { isCalculationReady } from "./calculation";
 
 export const field =
   "w-full rounded border border-neutral-300 bg-transparent px-2 py-1 text-sm outline-none focus:border-blue-500 dark:border-neutral-700 dark:bg-neutral-900 dark:[color-scheme:dark]";
@@ -101,8 +102,8 @@ export function useViewRows(databaseId: string | null, viewId: string | null) {
     return ctx && !missingView ? applyViewOrUnavailable(ctx, view?.config ?? {}) : [];
   }, [ctx, missingView, view?.config, online, db.isError]);
   const identityUnavailable = evaluated === null;
-  // Computed widgets must not present cached/offline or optimistic values as newly resolved data.
-  const calculationReady = online && db.isSuccess && db.isFetchedAfterMount && !db.isFetching && isNativeDatabaseSnapshot(data, connectivityGeneration) && pending === 0 && mutating === 0;
+  const calculationReady = isCalculationReady({ online, success: db.isSuccess, fetchedAfterMount: db.isFetchedAfterMount,
+    native: isNativeDatabaseSnapshot(data, connectivityGeneration), pending, mutating });
   const { hasComputedFilters, computedFilterUnavailable } = useMemo(() => {
     const computedFilters = allViewFilters(view?.config ?? {})
       .map(f => data?.properties.find(p => p.id === f.propertyId))
