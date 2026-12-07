@@ -1,6 +1,6 @@
 # Container security review
 
-Owner: #2. The active [security-review.json](security-review.json) applies to restricted test candidates under [native delivery](RELEASE.md). No general/stable clearance.
+Owner: #1 for sequencing; a security trigger gets its own issue. The active [security-review.json](security-review.json) applies to restricted test candidates under [native delivery](RELEASE.md). No general/stable clearance.
 
 ## Policy
 
