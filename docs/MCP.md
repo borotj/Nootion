@@ -89,7 +89,7 @@ The runtime tool catalogue (`tools/list`) and its input schemas are the authorit
 
 ### Page content and history
 
-`read_page` returns `contentRevision`, a hash of the page's current content. `replace_page_section` replaces the blocks under one unique top-level heading, up to the next heading of the same or a higher level, with parsed Markdown; the heading and every other block (charts, widgets, linked views, columns) keep their identity. Pass `expectedRevision` to refuse when the page changed since it was read; missing or duplicated headings and locked pages are refused. The content before and after is kept as versions.
+`read_page` returns `contentRevision`, a hash of the page's current content. `replace_page_section` replaces the blocks under one unique top-level heading, up to the next heading of the same or a higher level, with parsed Markdown; the heading and every other block (charts, widgets, linked views, columns) keep their identity. The heading is matched on its plain text (without Markdown marks; headings holding mentions cannot be addressed). Headings in the new body that are of the same or a higher level start new sections. Pass `expectedRevision` to refuse when the page changed since it was read; missing or duplicated headings and locked pages are refused. The content before and after is kept as versions.
 
 `replace_page_content` rewrites the whole page from Markdown; prefer the section tool on pages with blocks Markdown does not express. `restore_page_version` puts a listed version back; the current content is kept as a version first, so a restore can be undone. Read-only tokens can list and read versions.
 

@@ -12,7 +12,7 @@ import { parseMarkdown } from "../markdown-in.js";
 
 const sectionInput = z.object({
   heading: z.string().trim().min(1).max(500),
-  markdown: z.string().max(200_000),
+  markdown: z.string().max(2_000_000),
   expectedRevision: z.string().min(1).max(64).optional(),
 }).strict();
 
