@@ -1,10 +1,11 @@
 import { z } from "zod";
 import { HttpError } from "./http.js";
-import { viewConfigSchema, allViewFilters, isActiveFilter, isRelationIdentityOperator, type DatabaseProperty, type DatabaseRow } from "@nootion/shared";
+import { viewConfigSchema, allViewFilters, BODY_PREVIEW_VIEWS, type ViewConfig, type ViewType, isActiveFilter, isRelationIdentityOperator, type DatabaseProperty, type DatabaseRow } from "@nootion/shared";
 
 export const viewSettings = viewConfigSchema.pick({
   columns: true, calculations: true, filters: true, filterMode: true, filterGroup: true, simpleFilters: true, sorts: true,
   groupBy: true, dateProperty: true, calendarMode: true, timelineScale: true, showPreview: true, cardSize: true, previewPropertyId: true,
+  bodyPreview: true, bodyPreviewBlocks: true,
 }).strict();
 
 export function viewSettingsError(database: { properties: DatabaseProperty[]; rows: DatabaseRow[] }, settings: z.infer<typeof viewSettings>) {
@@ -35,5 +36,13 @@ export function validatePreviewSelection(properties: DatabaseProperty[], type: s
   if (selection === undefined || selection === null) return;
   if (type !== "gallery" || !properties.some(p => p.id === selection && p.type === "file")) {
     throw new HttpError(400, "invalid_input", "Select a file property of the gallery database.");
+  }
+}
+
+/** Validate an explicitly supplied body preview mode against the view type; saved modes stay dormant on other types. */
+export function validateBodyPreview(type: string, mode: ViewConfig["bodyPreview"]) {
+  if (mode === undefined || mode === "none") return;
+  if (!BODY_PREVIEW_VIEWS[type as ViewType]?.includes(mode)) {
+    throw new HttpError(400, "invalid_input", mode === "full" ? "Full row bodies need a list view." : "Row body excerpts need a list or gallery view.");
   }
 }

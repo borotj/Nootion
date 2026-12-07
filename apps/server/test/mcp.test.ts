@@ -1109,6 +1109,13 @@ describe("MCP server", () => {
     const views = await invoke("list_database_views", { databaseId: db.id });
     expect(views.find((v: { id: string }) => v.id === table.id).config).toMatchObject({ filters: [{ propertyId: score, operator: "gt", value: 5 }] });
     expect(views.find((v: { id: string }) => v.id === gallery.id)).toMatchObject({ type: "gallery", config: { cardSize: "small", showPreview: true, previewPropertyId: image.id } });
+    const reading = await invoke("create_database_view", { databaseId: db.id, name: "Reading", type: "list" });
+    await invoke("update_database_view", { databaseId: db.id, viewId: reading.id, config: { bodyPreview: "full" } });
+    await invoke("update_database_view", { databaseId: db.id, viewId: gallery.id, config: { bodyPreview: "excerpt", bodyPreviewBlocks: 4 } });
+    expect((await call(client, "update_database_view", { databaseId: db.id, viewId: gallery.id, config: { bodyPreview: "full" } })).error).toBe(true);
+    const read = await invoke("list_database_views", { databaseId: db.id });
+    expect(read.find((v: { id: string }) => v.id === reading.id).config).toEqual({ bodyPreview: "full" });
+    expect(read.find((v: { id: string }) => v.id === gallery.id).config).toMatchObject({ cardSize: "small", bodyPreview: "excerpt", bodyPreviewBlocks: 4 });
     const filtered = await invoke("query_database", { databaseId: db.id, viewId: table.id });
     expect(filtered.rows.map((r: { title: string }) => r.title)).toEqual(["High"]);
     const page = await invoke("create_page", { spaceId: personal, title: "Dashboard", markdown: "Keep this text." });

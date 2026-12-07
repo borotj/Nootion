@@ -255,7 +255,29 @@ body {
 .nootion-content h3 {
   @apply mt-4 text-xl font-semibold;
 }
-.nootion-content a:not(.page-link):not(.file-attachment):not(.home-widget a):not(.calendar-block a) {
+/* Row bodies shown by list and gallery views: no page-sized minimum, smaller when only an excerpt. */
+.nootion-content.row-body {
+  @apply min-h-0;
+}
+.nootion-content.row-body > :first-child {
+  @apply mt-0;
+}
+.nootion-content.row-body-excerpt {
+  @apply text-[13px] leading-5;
+}
+.nootion-content.row-body-excerpt h1,
+.nootion-content.row-body-excerpt h2,
+.nootion-content.row-body-excerpt h3 {
+  @apply mt-2 text-sm font-semibold;
+}
+.row-body-clamp {
+  @apply max-h-28 overflow-hidden;
+  mask-image: linear-gradient(to bottom, black 70%, transparent);
+}
+.row-body-card {
+  mask-image: linear-gradient(to bottom, black 75%, transparent);
+}
+.nootion-content a:not(.page-link):not(.row-body-title):not(.file-attachment):not(.home-widget a):not(.calendar-block a) {
   @apply cursor-pointer text-blue-600 underline decoration-blue-300 underline-offset-2 dark:text-blue-400;
 }
 .nootion-content ul {

@@ -26,6 +26,9 @@ import {
 } from "lucide-react";
 import {
   t,
+  BODY_PREVIEW_VIEWS,
+  bodyPreviewOf,
+  type BodyPreviewMode,
   dependencyProps,
   subItemProps,
   type MessageKey,
@@ -339,6 +342,18 @@ export function ViewBar({
                 ))}
               </div>
             </div>
+          )}
+          {BODY_PREVIEW_VIEWS[view.type] && (
+            <label className="block px-2 py-1.5 text-xs text-neutral-500">
+              {t("view.bodyPreview")}
+              <select className="mt-1 block w-full rounded border border-neutral-200 bg-transparent p-1.5 text-sm dark:border-neutral-700"
+                value={bodyPreviewOf(view) ?? "none"} onChange={e => save({ bodyPreview: e.target.value as BodyPreviewMode })}>
+                <option value="none">{t("view.bodyNone")}</option>
+                {BODY_PREVIEW_VIEWS[view.type]!.map(mode => (
+                  <option key={mode} value={mode}>{t(mode === "full" ? "view.bodyFull" : "view.bodyExcerpt")}</option>
+                ))}
+              </select>
+            </label>
           )}
           <div className="px-2 py-1 text-xs text-neutral-500">{t("view.shownProperties")}</div>
           <div className="max-h-80 overflow-y-auto">

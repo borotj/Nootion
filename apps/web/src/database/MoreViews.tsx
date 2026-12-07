@@ -1,7 +1,8 @@
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useMemo } from "react";
 import { FileText, Plus } from "lucide-react";
 import {
+  bodyPreviewOf,
   initialValues,
   t,
   type DatabaseData,
@@ -20,6 +21,7 @@ import { CoverFill } from "../components/PageCover";
 import { pageTitle } from "../lib/tree";
 import { pageIcon } from "../lib/icons";
 import { ShowMoreRows, useShownRows } from "./progressive";
+import { RowBody, hasBody, useRowBodies } from "./RowBodies";
 
 export interface MoreViewProps {
   data: DatabaseData;
@@ -99,14 +101,22 @@ const newButton =
 
 /** One compact line per row, with its properties on the right. */
 export function ListView(props: MoreViewProps) {
+  if (bodyPreviewOf(props.view) === "full") return <ReadingView {...props} />;
+  return <LineView {...props} />;
+}
+
+function LineView(props: MoreViewProps) {
   const { rows, editable, rowHref } = props;
   const navigate = useNavigate();
   const add = useAddRow(props);
   const { limit, more } = useShownRows(`${props.data.id}|${props.view.id}`);
+  const shown = rows.slice(0, limit);
+  const excerpt = bodyPreviewOf(props.view) === "excerpt";
+  const body = useRowBodies(props.data.id, props.view, shown, excerpt && !props.fileUrl);
   return (
     <div className="text-sm">
       <ul className="divide-y divide-neutral-100 dark:divide-neutral-800">
-        {rows.slice(0, limit).map((row) => (
+        {shown.map((row) => (
           <li
             key={row.id}
             onClick={(e) => !(e.target as HTMLElement).closest("a") && navigate(rowHref(row))}
@@ -119,6 +129,7 @@ export function ListView(props: MoreViewProps) {
             <span className="flex max-w-full flex-wrap items-center justify-end gap-x-3 text-neutral-500">
               <RowValues {...props} row={row} className="max-w-56 truncate" />
             </span>
+            {excerpt && <RowBody rowId={row.id} body={body(row.id)} excerpt className="row-body-clamp basis-full text-neutral-600 dark:text-neutral-400" />}
           </li>
         ))}
       </ul>
@@ -135,6 +146,41 @@ export function ListView(props: MoreViewProps) {
 
 /** Narrowest a card gets, by card size: there are as many cards in a row as fit in the width of the database. */
 const CARD_WIDTH = { small: 140, medium: 180, large: 260 } as const;
+
+
+/** Continuous reading: each row's title and properties, then its whole body, one after another. */
+function ReadingView(props: MoreViewProps) {
+  const { rows, editable, rowHref } = props;
+  const add = useAddRow(props);
+  // Bodies are long: a few rows at a time, the next ones as the reader scrolls down.
+  const { limit, more } = useShownRows(`${props.data.id}|${props.view.id}|full`, 5);
+  const shown = rows.slice(0, limit);
+  const body = useRowBodies(props.data.id, props.view, shown, !props.fileUrl);
+  return (
+    <div className="text-sm" data-reading-view>
+      {shown.map((row) => (
+        <article key={row.id} aria-label={row.title || t("common.untitled")} className="border-b border-neutral-100 py-4 first:pt-1 last:border-0 dark:border-neutral-800">
+          <header className="mb-2 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <Link to={rowHref(row)} className="row-body-title min-w-0 max-w-full text-lg leading-snug font-semibold break-words hover:underline">
+              <RowTitle row={row} />
+            </Link>
+            <span className="flex max-w-full flex-wrap items-center gap-x-3 text-neutral-500">
+              <RowValues {...props} row={row} className="max-w-full" />
+            </span>
+          </header>
+          <RowBody rowId={row.id} body={body(row.id)} />
+        </article>
+      ))}
+      <ShowMoreRows shown={Math.min(limit, rows.length)} total={rows.length} onMore={more} />
+      {!rows.length && <p className="px-2 py-3 text-neutral-400">{t("view.noRows")}</p>}
+      {editable && (
+        <button onClick={() => add()} className={`${newButton} mt-1`}>
+          <Plus size={14} /> {t("board.new")}
+        </button>
+      )}
+    </div>
+  );
+}
 
 const card =
   "overflow-hidden rounded-lg bg-white shadow-[0_0_0_1px_rgba(15,15,15,0.08),0_2px_4px_rgba(15,15,15,0.06)] transition-colors dark:bg-neutral-800/80 dark:shadow-[0_0_0_1px_rgba(255,255,255,0.07),0_2px_4px_rgba(0,0,0,0.3)]";
@@ -155,6 +201,9 @@ export function GalleryView(props: MoreViewProps) {
     isNativeDatabaseSnapshot(props.data, generation) ? manifest?.views[view.id] : undefined;
   const size = view.config.cardSize ?? "medium";
   const { limit, more } = useShownRows(`${props.data.id}|${view.id}`, 60);
+  const excerpt = bodyPreviewOf(view) === "excerpt";
+  // Like Notion's "page content" preview: rows without an image show the start of their body.
+  const body = useRowBodies(props.data.id, view, rows.slice(0, limit).filter((r) => !r.cover), preview && excerpt && !explicitFile && !fileUrl);
   // Files of a public page go through its link.
   const coverUrl = (cover: string) => {
     const m = /^\/api\/attachments\/(.+)$/.exec(cover);
@@ -184,6 +233,8 @@ export function GalleryView(props: MoreViewProps) {
                 ) : <div data-file-preview-unavailable className="flex h-full items-center justify-center text-neutral-300 dark:text-neutral-600"><FileText size={32} strokeWidth={1.5} /></div>
               ) : row.cover ? (
                 <CoverFill cover={coverUrl(row.cover)} position={row.coverPosition} />
+              ) : excerpt && (body(row.id) === undefined || hasBody(body(row.id))) ? (
+                <RowBody rowId={row.id} body={body(row.id)} excerpt className="row-body-card h-full overflow-hidden px-3 pt-2.5 text-neutral-600 dark:text-neutral-400" />
               ) : (
                 <div className="flex h-full items-center justify-center text-4xl text-neutral-300 dark:text-neutral-600">
                   {pageIcon(row.icon) ?? <FileText size={32} strokeWidth={1.5} />}

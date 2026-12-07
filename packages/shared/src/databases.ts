@@ -253,7 +253,32 @@ export interface ViewConfig {
   previewPropertyId?: string | null;
   /** Gallery: how wide the cards are (default medium); there are as many in a row as fit. */
   cardSize?: "small" | "medium" | "large";
+  /**
+   * List and gallery: show the body of each row, read live from the row page (never copied).
+   * "excerpt" (list, gallery): its first `bodyPreviewBlocks` blocks; "full" (list): the whole body, row after row.
+   */
+  bodyPreview?: BodyPreviewMode;
+  /** How many top-level blocks an excerpt shows (default 3). */
+  bodyPreviewBlocks?: number;
 }
+
+export const BODY_PREVIEW_MODES = ["none", "excerpt", "full"] as const;
+export type BodyPreviewMode = (typeof BODY_PREVIEW_MODES)[number];
+/** The modes each view type can show; other types keep a saved mode dormant. */
+export const BODY_PREVIEW_VIEWS: Partial<Record<ViewType, readonly BodyPreviewMode[]>> = { list: ["excerpt", "full"], gallery: ["excerpt"] };
+export const BODY_PREVIEW_DEFAULT_BLOCKS = 3;
+export const BODY_PREVIEW_MAX_BLOCKS = 20;
+/** Rows whose bodies one request may read. */
+export const BODY_PREVIEW_BATCH = 10;
+
+/** The body a view shows for its rows, or null when none (or when its type cannot show the saved mode). */
+export function bodyPreviewOf(view: { type: ViewType; config: ViewConfig }): Exclude<BodyPreviewMode, "none"> | null {
+  const mode = view.config.bodyPreview;
+  return mode && mode !== "none" && BODY_PREVIEW_VIEWS[view.type]?.includes(mode) ? mode : null;
+}
+
+/** A row body as a view reads it: the editor's JSON, cut to the excerpt when `truncated`. null: not readable. */
+export type RowBodyPreview = { content: { type: "doc"; content?: unknown[] }; truncated: boolean } | null;
 
 export const viewConfigSchema = z
   .object({
@@ -275,6 +300,8 @@ export const viewConfigSchema = z
     showPreview: z.boolean().optional(),
     previewPropertyId: z.string().min(1).max(64).nullable().optional(),
     cardSize: z.enum(["small", "medium", "large"]).optional(),
+    bodyPreview: z.enum(BODY_PREVIEW_MODES).optional(),
+    bodyPreviewBlocks: z.number().int().min(1).max(BODY_PREVIEW_MAX_BLOCKS).optional(),
   })
   .passthrough();
 

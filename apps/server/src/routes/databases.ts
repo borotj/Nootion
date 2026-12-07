@@ -31,7 +31,12 @@ import {
   isSingleOption,
   normalizeOptions,
   viewOwnerSchema,
+  bodyPreviewOf,
+  BODY_PREVIEW_BATCH,
+  BODY_PREVIEW_DEFAULT_BLOCKS,
+  BODY_PREVIEW_MAX_BLOCKS,
   type DatabaseData,
+  type RowBodyPreview,
   type ViewOwner,
 } from "@nootion/shared";
 import { and, eq, inArray, isNull, max } from "drizzle-orm";
@@ -42,12 +47,13 @@ import { nextPosition } from "../pages.js";
 import { copyTree } from "../templates.js";
 import { readContent, writeContent } from "../collab.js";
 import { pageBlocks } from "../dashboard-blocks.js";
-import { validatePreviewSelection } from "../view-settings.js";
+import { validateBodyPreview, validatePreviewSelection } from "../view-settings.js";
 import { findSessionUser, SESSION_COOKIE } from "../auth/sessions.js";
 import { guestsAllowed, isGuest } from "../guests.js";
 import { fileGallery, galleryPreviewManifest, selectGalleryPreview } from "../gallery-previews.js";
 import { sendGalleryPreview } from "../attachments.js";
 import { recordAgentVersion } from "../history.js";
+import { canReadSynced, inlineSyncedBlocks } from "../synced-blocks.js";
 import { parseMarkdown } from "../markdown-in.js";
 import {
   collectPeople,
@@ -403,6 +409,40 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
       return sendGalleryPreview(reply, app.config.dataDir, attachment, () => resolve().id === attachment.id);
     }
   );
+
+  // The bodies of some rows, as a list or gallery view shows them: read live from each row page, never copied.
+  app.get<{ Params: { id: string; viewId: string }; Querystring: { rows?: string } }>("/:id/views/:viewId/bodies", async (req, reply) => {
+    reply.header("cache-control", "private, no-store");
+    const user = requireUser(req);
+    const { id, viewId } = req.params;
+    requireDatabase(db, user.id, id, "viewer");
+    const view = db.select().from(databaseViews).where(and(eq(databaseViews.databaseId, id), eq(databaseViews.id, viewId))).get();
+    const info = view && findView(db, id, viewId);
+    const mode = info ? bodyPreviewOf(info) : null;
+    if (!view || !info || !mode) throw notFound();
+    const owner = ownerOf(view);
+    if (owner) requirePageRole(db, user.id, owner.pageId, "viewer");
+    const ids = typeof req.query.rows === "string" ? [...new Set(req.query.rows.split(",").filter(Boolean))] : [];
+    if (!ids.length || ids.length > BODY_PREVIEW_BATCH || ids.some(r => r.length > 64)) {
+      throw new HttpError(400, "invalid_input", `Ask for 1 to ${BODY_PREVIEW_BATCH} rows.`);
+    }
+    // Stored settings may come from older or synced writes: clamp them rather than trust them.
+    const blocks = Number(info.config.bodyPreviewBlocks ?? BODY_PREVIEW_DEFAULT_BLOCKS);
+    const limit = mode === "excerpt" ? Math.min(BODY_PREVIEW_MAX_BLOCKS, Math.max(1, Number.isInteger(blocks) ? blocks : BODY_PREVIEW_DEFAULT_BLOCKS)) : Infinity;
+    const canSynced = canReadSynced(db, user.id);
+    const rows: Record<string, RowBodyPreview> = {};
+    for (const rowId of ids) {
+      // Missing, trashed, foreign and unreadable rows answer alike.
+      if (!getRowPage(db, id, rowId) || !atLeast(getPageRole(db, user.id, rowId), "viewer")) {
+        rows[rowId] = null;
+        continue;
+      }
+      const doc = inlineSyncedBlocks(db, readContent(app.collab, db, rowId), canSynced);
+      const blocks = doc.content ?? [];
+      rows[rowId] = { content: { type: "doc", content: blocks.slice(0, limit) }, truncated: blocks.length > limit };
+    }
+    return { rows };
+  });
 
   // Rows filtered and sorted (by a view's settings, or by the ones given), a page at a time. For the API.
   app.post<{ Params: { id: string } }>("/:id/query", async (req) => {
@@ -1021,6 +1061,8 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
     const config = input.configPatch === undefined ? input.config : mergeViewConfig(view.config, input.configPatch);
     if (input.configPatch !== undefined) validatePreviewSelection(properties, input.type ?? view.type, input.configPatch.previewPropertyId);
     else if (input.config?.previewPropertyId !== view.config.previewPropertyId) validatePreviewSelection(properties, input.type ?? view.type, input.config?.previewPropertyId);
+    if (input.configPatch !== undefined) validateBodyPreview(input.type ?? view.type, input.configPatch.bodyPreview);
+    else if (input.config !== undefined && input.config.bodyPreview !== view.config.bodyPreview) validateBodyPreview(input.type ?? view.type, input.config.bodyPreview);
     if (config !== undefined) validateIdentityConfig(db, properties, config, canReadAs(db, user.id));
     db.update(databaseViews)
       .set({
