@@ -11,7 +11,7 @@ import {
 } from "@nootion/shared";
 import { Cell } from "./Cell";
 import { orderedColumns } from "./DatabaseTable";
-import { shownOnCard } from "./BoardView";
+import { shownOnCard } from "./cardValues";
 import { galleryRefreshOf, isNativeDatabaseSnapshot, type useDatabaseActions } from "./hooks";
 import { useConnectivityGeneration, useOnline } from "../lib/api";
 import { useSession } from "../lib/session";

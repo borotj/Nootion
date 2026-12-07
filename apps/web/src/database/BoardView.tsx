@@ -22,12 +22,11 @@ import { t } from "@nootion/shared";
 import { pageIcon } from "../lib/icons";
 import { ShowMoreRows } from "./progressive";
 import { usePrinting } from "../lib/print";
+import { isEmpty, shownOnCard } from "./cardValues";
+export { isEmpty, shownOnCard };
 
 /** Cards shown at first in each column, and added each time it is scrolled to the bottom. */
 const CARDS_BATCH = 50;
-
-import { isEmpty, shownOnCard } from "./cardValues";
-export { isEmpty, shownOnCard };
 
 /** Picks the column a board is split by: the chosen one, or else the first select / checkbox / person column. */
 export function boardGroupProp(data: DatabaseData, view: DatabaseViewInfo): DatabaseProperty | undefined {

@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { shownOnCard } from "../src/database/cardValues";
 
-it("keeps checkboxes on cards so they can be ticked, and hides other empty values", () => {
+it("keeps unchecked checkboxes visible on cards, and hides other empty values", () => {
   expect(shownOnCard({ type: "checkbox" }, false)).toBe(true);
   expect(shownOnCard({ type: "checkbox" }, null)).toBe(true);
   expect(shownOnCard({ type: "checkbox" }, undefined)).toBe(true);
