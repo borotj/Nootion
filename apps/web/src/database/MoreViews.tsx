@@ -11,7 +11,7 @@ import {
 } from "@nootion/shared";
 import { Cell } from "./Cell";
 import { orderedColumns } from "./DatabaseTable";
-import { shownOnCard } from "./cardValues";
+import { cardLabelClass, labelledOnCard, shownOnCard } from "./cardValues";
 import { galleryRefreshOf, isNativeDatabaseSnapshot, type useDatabaseActions } from "./hooks";
 import { useConnectivityGeneration, useOnline } from "../lib/api";
 import { useSession } from "../lib/session";
@@ -50,24 +50,27 @@ function RowValues({
       {shownProps(data, view, row).map((c) => (
         <div
           key={c.prop.id}
-          className={`text-xs [&_[role=gridcell]]:min-h-0 [&_[role=gridcell]]:py-0.5 [&_[role=gridcell]]:hover:bg-transparent ${className}`}
+          className={`flex items-start text-xs [&_[role=gridcell]]:min-h-0 [&_[role=gridcell]]:py-0.5 [&_[role=gridcell]]:hover:bg-transparent ${className}`}
           title={c.prop.name}
         >
-          <Cell
-            prop={c.prop}
-            value={row.values[c.prop.id] ?? null}
-            rowId={row.id}
-            databaseId={data.id}
-            people={data.people}
-            editable={false}
-            variant="panel"
-            fileUrl={fileUrl}
-            related={data.related}
-            rollupTarget={data.rollupTargets[c.prop.id]}
-            rowHref={(id) => rowHref({ id } as DatabaseRow)}
-            onChange={() => {}}
-            onCreateOption={() => Promise.reject(new Error("read-only"))}
-          />
+          {labelledOnCard(c.prop) && <span className={cardLabelClass(c.prop)}>{c.prop.name}</span>}
+          <div className="min-w-0 flex-1">
+            <Cell
+              prop={c.prop}
+              value={row.values[c.prop.id] ?? null}
+              rowId={row.id}
+              databaseId={data.id}
+              people={data.people}
+              editable={false}
+              variant="panel"
+              fileUrl={fileUrl}
+              related={data.related}
+              rollupTarget={data.rollupTargets[c.prop.id]}
+              rowHref={(id) => rowHref({ id } as DatabaseRow)}
+              onChange={() => {}}
+              onCreateOption={() => Promise.reject(new Error("read-only"))}
+            />
+          </div>
         </div>
       ))}
     </>
