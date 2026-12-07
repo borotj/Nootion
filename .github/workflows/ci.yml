@@ -10,10 +10,10 @@ on:
   workflow_dispatch:
     inputs:
       purpose:
-        description: Validate upstream sync, initialize native channel, or retry current native delivery
+        description: Validate upstream sync, initialize native channel, retry current native delivery, or run the weekly channel monitor now
         required: true
         type: choice
-        options: [validate, bootstrap, retry]
+        options: [validate, bootstrap, retry, monitor]
         default: validate
       expected_sha:
         description: Exact full source commit SHA
@@ -98,7 +98,7 @@ jobs:
                 test "$GITHUB_ACTOR" = "$OWNER" || test "$GITHUB_ACTOR" = 'github-actions[bot]'
                 test "$TRIGGER" = "$OWNER" || test "$TRIGGER" = 'github-actions[bot]'
                 ;;
-              bootstrap|retry)
+              bootstrap|retry|monitor)
                 test "$GITHUB_REF" = refs/heads/develop
                 test "$GITHUB_ACTOR" = "$OWNER"
                 test "$TRIGGER" = "$OWNER"
@@ -247,7 +247,7 @@ jobs:
                 test "$GITHUB_ACTOR" = "$OWNER" || test "$GITHUB_ACTOR" = 'github-actions[bot]'
                 test "$TRIGGER" = "$OWNER" || test "$TRIGGER" = 'github-actions[bot]'
                 ;;
-              bootstrap|retry)
+              bootstrap|retry|monitor)
                 test "$GITHUB_REF" = refs/heads/develop
                 test "$GITHUB_ACTOR" = "$OWNER"
                 test "$TRIGGER" = "$OWNER"
@@ -366,7 +366,7 @@ jobs:
                 test "$GITHUB_ACTOR" = "$OWNER" || test "$GITHUB_ACTOR" = 'github-actions[bot]'
                 test "$TRIGGER" = "$OWNER" || test "$TRIGGER" = 'github-actions[bot]'
                 ;;
-              bootstrap|retry)
+              bootstrap|retry|monitor)
                 test "$GITHUB_REF" = refs/heads/develop
                 test "$GITHUB_ACTOR" = "$OWNER"
                 test "$TRIGGER" = "$OWNER"
@@ -415,7 +415,7 @@ jobs:
           test "$(docker image inspect --format '{{.Id}}' nootion-candidate:tested)" = "$EXPECTED_ID"
           rm -f "$RUNNER_TEMP/direct-roundtrip.tar"
       - name: Scheduled drift check against accepted native channel
-        if: github.event_name == 'schedule'
+        if: github.event_name == 'schedule' || inputs.purpose == 'monitor'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -501,7 +501,7 @@ jobs:
                 test "$GITHUB_ACTOR" = "$OWNER" || test "$GITHUB_ACTOR" = 'github-actions[bot]'
                 test "$TRIGGER" = "$OWNER" || test "$TRIGGER" = 'github-actions[bot]'
                 ;;
-              bootstrap|retry)
+              bootstrap|retry|monitor)
                 test "$GITHUB_REF" = refs/heads/develop
                 test "$GITHUB_ACTOR" = "$OWNER"
                 test "$TRIGGER" = "$OWNER"

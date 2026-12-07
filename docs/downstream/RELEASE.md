@@ -29,7 +29,7 @@ Native delivery was initialized and independently verified in [#67](https://gith
 
 Keep the existing stable upstream discovery, immutable revision, serialized sync PR and conflict/protected-path checks. The repository token may dispatch read-only CI (purpose=validate, expected_sha) for the exact sync branch; it cannot merge or publish. Actions must be allowed to create PRs. Upstream changes reset security review; review compatibility and runtime/advisories in the same PR. No new deployment credentials or custom build.
 
-The fresh scan of the exact image is the only security gate: delivery does not depend on external vendor watch signals or on frozen evidence hashes. The weekly CI scan re-checks the accepted channel (source identity and provenance) with fresh current-source evidence; base image and dependency updates arrive through Dependabot. Missing historical reports are not a failed fresh scan or proof of historical acceptance. Failed current checks require review.
+The fresh scan of the exact image is the only security gate: delivery does not depend on external vendor watch signals or on frozen evidence hashes. The weekly CI scan re-checks the accepted channel (source identity and provenance) with fresh current-source evidence; scheduled runs are best effort, so the owner can run the same check on exact current develop with a CI dispatch (purpose=monitor, expected_sha=<full SHA>); base image and dependency updates arrive through Dependabot. Missing historical reports are not a failed fresh scan or proof of historical acceptance. Failed current checks require review.
 
 ## Consumer verification
 
