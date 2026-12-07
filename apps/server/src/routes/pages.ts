@@ -278,8 +278,8 @@ export const pageRoutes: FastifyPluginAsync = async (app) => {
     assertUnlocked(page);
     const snapshot = getSnapshot(db, req.params.id, req.params.versionId);
     if (!snapshot) throw notFound();
-    const current = db.select({ content: pages.contentJson }).from(pages).where(eq(pages.id, page.id)).get();
-    if (current?.content) recordSnapshot(db, page.id, { content: current.content as ProseMirrorNode, force: true });
+    // Live content, including edits not yet stored by the collaborative session.
+    recordSnapshot(db, page.id, { content: readContent(app.collab, db, page.id), force: true });
     await writeContent(app.collab, db, page.id, snapshot.content as ProseMirrorNode);
     db.update(pages).set({ title: snapshot.title, updatedAt: new Date(), updatedBy: user.id }).where(eq(pages.id, page.id)).run();
     recordSnapshot(db, page.id, { content: snapshot.content as ProseMirrorNode, authors: [user.id], force: true, restoredFrom: snapshot.createdAt });

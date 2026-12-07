@@ -13,6 +13,9 @@ import { widgetCreate, widgetUpdate } from "./dashboard-widget-contract.js";
 
 import { columnGroupCreate, columnGroupResize } from "./dashboard-layout-contract.js";
 import { bulkId, operationId as bulkOperationId, bulkCreateItem, bulkUpdateItem, conflictPolicy, bytes, itemLimitError, issuanceTargets, normalizeOperationId, identityStop, nonRetryableTail, BULK_BUDGET_MS, MAX_BULK_BYTES, MAX_BULK_ROWS, type BulkResult } from "./bulk-row-contract.js";
+import type { ProseMirrorNode } from "./collab.js";
+import { contentRevision } from "./dashboard-blocks.js";
+import { toMarkdown } from "./markdown.js";
 
 const VERSION = "1.3.0";
 
@@ -20,7 +23,7 @@ const INSTRUCTIONS = `Nootion is a self-hosted notes and databases app, like Not
 A page can be a plain page, a database (a table whose rows are pages with cell values) or a database row.
 Find things with search or list_pages, read pages as Markdown with read_page, and query databases with query_database.
 Columns and select options are named by their names. Changes show at once to people who have the page open, and each version you write is kept in the page's history, marked with your name.
-Prefer append_to_page to add to a page; replace_page_content rewrites all of it.`;
+Prefer append_to_page to add to a page and replace_page_section to change one part; replace_page_content rewrites all of it.`;
 
 /** An error to show the agent: what the API answered. */
 class ApiError extends Error {
@@ -175,7 +178,6 @@ function validateSchemaConfig(type: PropertyType, config: PropertyConfig, existi
   if (config.options) {
     const ids = new Set(config.options.map((option) => option.id));
     if (ids.size !== config.options.length) throw new ApiError("Option IDs must be unique.");
-    if (existing?.config.options?.some((option) => !ids.has(option.id))) throw new ApiError("Removing options is not supported.");
   }
   return merged;
 }
@@ -352,7 +354,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
         page: { id: string; kind: string; title: string; parentId: string | null; breadcrumb: { title: string }[]; updatedAt: string; template: boolean };
       }>("GET", `/pages/${pid}`);
       if (page.kind === "database") return text(`"${page.title}" is a database: use get_database and query_database with id ${page.id}.`);
-      const content = await call<{ markdown: string }>("GET", `/pages/${pid}/content`);
+      const content = await call<{ markdown: string; content: ProseMirrorNode }>("GET", `/pages/${pid}/content`);
       const { attachments: pageFiles } = await call<{ attachments: unknown[] }>("GET", `/pages/${pid}/attachments`);
       const head: Record<string, unknown> = {
         id: page.id,
@@ -360,6 +362,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
         kind: page.kind,
         path: page.breadcrumb.map((b) => b.title).join(" / "),
         updatedAt: page.updatedAt,
+        contentRevision: contentRevision(content.content),
         ...(pageFiles.length ? { attachments: pageFiles } : {}),
       };
       if (page.kind === "row" && page.parentId) {
@@ -547,6 +550,33 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     inputSchema: { databaseId: bulkId, operationIds: z.array(bulkOperationId).min(1).max(MAX_BULK_ROWS) },
     annotations: read,
   }, async ({ databaseId, operationIds }) => json(await call("POST", "/databases/" + encodeURIComponent(databaseId) + "/bulk-receipts/status", { operationIds })), true);
+  tool(
+    "list_page_versions",
+    {
+      title: "List page versions",
+      description: "Versions kept in a page's history, newest first: id, time, title, authors and the agent that wrote it, if any.",
+      inputSchema: { pageId: id("page"), limit: z.number().int().min(1).max(200).optional().describe("Default 50.") },
+      annotations: read,
+    },
+    async ({ pageId, limit }) => {
+      const { versions } = await call<{ versions: unknown[] }>("GET", `/pages/${encodeURIComponent(pageId)}/history`);
+      return json({ total: versions.length, versions: versions.slice(0, limit ?? 50) });
+    },
+  );
+
+  tool(
+    "read_page_version",
+    {
+      title: "Read a page version",
+      description: "One version from a page's history, as Markdown, to compare before restoring it.",
+      inputSchema: { pageId: id("page"), versionId: id("version") },
+      annotations: read,
+    },
+    async ({ pageId, versionId }) => {
+      const version = await call<{ title: string; content: ProseMirrorNode }>("GET", `/pages/${encodeURIComponent(pageId)}/history/${encodeURIComponent(versionId)}`);
+      return text(`${JSON.stringify({ versionId, title: version.title }, null, 1)}\n\n${toMarkdown(version.content, { file: (fileId) => `/api/attachments/${fileId}`, page: (linked) => `/page/${linked}` })}`);
+    },
+  );
 
   if (scope.readOnly) return server;
 
@@ -802,6 +832,32 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
   );
 
   tool(
+    "replace_page_section",
+    {
+      title: "Rewrite a page section",
+      description: "Replaces the blocks under one unique top-level heading (up to the next heading of the same or a higher level) with this Markdown. The heading and every other block, including charts, widgets and linked views, are kept. The previous content stays in the page's history. Pass contentRevision from read_page as expectedRevision to refuse if the page changed.",
+      inputSchema: { pageId: id("page"), heading: z.string().trim().min(1).max(500).describe("Exact text of the top-level heading."), markdown: markdown.describe("New section body; empty clears it."), expectedRevision: z.string().min(1).max(64).optional() },
+      annotations: { ...write, destructiveHint: true },
+    },
+    async ({ pageId, heading, markdown: md, expectedRevision }) =>
+      json(await call("PUT", `/pages/${encodeURIComponent(pageId)}/section`, { heading, markdown: md, ...(expectedRevision ? { expectedRevision } : {}) })),
+  );
+
+  tool(
+    "restore_page_version",
+    {
+      title: "Restore a page version",
+      description: "Puts a version from list_page_versions back as the page's content and title. The current content is kept as a version first, so a restore can itself be undone.",
+      inputSchema: { pageId: id("page"), versionId: id("version") },
+      annotations: write,
+    },
+    async ({ pageId, versionId }) => {
+      await call("POST", `/pages/${encodeURIComponent(pageId)}/history/${encodeURIComponent(versionId)}/restore`);
+      return json({ ok: true });
+    },
+  );
+
+  tool(
     "move_page",
     {
       title: "Move a page",
@@ -891,11 +947,11 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     "update_database_property",
     {
       title: "Update database property",
-      description: "Renames a property or changes supported settings without changing its type, deleting options or retargeting relations. Use property IDs from get_database_schema.",
-      inputSchema: { databaseId: id("database"), propertyId: id("property"), name: z.string().trim().min(1).max(100).optional(), config: schemaConfig.optional() },
+      description: "Renames a property or changes supported settings without changing its type or retargeting relations. Options keep their IDs: rename one by changing its name; omit one to remove it. Removing options that rows use is refused while a formula or rollup reads the property, and otherwise needs confirm: true (those cells are cleared). Use property IDs from get_database_schema.",
+      inputSchema: { databaseId: id("database"), propertyId: id("property"), name: z.string().trim().min(1).max(100).optional(), config: schemaConfig.optional(), confirm: z.boolean().optional().describe("Allow removing options that rows still use; their cells are cleared. Default false.") },
       annotations: write,
     },
-    async ({ databaseId, propertyId, name, config }) => {
+    async ({ databaseId, propertyId, name, config, confirm }) => {
       const database = await readSchema(call, databaseId);
       const existing = database.properties.find((p) => p.id === propertyId);
       if (!existing) throw new ApiError("Property not found.");
@@ -903,8 +959,26 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
       if (name === undefined && config === undefined) throw new ApiError("Supply a name or configuration.");
       const validated = config === undefined ? undefined : validateSchemaConfig(existing.type, config, existing);
       if (validated !== undefined) await checkSchemaTarget(call, existing.type, validated, database.properties);
-      const { property } = await call<{ property: DatabaseProperty }>("PATCH", `/databases/${encodeURIComponent(databaseId)}/properties/${encodeURIComponent(propertyId)}`, { ...(name !== undefined ? { name } : {}), ...(validated !== undefined ? { config: validated } : {}) });
+      const { property } = await call<{ property: DatabaseProperty }>("PATCH", `/databases/${encodeURIComponent(databaseId)}/properties/${encodeURIComponent(propertyId)}?guard=removal${confirm ? "&confirm=true" : ""}`, { ...(name !== undefined ? { name } : {}), ...(validated !== undefined ? { config: validated } : {}) });
       return json(property);
+    },
+  );
+
+  tool(
+    "delete_database_property",
+    {
+      title: "Delete database property",
+      description: "Permanently deletes a property and its values in every row; values are not kept in page history. Refused while a formula or rollup depends on it (they are listed), for the title and for sub-item or dependency properties. A property that still holds values needs confirm: true. Deleting one side of a two-way relation leaves the other side as a one-way relation.",
+      inputSchema: { databaseId: id("database"), propertyId: id("property"), confirm: z.boolean().optional().describe("Allow erasing existing values. Default false.") },
+      annotations: { ...write, destructiveHint: true },
+    },
+    async ({ databaseId, propertyId, confirm }) => {
+      const database = await readSchema(call, databaseId);
+      const existing = database.properties.find((p) => p.id === propertyId);
+      if (!existing) throw new ApiError("Property not found.");
+      await call("DELETE", `/databases/${encodeURIComponent(databaseId)}/properties/${encodeURIComponent(propertyId)}?guard=removal${confirm ? "&confirm=true" : ""}`);
+      const reciprocal = existing.type === "relation" ? existing.config.twinPropertyId ?? null : null;
+      return json({ deleted: true, propertyId, ...(reciprocal ? { reciprocalNowOneWay: reciprocal } : {}) });
     },
   );
 

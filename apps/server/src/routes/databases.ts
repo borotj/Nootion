@@ -83,6 +83,7 @@ import { fromAutomation, rowSnapshot } from "../automations.js";
 import { assertUnlocked } from "../locks.js";
 import { checkRoleLinks, keepOneParent, roleTwin, setStructure, shiftDependents } from "../subitems.js";
 import { recordActivity } from "../api-tokens.js";
+import { assertRemovable, removalGuard } from "../property-guard.js";
 import { receiptContract } from "../bulk-lifecycle.js";
 import { bulkOperation, bulkValues, itemLimitError, issuanceRequest, operationId as operationIdentity, normalizeOperationId, type BulkOperation, type BulkResult } from "../bulk-row-contract.js";
 import { completeReceipt, digest, findReceipt, markConflict, markCore, priorResult, reserveReceipt, rowRevision, type ReceiptKey } from "../bulk-row-receipts.js";
@@ -581,6 +582,12 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
       checkFormula(properties, prop.id, input.config.expression);
     }
 
+    const guard = removalGuard(req.query);
+    if (guard && hasOptions(prop.type) && input.config?.options && (!input.type || input.type === prop.type)) {
+      const kept = new Set(input.config.options.map((o) => o.id));
+      const removed = new Set((prop.config.options ?? []).map((o) => o.id).filter((id) => !kept.has(id)));
+      if (removed.size) assertRemovable(db, user.id, req.params.id, prop, guard, removed);
+    }
     db.transaction((tx) => {
       const rows = listRowPages(tx, req.params.id);
       const set: Partial<typeof databaseProperties.$inferInsert> = {};
@@ -645,6 +652,11 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
     if (prop.type === "title") throw new HttpError(400, "title_delete", t("error.titleDelete"));
     // The columns of sub-items and dependencies go in pairs: deleting one turns the option off.
     const pair = roleTwin(properties, prop);
+    const guard = removalGuard(req.query);
+    if (guard) {
+      if (pair || prop.config.role) throw new HttpError(400, "structure_property", "Turn sub-items or dependencies off in the database structure instead.");
+      assertRemovable(db, user.id, req.params.id, prop, guard);
+    }
     db.transaction((tx) => {
       for (const r of listRowPages(tx, req.params.id)) {
         if (!r.props || !(prop.id in r.props || (pair && pair.id in r.props))) continue;

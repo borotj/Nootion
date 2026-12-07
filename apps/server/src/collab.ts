@@ -408,3 +408,19 @@ export function readContent(collab: Collab, db: Db, pageId: string): ProseMirror
   const row = db.select({ json: pages.contentJson }).from(pages).where(eq(pages.id, pageId)).get();
   return (row?.json as ProseMirrorNode | null) ?? { type: "doc", content: [] };
 }
+
+/** Replace a range of root blocks resolved inside the same transaction; other blocks keep their Yjs identity.
+ * resolve returns null for a no-op and must throw before any write when the range is invalid. */
+export async function replaceRootBlocks(collab: Collab, db: Db, pageId: string,
+  resolve: (doc: ProseMirrorNode) => { from: number; to: number; nodes: ProseMirrorNode[] } | null) {
+  await editContent(collab, db, pageId, d => d.transact(() => {
+    const fragment = d.getXmlFragment(CONTENT_FIELD);
+    const target = resolve(yDocToProsemirrorJSON(d));
+    if (!target) return;
+    if (fragment.toArray().some(item => !(item instanceof Y.XmlElement)) || target.from < 0 || target.to < target.from || target.to > fragment.length) {
+      throw new Error("Invalid root block range.");
+    }
+    if (target.to > target.from) fragment.delete(target.from, target.to - target.from);
+    if (target.nodes.length) fillY(fragment, target.nodes, target.from);
+  }));
+}

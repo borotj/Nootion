@@ -53,18 +53,21 @@ describe("MCP server", () => {
   it("gives read-only tokens the reading tools only", async () => {
     const client = await connect(await token([personal], true));
     const names = (await client.listTools()).tools.map((t) => t.name);
-    const readTools = ["search", "list_spaces", "list_pages", "read_page", "list_databases", "get_database", "get_database_schema", "query_database", "download_attachment", "list_database_views", "list_database_charts", "list_linked_database_views", "list_dashboard_widgets", "list_dashboard_layout", "get_bulk_receipts"];
+    const readTools = ["search", "list_spaces", "list_pages", "read_page", "list_databases", "get_database", "get_database_schema", "query_database", "download_attachment", "list_database_views", "list_database_charts", "list_linked_database_views", "list_dashboard_widgets", "list_dashboard_layout", "list_page_versions", "read_page_version", "get_bulk_receipts"];
     const writeTools = [
       "create_page",
       "capture_to_inbox",
       "update_page",
       "append_to_page",
       "replace_page_content",
+      "replace_page_section",
+      "restore_page_version",
       "move_page",
       "trash_page",
       "create_database",
       "create_database_property",
       "update_database_property",
+      "delete_database_property",
       "create_database_view",
       "update_database_view",
       "append_database_chart",
@@ -293,7 +296,7 @@ describe("MCP server", () => {
       const client = await connect(await token([personal], readOnly));
       try {
         const { tools } = await client.listTools();
-        expect(tools).toHaveLength(readOnly ? 15 : 42);
+        expect(tools).toHaveLength(readOnly ? 17 : 47);
         for (const tool of tools) checkPatterns(tool.inputSchema, tool.name);
         for (const name of ["read_page", "query_database"]) {
           const schema = tools.find(t => t.name === name)!.inputSchema;
@@ -631,6 +634,161 @@ describe("MCP server", () => {
       await scoped.close();
       await full.close();
     }
+  });
+
+  it("rewrites one page section in place and restores earlier versions", async () => {
+    const client = await connect(await token([personal], false));
+    const invoke = async (name: string, args: Record<string, unknown>) => {
+      const result = await call(client, name, args);
+      expect(result.error, result.text).toBe(false);
+      return result.text;
+    };
+    const pageId = await boris.createPage(personal, "Synthetic edition");
+    await writeContent(app.collab, app.db, pageId, { type: "doc", content: [
+      { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Summary" }] },
+      { type: "paragraph", content: [{ type: "text", text: "Old summary" }] },
+      { type: "heading", attrs: { level: 3 }, content: [{ type: "text", text: "Detail" }] },
+      { type: "paragraph", content: [{ type: "text", text: "Old detail" }] },
+      { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Charts" }] },
+      { type: "chart", attrs: { blockId: "c1", databaseId: "d1", viewId: null, kind: "bar", groupBy: null, measure: "count" } },
+      { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Twice" }] },
+      { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Twice" }] },
+    ] });
+    const head = JSON.parse((await invoke("read_page", { pageId })).split("\n\n")[0]!);
+    expect(head.contentRevision).toMatch(/^[0-9a-f]{64}$/);
+    const section = async (args: Record<string, unknown>) => call(client, "replace_page_section", { pageId, ...args });
+    expect((await section({ heading: "Missing", markdown: "x" })).error).toBe(true);
+    expect((await section({ heading: "Twice", markdown: "x" })).error).toBe(true);
+    expect((await section({ heading: "Summary", markdown: "x", expectedRevision: "0".repeat(64) })).error).toBe(true);
+    const done = await section({ heading: "Summary", markdown: "New **summary**\n\n- one\n- two", expectedRevision: head.contentRevision });
+    expect(done.error, done.text).toBe(false);
+    expect(done.json()).toMatchObject({ ok: true, replacedBlocks: 3, insertedBlocks: 2 });
+    const doc = (await boris.get(`/api/pages/${pageId}/content`)).json().content;
+    expect(doc.content.map((n: { type: string }) => n.type)).toEqual(["heading", "paragraph", "bulletList", "heading", "chart", "heading", "heading"]);
+    expect(doc.content[4].attrs.blockId).toBe("c1");
+
+    const versions = JSON.parse(await invoke("list_page_versions", { pageId }));
+    expect(versions.versions.length).toBeGreaterThanOrEqual(2);
+    const original = versions.versions.find((v: { agent: string | null }) => !v.agent);
+    expect(await invoke("read_page_version", { pageId, versionId: original.id })).toContain("Old detail");
+    await invoke("restore_page_version", { pageId, versionId: original.id });
+    expect((await boris.get(`/api/pages/${pageId}/content`)).json().markdown).toContain("Old summary");
+
+    await boris.patch(`/api/pages/${pageId}`, { locked: true });
+    expect((await section({ heading: "Charts", markdown: "x" })).error).toBe(true);
+    const readClient = await connect(await token([personal], true));
+    const readTools = (await readClient.listTools()).tools.map(t => t.name);
+    expect(readTools).toContain("list_page_versions");
+    expect(readTools).not.toContain("replace_page_section");
+    expect(readTools).not.toContain("restore_page_version");
+  });
+
+  it("deletes properties and options only when no calculation depends on them, with confirmation for values", async () => {
+    const client = await connect(await token([personal], false));
+    const invoke = async (name: string, args: Record<string, unknown>) => {
+      const result = await call(client, name, args);
+      expect(result.error, result.text).toBe(false);
+      return result.json();
+    };
+    const refusal = async (name: string, args: Record<string, unknown>) => {
+      const result = await call(client, name, args);
+      expect(result.error).toBe(true);
+      return result.text;
+    };
+    const projects = await invoke("create_database", { spaceId: personal, title: "Projects", columns: [{ name: "Budget", type: "number" }] });
+    const tasks = await invoke("create_database", { spaceId: personal, title: "Tasks", columns: [{ name: "Score", type: "number" }, { name: "Spare", type: "text" }, { name: "Note", type: "text" }] });
+    const schema = async (databaseId: string) => (await invoke("get_database_schema", { databaseId })).properties as { id: string; name: string; type: string; config: Record<string, unknown> }[];
+    const prop = async (databaseId: string, name: string) => (await schema(databaseId)).find((p) => p.name === name)!;
+    const create = (databaseId: string, name: string, type: string, config: object = {}, twoWay?: boolean) =>
+      invoke("create_database_property", { databaseId, name, type, config, ...(twoWay === undefined ? {} : { twoWay }) });
+    const del = (databaseId: string, propertyId: string, confirm?: boolean) => call(client, "delete_database_property", { databaseId, propertyId, ...(confirm ? { confirm } : {}) });
+    const score = await prop(tasks.id, "Score");
+    const budget = await prop(projects.id, "Budget");
+    const link = await create(projects.id, "Tasks", "relation", { databaseId: tasks.id }, true);
+    const rollup = await create(projects.id, "Total", "rollup", { relationPropertyId: link.id, targetPropertyId: score.id, rollupFunction: "sum" });
+    const double = await create(projects.id, "Double", "formula", { expression: 'prop("Budget") * 2' });
+    const related = await create(projects.id, "Notes", "formula", { expression: 'prop("Tasks").map(current.prop("Note")).join(", ")' });
+
+    // A target of another database's rollup, a formula input, a rollup's relation, a related formula reference.
+    const byRollup = await refusal("delete_database_property", { databaseId: tasks.id, propertyId: score.id });
+    expect(byRollup).toContain(`rollup "Total" (${rollup.id})`);
+    expect(await refusal("delete_database_property", { databaseId: projects.id, propertyId: budget.id })).toContain(`formula "Double" (${double.id})`);
+    expect(await refusal("delete_database_property", { databaseId: projects.id, propertyId: link.id })).toContain(`rollup "Total" (${rollup.id})`);
+    expect(await refusal("delete_database_property", { databaseId: tasks.id, propertyId: (await prop(tasks.id, "Note")).id })).toContain(`formula "Notes" (${related.id})`);
+    expect(await refusal("delete_database_property", { databaseId: tasks.id, propertyId: (await schema(tasks.id)).find((p) => p.type === "title")!.id })).toBeTruthy();
+
+    // Dependents the token cannot reach are counted, not named.
+    const remote = (await boris.post("/api/databases", { workspaceId: team, title: "Remote" })).json().database;
+    const remoteLink = (await boris.post(`/api/databases/${remote.id}/properties`, { name: "Link", type: "relation", config: { databaseId: tasks.id } })).json().property;
+    const hiddenSum = (await boris.post(`/api/databases/${remote.id}/properties`, { name: "Hidden sum", type: "rollup", config: { relationPropertyId: remoteLink.id, targetPropertyId: (await prop(tasks.id, "Spare")).id, rollupFunction: "count_values" } })).json();
+    expect(hiddenSum.property, JSON.stringify(hiddenSum)).toBeTruthy();
+    const hidden = await refusal("delete_database_property", { databaseId: tasks.id, propertyId: (await prop(tasks.id, "Spare")).id });
+    expect(hidden).toContain("1 inaccessible property");
+    expect(hidden).not.toContain("Hidden sum");
+    expect(hidden).not.toContain(remote.id);
+
+    // Values need confirmation; an empty, unused property goes at once.
+    const empty = await create(tasks.id, "Empty", "text");
+    expect(await invoke("delete_database_property", { databaseId: tasks.id, propertyId: empty.id })).toEqual({ deleted: true, propertyId: empty.id });
+    await invoke("delete_database_property", { databaseId: projects.id, propertyId: related.id });
+    const note = await prop(tasks.id, "Note");
+    const row = await invoke("add_database_row", { databaseId: tasks.id, values: { Note: "kept" } });
+    expect((await del(tasks.id, note.id)).text).toContain("1 row holds values");
+    expect((await prop(tasks.id, "Note")).id).toBe(note.id);
+    expect((await del(tasks.id, note.id, true)).error).toBe(false);
+    expect((await schema(tasks.id)).some((p) => p.id === note.id)).toBe(false);
+    const read = await invoke("read_page", { pageId: row.id });
+    expect(JSON.stringify(read)).not.toContain("kept");
+
+    // Deleting one side of a two-way relation keeps the other as one-way.
+    await invoke("delete_database_property", { databaseId: projects.id, propertyId: rollup.id });
+    const deleted = await invoke("delete_database_property", { databaseId: projects.id, propertyId: link.id });
+    expect(deleted).toEqual({ deleted: true, propertyId: link.id, reciprocalNowOneWay: link.config.twinPropertyId });
+    expect((await schema(tasks.id)).find((p) => p.id === link.config.twinPropertyId)!.config.twinPropertyId).toBeNull();
+
+    // Options: rename keeps the ID, removal of a used option needs confirmation and clears its cells.
+    const status = await create(tasks.id, "Stage", "select", { options: [{ id: "a", name: "Draft", color: "gray" }, { id: "b", name: "Done", color: "green" }] });
+    const staged = await invoke("add_database_row", { databaseId: tasks.id, values: { Stage: "Done" } });
+    const renamed = await invoke("update_database_property", { databaseId: tasks.id, propertyId: status.id, config: { options: [{ id: "a", name: "Idea", color: "gray" }, { id: "b", name: "Done", color: "green" }] } });
+    expect(renamed.config.options.map((o: { id: string; name: string }) => [o.id, o.name])).toEqual([["a", "Idea"], ["b", "Done"]]);
+    expect(await invoke("update_database_property", { databaseId: tasks.id, propertyId: status.id, config: { options: [{ id: "b", name: "Done", color: "green" }] } })).toMatchObject({ id: status.id });
+    const used = await refusal("update_database_property", { databaseId: tasks.id, propertyId: status.id, config: { options: [] } });
+    expect(used).toContain("1 row holds values");
+    await invoke("update_database_property", { databaseId: tasks.id, propertyId: status.id, config: { options: [] }, confirm: true });
+    const values = (await invoke("query_database", { databaseId: tasks.id })).rows.find((r: { id: string }) => r.id === staged.id).values;
+    expect(values.Stage).toBeUndefined();
+
+    // Used options cannot be removed while a calculation reads the property, even with confirmation.
+    const kind = await create(tasks.id, "Kind", "select", { options: [{ id: "x", name: "Bug", color: "red" }, { id: "y", name: "Chore", color: "gray" }] });
+    await invoke("add_database_row", { databaseId: tasks.id, values: { Kind: "Bug" } });
+    const isBug = await create(tasks.id, "Is bug", "formula", { expression: 'prop("Kind") == "Bug"' });
+    expect(await refusal("update_database_property", { databaseId: tasks.id, propertyId: kind.id, config: { options: [{ id: "y", name: "Chore", color: "gray" }] }, confirm: true })).toContain(`formula "Is bug" (${isBug.id})`);
+    await invoke("update_database_property", { databaseId: tasks.id, propertyId: kind.id, config: { options: [{ id: "x", name: "Bug", color: "red" }] } });
+
+    // A formula two relations away, and dependents under a trashed page, unchecked boxes as empty.
+    const chain = await invoke("create_database", { spaceId: personal, title: "Chain", columns: [] });
+    const hop = await create(chain.id, "Projects", "relation", { databaseId: projects.id });
+    const outer = await create(projects.id, "Tasks again", "relation", { databaseId: tasks.id });
+    const far = await create(chain.id, "Far", "formula", { expression: 'prop("Projects").map(current.prop("Tasks again")).flat().map(current.prop("Spare")).join(",")' });
+    expect(hop.id && outer.id).toBeTruthy();
+    expect(await refusal("delete_database_property", { databaseId: tasks.id, propertyId: (await prop(tasks.id, "Spare")).id })).toContain(`formula "Far" (${far.id})`);
+    const folder = await boris.createPage(personal, "Archive");
+    const archived = (await boris.post("/api/databases", { workspaceId: personal, title: "Archived", parentId: folder })).json().database;
+    const archivedLink = (await boris.post(`/api/databases/${archived.id}/properties`, { name: "Link", type: "relation", config: { databaseId: tasks.id } })).json().property;
+    const done = await create(tasks.id, "Done", "checkbox");
+    (await boris.post(`/api/databases/${archived.id}/properties`, { name: "Done sum", type: "rollup", config: { relationPropertyId: archivedLink.id, targetPropertyId: done.id, rollupFunction: "count_values" } })).json();
+    expect(await refusal("delete_database_property", { databaseId: tasks.id, propertyId: done.id })).toContain("Done sum");
+    expect((await boris.delete(`/api/pages/${folder}`)).statusCode).toBe(200);
+    await invoke("add_database_row", { databaseId: tasks.id, values: { Done: false } });
+    expect(await invoke("delete_database_property", { databaseId: tasks.id, propertyId: done.id })).toEqual({ deleted: true, propertyId: done.id });
+
+    // Native requests without the guard keep their behavior.
+    const plain = await create(tasks.id, "Plain", "number");
+    await invoke("add_database_row", { databaseId: tasks.id, values: { Plain: 1 } });
+    expect((await boris.delete(`/api/databases/${tasks.id}/properties/${plain.id}`)).statusCode).toBe(200);
+
+    const readClient = await connect(await token([personal], true));
+    expect((await readClient.listTools()).tools.map(t => t.name)).not.toContain("delete_database_property");
   });
 
   it("keeps schema mutations within the token scope and rejects destructive configuration changes", async () => {
