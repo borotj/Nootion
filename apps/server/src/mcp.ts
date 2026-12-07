@@ -4,7 +4,7 @@ import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
-import { allViewFilters, visualNumericProperty, visualGroupProperty, OPTION_COLORS, SEARCH_KINDS, VIEW_TYPES, isRelationIdentityOperator, isRelationIdentityValue, propertyConfigSchema, type DatabaseRow, type DatabaseViewInfo, uniqueIdText, type PropertyConfig, type PropertyType, type CellValue, type DatabaseProperty, type RelatedRow, type WorkspaceSummary } from "@nootion/shared";
+import { allViewFilters, hostRelationProperty, visualNumericProperty, visualGroupProperty, OPTION_COLORS, SEARCH_KINDS, VIEW_TYPES, isRelationIdentityOperator, isRelationIdentityValue, propertyConfigSchema, type DatabaseRow, type DatabaseViewInfo, uniqueIdText, type PropertyConfig, type PropertyType, type CellValue, type DatabaseProperty, type RelatedRow, type WorkspaceSummary } from "@nootion/shared";
 import { findTokenUser, type TokenScope } from "./api-tokens.js";
 import type { FilePropertyReadback } from "./databases.js";
 import { viewSettings, viewSettingsError } from "./view-settings.js";
@@ -131,7 +131,7 @@ const markdown = z.string().max(2_000_000).describe("Content in Markdown: headin
 const cellValues = z
   .record(z.string(), z.unknown())
   .describe(
-    'Cell values by column name: text, number, true/false, a date as {"start": "2026-11-15"} or {"start": "2026-11-15T09:00"}, an option name for a select or a status, a list of names for a multi-select, user ids for a person, row ids for a relation; null empties a cell.',
+    'Cell values by column name: text, number, true/false, a date as {"start": "2026-11-15"} or {"start": "2026-11-15T09:00"}, an option name for a select or a status, a list of names for a multi-select, user ids for a person, row ids for a relation, attachment ids of the row (from upload_attachment) for a file column; null empties a cell.',
   );
 const filterSchema = z.object({
   column: z.string().describe("Column name."),
@@ -261,6 +261,8 @@ const chartSettings = z.object({
   kind: z.enum(["bar", "column", "line", "donut"]).default("bar"),
   groupBy: id("grouping property").nullable().default(null),
   measure: z.string().min(1).max(200).default("count"),
+  hostRelation: id("relation property").nullable().default(null)
+    .describe("A relation property of the charted database: only rows linking to the page that shows the chart are counted. Null for all rows of the view."),
 }).strict();
 
 /** The tools a token gets: reading always, writing unless it is read-only. */
@@ -714,6 +716,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
       }
       if (attrs.groupBy && !database.properties.some(p => p.id === attrs.groupBy && visualGroupProperty(p))) throw new ApiError("Unsupported chart grouping property.");
       if (attrs.measure !== "count" && !database.properties.some(p => p.id === attrs.measure && visualNumericProperty(p))) throw new ApiError("Chart measure must be count or a numeric property.");
+      if (attrs.hostRelation && !database.properties.some(p => p.id === attrs.hostRelation && hostRelationProperty(p))) throw new ApiError("hostRelation must be a relation property of the charted database.");
       await call("POST", "/pages/" + encodeURIComponent(pageId) + "/content", { content: { type: "doc", content: [{ type: "chart", attrs: { ...attrs, blockId: randomUUID() } }] } });
       return json({ pageId, ...attrs });
     },

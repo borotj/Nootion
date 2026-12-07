@@ -2466,6 +2466,8 @@ export const de: Catalogue = {
   "widget.chartGroupBy": "Gruppieren nach",
   "widget.chartKind": "Diagrammtyp",
   "widget.chartMeasure": "Wert",
+  "widget.chartHostRelation": "Nur mit dieser Seite verknüpfte Zeilen",
+  "widget.chartHostRelationNone": "Alle Zeilen der Ansicht",
   "widget.chartNone": "Leer",
   "widget.chartOther": "Andere",
   "widget.chartSum": "Summe von {name}",

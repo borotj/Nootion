@@ -2446,6 +2446,8 @@ export const fr: Messages = {
   "widget.chartGroupBy": "Regrouper par",
   "widget.chartKind": "Type de graphique",
   "widget.chartMeasure": "Valeur",
+  "widget.chartHostRelation": "Seulement les lignes liées à cette page",
+  "widget.chartHostRelationNone": "Toutes les lignes de la vue",
   "widget.chartNone": "Vide",
   "widget.chartOther": "Autres",
   "widget.chartSum": "Somme de {name}",

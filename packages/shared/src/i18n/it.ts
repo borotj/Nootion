@@ -2461,6 +2461,8 @@ export const it: Catalogue = {
   "widget.chartGroupBy": "Raggruppa per",
   "widget.chartKind": "Tipo di grafico",
   "widget.chartMeasure": "Valore",
+  "widget.chartHostRelation": "Solo righe collegate a questa pagina",
+  "widget.chartHostRelationNone": "Tutte le righe della vista",
   "widget.chartNone": "Vuoto",
   "widget.chartOther": "Altri",
   "widget.chartSum": "Somma di {name}",
