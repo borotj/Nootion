@@ -150,6 +150,7 @@ A database is a page of kind `database`; its rows are pages of kind `row`, with 
 | `GET /api/databases?includeBulkContract=true` | Fresh authorized database list and bulk capability (no-store). |
 | `POST /api/databases/:id/bulk-operation-ids` | Issues nonrenewable operation IDs for new bulk writes; no reservation. |
 | `GET /api/databases/:id/bulk-receipt-capacity` | Advisory caller/database receipt counts; database viewer required. |
+| `POST /api/databases/:id/bulk-receipts/status` | Read-only status of the caller's own receipts by `operationIds` (1–`maxItems`); database viewer required, allowed to read-only tokens; never reserves. |
 | `GET /api/databases/:id/rows/:rowId` | Exact row read, including individually shared rows; opt-in file membership and revision. |
 | `PATCH /api/databases/:id/properties/:propId` | Changes native property settings. |
 | `DELETE /api/databases/:id/properties/:propId` | Removes a property (REST; not exposed by MCP). |

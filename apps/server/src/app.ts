@@ -148,6 +148,7 @@ function rateLimiter(perMinute: number) {
     const recent = (hits.get(key) ?? []).filter((t) => now - t < 60_000);
     if (recent.length >= perMinute) {
       hits.set(key, recent);
+      if (perMinute <= 0) return 60;
       return Math.max(1, Math.ceil((recent[recent.length - perMinute]! + 60_000 - now) / 1000));
     }
     recent.push(now);
