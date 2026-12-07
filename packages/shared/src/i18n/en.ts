@@ -1650,6 +1650,7 @@ export const en = {
   "property.decimalsFormula": "Decimals (numeric results)",
   "property.delete": "Delete column",
   "property.hideInView": "Hide in this view",
+  "property.hideInAllViews": "Hide in all views",
   "property.includeTime": "Include time",
   "property.name": "Column name",
   "property.options": "Options",

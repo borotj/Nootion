@@ -3,7 +3,7 @@ import { Plus } from "lucide-react";
 import { canMoveBetweenGroups, initialValues, t, type RowGroup, type DatabaseData, type DatabaseProperty, type DatabaseRow, type DatabaseViewInfo, type ViewColumn, type ViewContext } from "@nootion/shared";
 import { Cell } from "./Cell";
 import { OptionChip } from "./OptionPicker";
-import { isEmpty } from "./BoardView";
+import { shownOnCard } from "./BoardView";
 import type { useDatabaseActions } from "./hooks";
 import { pageTitle } from "../lib/tree";
 import { pageIcon } from "../lib/icons";
@@ -67,7 +67,7 @@ export function RowCards({
           {row.title ? row.title : <span className="text-neutral-400">{pageTitle("")}</span>}
         </div>
         {shown
-          .filter((c) => !isEmpty(row.values[c.prop.id]))
+          .filter((c) => shownOnCard(c.prop, row.values[c.prop.id]))
           .map((c) => (
             <div key={c.prop.id} className="-mx-2 flex items-start gap-2 text-xs [&_[role=gridcell]]:min-h-0 [&_[role=gridcell]]:py-0.5 [&_[role=gridcell]]:hover:bg-transparent">
               <span className="w-24 shrink-0 truncate px-2 py-0.5 text-neutral-400" title={c.prop.name}>

@@ -7,7 +7,6 @@ import {
   groupRows,
   initialValues,
   moveToGroup,
-  type CellValue,
   type DatabaseData,
   type DatabaseProperty,
   type DatabaseRow,
@@ -27,7 +26,8 @@ import { usePrinting } from "../lib/print";
 /** Cards shown at first in each column, and added each time it is scrolled to the bottom. */
 const CARDS_BATCH = 50;
 
-export const isEmpty = (v: CellValue | undefined) => v === null || v === undefined || v === "" || v === false || (Array.isArray(v) && !v.length);
+import { isEmpty, shownOnCard } from "./cardValues";
+export { isEmpty, shownOnCard };
 
 /** Picks the column a board is split by: the chosen one, or else the first select / checkbox / person column. */
 export function boardGroupProp(data: DatabaseData, view: DatabaseViewInfo): DatabaseProperty | undefined {
@@ -132,7 +132,7 @@ export function BoardView({
                 {row.title ? row.title : <span className="text-neutral-400">{pageTitle("")}</span>}
               </div>
               {cardProps
-                .filter((c) => !isEmpty(row.values[c.prop.id]))
+                .filter((c) => shownOnCard(c.prop, row.values[c.prop.id]))
                 .map((c) => (
                   <div
                     key={c.prop.id}

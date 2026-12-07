@@ -1672,6 +1672,7 @@ export const de: Catalogue = {
   "property.decimalsFormula": "Dezimalstellen (numerische Ergebnisse)",
   "property.delete": "Spalte löschen",
   "property.hideInView": "In dieser Ansicht ausblenden",
+  "property.hideInAllViews": "In allen Ansichten ausblenden",
   "property.includeTime": "Mit Uhrzeit",
   "property.name": "Spaltenname",
   "property.options": "Optionen",

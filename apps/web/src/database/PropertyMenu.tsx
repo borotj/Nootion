@@ -39,6 +39,7 @@ export function PropertyMenu({
   onChangeType,
   onChangeConfig,
   onHide,
+  onHideEverywhere,
   onDelete,
 }: {
   prop: DatabaseProperty;
@@ -49,6 +50,8 @@ export function PropertyMenu({
   onChangeType: (type: PropertyType) => void;
   onChangeConfig: (config: PropertyConfig) => void;
   onHide?: () => void;
+  /** Hides the property in every view of the database. */
+  onHideEverywhere?: () => void;
   onDelete: () => void;
 }) {
   const [name, setName] = useState(prop.name);
@@ -179,6 +182,11 @@ export function PropertyMenu({
         {onHide && (
           <button onClick={onHide} className="flex w-full items-center gap-2 rounded px-2 py-1.5 hover:bg-neutral-100 dark:hover:bg-neutral-800">
             <EyeOff size={14} /> {t("property.hideInView")}
+          </button>
+        )}
+        {onHideEverywhere && (
+          <button onClick={onHideEverywhere} className="flex w-full items-center gap-2 rounded px-2 py-1.5 hover:bg-neutral-100 dark:hover:bg-neutral-800">
+            <EyeOff size={14} /> {t("property.hideInAllViews")}
           </button>
         )}
         {prop.type !== "title" && (

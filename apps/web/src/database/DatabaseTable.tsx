@@ -684,6 +684,19 @@ export function TableView({
                     setMenu(null);
                   }
             }
+            onHideEverywhere={
+              menuProp.type === "title" || !actions || !structure || data.views.length < 2
+                ? undefined
+                : () => {
+                    for (const v of data.views) {
+                      const cols = orderedColumns(data.properties, v.config.columns);
+                      if (cols.some((c) => c.prop.id === menuProp.id && !c.col.hidden)) {
+                        actions.updateView.mutate({ viewId: v.id, config: { columns: cols.map((c) => (c.prop.id === menuProp.id ? { ...c.col, hidden: true } : c.col)) } });
+                      }
+                    }
+                    setMenu(null);
+                  }
+            }
             onDelete={() => {
               actions.deleteProperty.mutate(menuProp.id);
               setMenu(null);
