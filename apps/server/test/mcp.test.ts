@@ -5,6 +5,7 @@ import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { Client, inviteUser, makeApp, setupAdmin } from "./helpers.js";
 import { writeContent } from "../src/collab.js";
+import { englishErrorsHeader } from "../src/i18n.js";
 import * as Y from "yjs";
 import { aggregateVisualGroups, visualProgress, type DatabaseData } from "@nootion/shared";
 
@@ -673,6 +674,8 @@ describe("MCP server", () => {
     expect(await invoke("read_page_version", { pageId, versionId: original.id })).toContain("Old detail");
     await invoke("restore_page_version", { pageId, versionId: original.id });
     expect((await boris.get(`/api/pages/${pageId}/content`)).json().markdown).toContain("Old summary");
+    const restored = JSON.parse(await invoke("list_page_versions", { pageId })).versions[0];
+    expect(restored).toMatchObject({ agent: "Claude", restoredFrom: original.createdAt });
 
     await boris.patch(`/api/pages/${pageId}`, { locked: true });
     expect((await section({ heading: "Charts", markdown: "x" })).error).toBe(true);
@@ -1034,6 +1037,14 @@ describe("MCP server", () => {
     const other = (await call(owner, "add_database_row", { databaseId: db.id, values: {} })).json();
     const a = (await call(owner, "upload_attachment", { pageId: row.id, filename: "shared.txt", mimeType: "text/plain", data: Buffer.from("shared").toString("base64") })).json();
     expect((await call(owner, "update_database_row", { databaseId: db.id, rowId: row.id, values: { Files: [{ id: a.id, name: a.filename }] } })).error).toBe(false);
+    // Messages to agents are in English, whatever the user's interface language (French here).
+    const foreign = await call(owner, "update_database_row", { databaseId: db.id, rowId: other.id, values: { Files: [{ id: a.id, name: a.filename }] } });
+    expect(foreign).toMatchObject({ error: true, text: "Unknown file: upload it to this row first." });
+    // Zod's own messages too, for the MCP server's calls only.
+    const invalid = { workspaceId: 42, title: "x" };
+    expect((await boris.post("/api/pages", invalid)).json().message).toContain("attendu");
+    expect((await boris.post("/api/pages", invalid, englishErrorsHeader)).json().message).toContain("expected");
+    expect((await boris.patch("/api/databases/" + db.id + "/rows/" + other.id, { values: { Files: [{ id: a.id, name: a.filename }] } })).json().message).toBe("Fichier inconnu : envoyez-le d'abord sur cette ligne.");
     expect((await boris.put("/api/pages/" + row.id + "/shares", { userId: memberId, role: "viewer" })).statusCode).toBe(200);
     // The existing token retains its space scope after membership is revoked; only the row share remains.
     expect((await boris.put("/api/workspaces/" + team + "/members", { userId: memberId, role: "viewer" })).statusCode).toBe(200);

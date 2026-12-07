@@ -24,7 +24,7 @@ import type { Db } from "./db/index.js";
 import { findSessionUser, SESSION_COOKIE } from "./auth/sessions.js";
 import { HttpError, notFound } from "./http.js";
 import { guestForbidden, guestRefused, guestsAllowed, isGuest } from "./guests.js";
-import { requestLocale, withLocale } from "./i18n.js";
+import { withRequestLocale } from "./i18n.js";
 import { t } from "@nootion/shared";
 import type { UserRow } from "./users.js";
 import { setupRoutes } from "./routes/setup.js";
@@ -287,7 +287,7 @@ export async function buildApp(opts: {
         throw new HttpError(
           403,
           "bad_origin",
-          withLocale(requestLocale(req), () => t("error.badOrigin")),
+          withRequestLocale(req, () => t("error.badOrigin")),
         );
       }
     }
@@ -296,7 +296,7 @@ export async function buildApp(opts: {
     const bearer = req.url.startsWith("/api/") && !req.url.startsWith(SCIM_PATH) ? /^Bearer\s+(\S+)$/i.exec(req.headers.authorization ?? "")?.[1] : undefined;
     if (bearer) {
       const say = (key: "error.badToken" | "error.tokenNotAllowed" | "error.tokenReadOnly" | "error.tooManyRequests") =>
-        withLocale(requestLocale(req), () => t(key));
+        withRequestLocale(req, () => t(key));
       const found = findTokenUser(opts.db, bearer);
       if (!found) throw new HttpError(401, "bad_token", say("error.badToken"));
       req.user = found.user;
@@ -328,16 +328,16 @@ export async function buildApp(opts: {
         throw new HttpError(
           401,
           "guests_off",
-          withLocale(requestLocale(req), () => t("error.guestsOff")),
+          withRequestLocale(req, () => t("error.guestsOff")),
         );
       req.user = null;
       return;
     }
-    if (req.tokenScope || guestRefused(req.method, req.url)) throw withLocale(requestLocale(req), () => guestForbidden());
+    if (req.tokenScope || guestRefused(req.method, req.url)) throw withRequestLocale(req, () => guestForbidden());
   });
   // From here on (the body is parsed), t() speaks the user's language until the response is sent,
   // and permission checks stay within the token's scope for requests made with one.
-  app.addHook("preValidation", (req, _reply, done) => withLocale(requestLocale(req), () => withTokenScope(req.tokenScope, done)));
+  app.addHook("preValidation", (req, _reply, done) => withRequestLocale(req, () => withTokenScope(req.tokenScope, done)));
 
   // What apps and agents change with a token is logged, for "My account".
   app.addHook("onSend", async (req, reply, payload) => {
@@ -384,7 +384,7 @@ export async function buildApp(opts: {
       return reply.status(statusCode).send({ error: "request_error", message });
     }
     req.log.error(err);
-    return reply.status(500).send({ error: "internal", message: withLocale(requestLocale(req), () => t("error.internal")) });
+    return reply.status(500).send({ error: "internal", message: withRequestLocale(req, () => t("error.internal")) });
   });
 
   // When access may have been taken away, drop live editing sessions: clients reconnect at once
@@ -533,10 +533,10 @@ export async function buildApp(opts: {
         const html = brandIndexHtml(fs.readFileSync(indexFile, "utf8"), getBranding(app.db), logoType(getInstanceSettings(app.db).logo));
         return reply.header("content-type", "text/html; charset=utf-8").header("cache-control", "no-cache").send(html);
       }
-      return reply.status(404).send({ error: "not_found", message: withLocale(requestLocale(req), () => t("error.notFound")) });
+      return reply.status(404).send({ error: "not_found", message: withRequestLocale(req, () => t("error.notFound")) });
     });
   } else {
-    app.setNotFoundHandler((req, reply) => reply.status(404).send({ error: "not_found", message: withLocale(requestLocale(req), () => t("error.notFound")) }));
+    app.setNotFoundHandler((req, reply) => reply.status(404).send({ error: "not_found", message: withRequestLocale(req, () => t("error.notFound")) }));
   }
 
   return app;

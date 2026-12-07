@@ -375,6 +375,8 @@ export function TableView({
                     aria-haspopup="menu"
                     draggable={editable && !sorted}
                     onDragStart={(e) => {
+                      // In a page, the block around the view must not take over the drag (its preview and selection).
+                      e.stopPropagation();
                       rowDrag.current = row.id;
                       e.dataTransfer.effectAllowed = "move";
                       e.dataTransfer.setData("text/plain", row.title);
@@ -557,7 +559,11 @@ export function TableView({
                 role="columnheader"
                 style={{ width: widthOf(c) }}
                 draggable={structure && c.prop.type !== "title"}
-                onDragStart={() => (drag.current = c.prop.id)}
+                onDragStart={(e) => {
+                  // In a page, the block around the view must not take over the drag (its preview and selection).
+                  e.stopPropagation();
+                  drag.current = c.prop.id;
+                }}
                 onDragOver={(e) => structure && drag.current && c.prop.type !== "title" && e.preventDefault()}
                 onDrop={() => drag.current && move(drag.current, c.prop.id)}
                 onDragEnd={() => (drag.current = null)}

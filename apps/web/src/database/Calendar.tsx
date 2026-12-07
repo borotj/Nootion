@@ -215,6 +215,8 @@ export function CalendarGrid({
                     key={entry.key}
                     draggable={entry.movable}
                     onDragStart={(e) => {
+                      // In a page, the block around the view must not take over the drag (its preview and selection).
+                      e.stopPropagation();
                       e.dataTransfer.setData(DRAG, `${entry.key}|${day}`);
                       e.dataTransfer.effectAllowed = "move";
                     }}
