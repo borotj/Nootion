@@ -218,7 +218,8 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
 - **Sharing and public links**: pages shared or unshared (with whom or with which group, with which access),
   guests invited, public links and public form links created, changed (password, end date) or removed, members and
   groups added to a space, their role changed, or removed.
-- **Deletions and spaces**: pages moved to the trash, restored or deleted for good, spaces created, emptied or deleted.
+- **Deletions and spaces**: pages moved to the trash, restored or deleted for good, attachments deleted for good, spaces
+  created, emptied or deleted.
 - **Exports and backups**: pages and spaces exported, the full backup downloaded, a backup started by hand.
 - **Settings**: changes in Security, E-mail, SSO, automatic backups and plugins (the names of the settings changed,
   never the passwords or keys), SCIM tokens made or removed.

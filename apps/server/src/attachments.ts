@@ -278,6 +278,20 @@ export async function appendDocToPage(app: FastifyInstance, pageId: string, user
 }
 
 /** A page's attachments, oldest first. */
+/**
+ * Pages whose cover, content or cells still use an attachment, trashed ones included (they can be restored).
+ * Saved versions in a page's history are not searched. At most `limit` are returned.
+ */
+export function attachmentReferences(db: Db, id: string, limit = 20): { id: string; title: string; kind: string }[] {
+  return db.$client
+    .prepare(
+      `SELECT id, title, kind FROM pages
+       WHERE instr(coalesce(cover, ''), @id) > 0 OR instr(coalesce(content_json, ''), @id) > 0 OR instr(coalesce(props, ''), @id) > 0
+       LIMIT @limit`,
+    )
+    .all({ id, limit }) as { id: string; title: string; kind: string }[];
+}
+
 export function listAttachments(db: Db, pageId: string) {
   return db
     .select()

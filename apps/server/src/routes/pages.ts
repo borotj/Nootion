@@ -38,7 +38,7 @@ import {
   requireWorkspaceRole,
 } from "../permissions.js";
 import { breadcrumbFor, getPageMeta, inTree, pageMeta, listDescendants, nextPosition, placeAmongSiblings, sortPages, toDetail, toSummary } from "../pages.js";
-import { t } from "@nootion/shared";
+import { COVER_IMAGE_TYPES, t } from "@nootion/shared";
 import { homePageOf, recordVisit } from "../home.js";
 import { copyTree } from "../templates.js";
 import { isSyncedSpace, moveSubtreeToSpace, subtreeIds } from "../spaces-move.js";
@@ -320,8 +320,10 @@ export const pageRoutes: FastifyPluginAsync = async (app) => {
     if (current.locked && input.locked !== false && touchesContent) throw lockedError(current.kind);
     // An uploaded cover must be a file of this page: its access follows the page's.
     const coverFile = input.cover?.match(/^\/api\/attachments\/(.+)$/)?.[1];
-    if (coverFile && db.select({ pageId: attachments.pageId }).from(attachments).where(eq(attachments.id, coverFile)).get()?.pageId !== req.params.id) {
-      throw new HttpError(400, "bad_cover", t("error.badCover"));
+    if (coverFile) {
+      const file = db.select({ pageId: attachments.pageId, mimeType: attachments.mimeType }).from(attachments).where(eq(attachments.id, coverFile)).get();
+      if (file?.pageId !== req.params.id) throw new HttpError(400, "bad_cover", t("error.badCover"));
+      if (!(COVER_IMAGE_TYPES as readonly string[]).includes(file.mimeType)) throw new HttpError(400, "bad_cover", t("error.coverNotImage"));
     }
     // A row's title is one of its database's columns: automations may watch it.
     const rowBefore = current.kind === "row" && current.parentId && input.title !== undefined ? rowSnapshot(db, current.parentId, current.id) : null;

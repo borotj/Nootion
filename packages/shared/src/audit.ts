@@ -46,7 +46,7 @@ export const AUDIT_CATEGORIES = {
     "workspace.member_set",
     "workspace.member_removed",
   ],
-  content: ["page.trashed", "page.restored", "page.deleted", "workspace.created", "workspace.emptied", "workspace.deleted", "import.bindings_released"],
+  content: ["page.trashed", "page.restored", "page.deleted", "file.deleted", "workspace.created", "workspace.emptied", "workspace.deleted", "import.bindings_released"],
   export: ["export.page", "export.workspace", "export.backup", "backup.run"],
   settings: ["settings.changed", "sso.scim_token_created", "sso.scim_token_removed"],
 } as const;

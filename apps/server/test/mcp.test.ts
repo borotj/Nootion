@@ -87,6 +87,7 @@ describe("MCP server", () => {
       "update_database_rows",
       "upload_attachment",
       "create_upload_url",
+      "delete_attachment",
     ];
     expect(names.sort()).toEqual([...readTools].sort());
     const full = await connect(await token([personal], false));
@@ -298,7 +299,7 @@ describe("MCP server", () => {
       const client = await connect(await token([personal], readOnly));
       try {
         const { tools } = await client.listTools();
-        expect(tools).toHaveLength(readOnly ? 18 : 49);
+        expect(tools).toHaveLength(readOnly ? 18 : 50);
         for (const tool of tools) checkPatterns(tool.inputSchema, tool.name);
         for (const name of ["read_page", "query_database"]) {
           const schema = tools.find(t => t.name === name)!.inputSchema;
@@ -886,6 +887,72 @@ describe("MCP server", () => {
     expect(partial).toMatchObject({ data: bytes.subarray(2, 7).toString("base64"), nextOffset: 7 });
     const queried = (await call(read, "query_database", { databaseId: db.id })).json();
     expect(queried.rows[0].values.Image).toEqual(["pixel.png"]);
+  });
+
+  it("sets and removes a page cover, and deletes an attachment only once nothing uses it", async () => {
+    const client = await connect(await token([personal], false));
+    const ok = async (name: string, args: Record<string, unknown>) => {
+      const result = await call(client, name, args);
+      expect(result.error, result.text).toBe(false);
+      return result.json();
+    };
+    const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR9sAAAAASUVORK5CYII=";
+    const page = await ok("create_page", { spaceId: personal, title: "Synthetic cover" });
+    const other = await ok("create_page", { spaceId: personal, title: "Other page" });
+    const image = await ok("upload_attachment", { pageId: page.id, filename: "cover.png", mimeType: "image/png", data: png });
+    const note = await ok("upload_attachment", { pageId: page.id, filename: "note.txt", mimeType: "text/plain", data: Buffer.from("note").toString("base64") });
+    const elsewhere = await ok("upload_attachment", { pageId: other.id, filename: "other.png", mimeType: "image/png", data: png });
+    const cover = async () => (await boris.get(`/api/pages/${page.id}`)).json().page;
+
+    await ok("update_page", { pageId: page.id, cover: { attachmentId: image.id }, coverPosition: 20 });
+    expect(await cover()).toMatchObject({ cover: `/api/attachments/${image.id}`, coverPosition: 20 });
+    const read = await call(client, "read_page", { pageId: page.id });
+    expect(JSON.parse(read.text.split("\n\n")[0]!)).toMatchObject({ cover: `/api/attachments/${image.id}`, coverPosition: 20 });
+    // Only images of the page itself.
+    expect((await call(client, "update_page", { pageId: page.id, cover: { attachmentId: note.id } })).text).toMatch(/must be an image/);
+    expect((await call(client, "update_page", { pageId: page.id, cover: { attachmentId: elsewhere.id } })).text).toMatch(/not a file of this page/);
+    expect((await call(client, "update_page", { pageId: page.id, cover: { url: "https://example.org/a.png" } })).error).toBe(true);
+    expect((await cover()).cover).toBe(`/api/attachments/${image.id}`);
+
+    // Still the cover: refused, naming the page.
+    const inUse = await call(client, "delete_attachment", { pageId: page.id, attachmentId: image.id });
+    expect(inUse.error).toBe(true);
+    expect(inUse.text).toContain(`"Synthetic cover" (${page.id})`);
+    expect((await boris.get(`/api/attachments/${image.id}`)).statusCode).toBe(200);
+
+    await ok("update_page", { pageId: page.id, cover: { gradient: "ocean" } });
+    expect(await cover()).toMatchObject({ cover: "gradient:ocean", coverPosition: 50 });
+    await ok("update_page", { pageId: page.id, cover: null });
+    expect((await cover()).cover).toBeNull();
+
+    // Nothing uses it any more: deleted with its file, once.
+    expect(await ok("delete_attachment", { pageId: page.id, attachmentId: image.id })).toMatchObject({ ok: true, deleted: { id: image.id, filename: "cover.png" } });
+    expect((await boris.get(`/api/attachments/${image.id}`)).statusCode).toBe(404);
+    expect((await boris.get(`/api/pages/${page.id}/attachments`)).json().attachments.map((a: { id: string }) => a.id)).toEqual([note.id]);
+    expect((await call(client, "delete_attachment", { pageId: page.id, attachmentId: image.id })).error).toBe(true);
+    // Named with its own page only.
+    expect((await call(client, "delete_attachment", { pageId: page.id, attachmentId: elsewhere.id })).error).toBe(true);
+
+    // Shown in a page's content, or held by a file cell, even from a trashed page.
+    const shown = await ok("upload_attachment", { pageId: other.id, filename: "shown.png", mimeType: "image/png", data: png, insertIntoPage: true });
+    expect((await call(client, "delete_attachment", { pageId: other.id, attachmentId: shown.id })).text).toContain(`"Other page" (${other.id})`);
+    const linked = await ok("upload_attachment", { pageId: page.id, filename: "linked.png", mimeType: "image/png", data: png });
+    const trashed = await ok("create_page", { spaceId: personal, title: "Trashed page", markdown: `![linked](/api/attachments/${linked.id})` });
+    await ok("trash_page", { pageId: trashed.id });
+    expect((await call(client, "delete_attachment", { pageId: page.id, attachmentId: linked.id })).text).toContain(`"Trashed page" (${trashed.id})`);
+    const db = await ok("create_database", { spaceId: personal, title: "Files", columns: [{ name: "File", type: "file" }] });
+    const row = await ok("add_database_row", { databaseId: db.id, values: {} });
+    const held = await ok("upload_attachment", { pageId: row.id, filename: "held.txt", mimeType: "text/plain", data: Buffer.from("held").toString("base64") });
+    await ok("update_database_row", { databaseId: db.id, rowId: row.id, values: { File: [held.id] } });
+    expect((await call(client, "delete_attachment", { pageId: row.id, attachmentId: held.id })).text).toMatch(/still used by 1 page/);
+
+    // A locked page keeps its files.
+    expect((await boris.patch(`/api/pages/${page.id}`, { locked: true })).statusCode).toBe(200);
+    expect((await call(client, "delete_attachment", { pageId: page.id, attachmentId: note.id })).error).toBe(true);
+    expect((await boris.get(`/api/attachments/${note.id}`)).statusCode).toBe(200);
+
+    const readonly = await connect(await token([personal], true));
+    expect((await readonly.listTools()).tools.map((t) => t.name)).not.toContain("delete_attachment");
   });
 
   it("appends a chart restricted to rows linked to the page that shows it", async () => {

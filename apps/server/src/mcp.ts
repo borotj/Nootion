@@ -4,7 +4,7 @@ import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
-import { allViewFilters, hostRelationProperty, visualNumericProperty, visualGroupProperty, OPTION_COLORS, SEARCH_KINDS, VIEW_TYPES, isRelationIdentityOperator, isRelationIdentityValue, propertyConfigSchema, type DatabaseRow, type DatabaseViewInfo, uniqueIdText, type PropertyConfig, type PropertyType, type CellValue, type DatabaseProperty, type RelatedRow, type WorkspaceSummary } from "@nootion/shared";
+import { allViewFilters, COVER_GRADIENTS, hostRelationProperty, visualNumericProperty, visualGroupProperty, OPTION_COLORS, SEARCH_KINDS, VIEW_TYPES, isRelationIdentityOperator, isRelationIdentityValue, propertyConfigSchema, type DatabaseRow, type DatabaseViewInfo, uniqueIdText, type PropertyConfig, type PropertyType, type CellValue, type DatabaseProperty, type RelatedRow, type WorkspaceSummary } from "@nootion/shared";
 import { findTokenUser, type TokenScope } from "./api-tokens.js";
 import { englishErrorsHeader } from "./i18n.js";
 import type { FilePropertyReadback } from "./databases.js";
@@ -354,7 +354,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     async ({ pageId, includeFileProperties: files, includeRowRevision: revision }) => {
       const pid = encodeURIComponent(pageId);
       const { page } = await call<{
-        page: { id: string; kind: string; title: string; parentId: string | null; breadcrumb: { title: string }[]; updatedAt: string; template: boolean };
+        page: { id: string; kind: string; title: string; parentId: string | null; breadcrumb: { title: string }[]; updatedAt: string; template: boolean; cover?: string | null; coverPosition?: number };
       }>("GET", `/pages/${pid}`);
       if (page.kind === "database") return text(`"${page.title}" is a database: use get_database and query_database with id ${page.id}.`);
       const content = await call<{ markdown: string; content: ProseMirrorNode }>("GET", `/pages/${pid}/content`);
@@ -366,6 +366,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
         path: page.breadcrumb.map((b) => b.title).join(" / "),
         updatedAt: page.updatedAt,
         contentRevision: contentRevision(content.content),
+        ...(page.cover ? { cover: page.cover, coverPosition: page.coverPosition } : {}),
         ...(pageFiles.length ? { attachments: pageFiles } : {}),
       };
       if (page.kind === "row" && page.parentId) {
@@ -792,6 +793,19 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
   );
 
   tool(
+    "delete_attachment",
+    {
+      title: "Delete an attachment",
+      description:
+        "Deletes a file attached to a page or database row, for good. Refused while any page still uses it (as its cover, in its content or in a file cell, trashed pages included): the error names them. Saved page versions are not checked. A locked page refuses it.",
+      inputSchema: { pageId: id("page or row"), attachmentId: id("attachment") },
+      annotations: { ...write, destructiveHint: true },
+    },
+    async ({ pageId, attachmentId }) =>
+      json(await call("DELETE", `/pages/${encodeURIComponent(pageId)}/attachments/${encodeURIComponent(attachmentId)}`)),
+  );
+
+  tool(
     "create_page",
     {
       title: "Create a page",
@@ -839,13 +853,29 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
   tool(
     "update_page",
     {
-      title: "Rename a page",
-      description: "Changes a page's title or icon.",
-      inputSchema: { pageId: id("page"), title: z.string().max(500).optional(), icon: z.string().max(16).nullable().optional() },
+      title: "Update a page",
+      description:
+        "Changes a page's title, icon or cover. A cover is an image attachment of this page (upload it first with upload_attachment or create_upload_url) or a built-in gradient; null removes it and keeps the file (delete_attachment deletes it).",
+      inputSchema: {
+        pageId: id("page"),
+        title: z.string().max(500).optional(),
+        icon: z.string().max(16).nullable().optional(),
+        cover: z
+          .union([z.object({ attachmentId: z.string().uuid().describe("An image (PNG, JPEG, GIF, WebP or AVIF) attached to this page.") }).strict(), z.object({ gradient: z.enum(COVER_GRADIENTS) }).strict()])
+          .nullable()
+          .optional()
+          .describe("The banner at the top of the page; null removes it."),
+        coverPosition: z.number().int().min(0).max(100).optional().describe("Part of the cover image shown, from 0 (top) to 100 (bottom). Default 50 when the cover changes."),
+      },
       annotations: { ...write, idempotentHint: true },
     },
-    async ({ pageId, title, icon }) => {
-      await call("PATCH", `/pages/${encodeURIComponent(pageId)}`, { ...(title !== undefined ? { title } : {}), ...(icon !== undefined ? { icon } : {}) });
+    async ({ pageId, title, icon, cover, coverPosition }) => {
+      const body: Record<string, unknown> = { ...(title !== undefined ? { title } : {}), ...(icon !== undefined ? { icon } : {}) };
+      if (cover !== undefined) {
+        body.cover = cover === null ? null : "attachmentId" in cover ? `/api/attachments/${cover.attachmentId}` : `gradient:${cover.gradient}`;
+        body.coverPosition = coverPosition ?? 50;
+      } else if (coverPosition !== undefined) body.coverPosition = coverPosition;
+      await call("PATCH", `/pages/${encodeURIComponent(pageId)}`, body);
       return json({ ok: true });
     },
   );

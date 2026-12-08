@@ -96,7 +96,7 @@ export function findTokenUser(db: Db, token: string, now = new Date()) {
 }
 
 // What a token can do: work with pages, databases, files, comments, recurring templates and search. Not: the account, sharing, public links,
-// deleting for good, administration, other tokens.
+// deleting pages for good, administration, other tokens. A file no page uses any more can be deleted (routes/attachments.ts).
 const ALLOWED: [methods: string, path: RegExp][] = [
   ["GET", /^\/api\/auth\/me$/],
   // Sync with the desktop app (routes/sync.ts).
@@ -109,6 +109,7 @@ const ALLOWED: [methods: string, path: RegExp][] = [
   ["GET", /^\/api\/search$/],
   ["GET", /^\/api\/attachments\/[^/]+$/],
   ["GET POST", /^\/api\/pages\/[^/]+\/attachments$/],
+  ["DELETE", /^\/api\/pages\/[^/]+\/attachments\/[^/]+$/],
   ["POST", /^\/api\/pages\/[^/]+\/upload-urls$/],
   ["GET POST", /^\/api\/pages$/],
   ["GET PATCH DELETE", /^\/api\/pages\/(?!shared$)[^/]+$/],
@@ -170,6 +171,7 @@ const ACTIONS: Record<string, AgentAction> = {
   "POST /api/pages/:id/linked-database-views/tabs": "database.update",
   "PATCH /api/pages/:id/linked-database-views/tabs": "database.update",
   "POST /api/pages/:id/attachments": "file.upload",
+  "DELETE /api/pages/:id/attachments/:attachmentId": "file.delete",
   "POST /api/pages/:pageId/comments": "comment.add",
   "POST /api/comments/threads/:threadId/replies": "comment.add",
   "POST /api/comments/threads/:threadId/resolve": "comment.resolve",

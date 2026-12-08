@@ -1,10 +1,13 @@
 import type { FastifyPluginAsync } from "fastify";
 import { eq } from "drizzle-orm";
-import { listAttachments, sendAttachment, storeAttachment } from "../attachments.js";
+import { attachmentReferences, listAttachments, sendAttachment, storeAttachment } from "../attachments.js";
 import { attachments } from "../db/schema.js";
+import { fileStore, isFileBusy } from "../files.js";
 import { HttpError, notFound, requireUser } from "../http.js";
-import { requirePageRole } from "../permissions.js";
-import { t } from "@nootion/shared";
+import { assertUnlocked } from "../locks.js";
+import { getPageRole, requirePageRole } from "../permissions.js";
+import { audit } from "../audit.js";
+import { atLeast, t } from "@nootion/shared";
 
 export const attachmentRoutes: FastifyPluginAsync = async (app) => {
   const db = app.db;
@@ -22,6 +25,28 @@ export const attachmentRoutes: FastifyPluginAsync = async (app) => {
     const file = await req.file();
     if (!file) throw new HttpError(400, "no_file", t("error.noFile"));
     return storeAttachment(app, { pageId: req.params.id, userId: user.id, file, insert: req.query.insert === "true" });
+  });
+
+  // Deletes a file for good, once no page uses it any more: not its cover, its content or a file cell, in the trash too.
+  app.delete<{ Params: { id: string; attachmentId: string } }>("/pages/:id/attachments/:attachmentId", async (req) => {
+    const user = requireUser(req);
+    const { page } = requirePageRole(db, user.id, req.params.id, "editor");
+    const a = db.select().from(attachments).where(eq(attachments.id, req.params.attachmentId)).get();
+    if (!a || a.pageId !== page.id) throw notFound();
+    assertUnlocked(page);
+    const users = attachmentReferences(db, a.id);
+    if (users.length) {
+      // Only pages the user can see are named.
+      const seen = users.filter((p) => atLeast(getPageRole(db, user.id, p.id, { includeTrashed: true }), "viewer"));
+      const names = seen.map((p) => `"${p.title}" (${p.id})`);
+      if (seen.length < users.length) names.push(t("error.attachmentInUseHidden"));
+      throw new HttpError(409, "attachment_in_use", t("error.attachmentInUse", { count: users.length, pages: names.join(", ") }));
+    }
+    db.delete(attachments).where(eq(attachments.id, a.id)).run();
+    // A file still being written is left to the orphan cleaner.
+    if (!isFileBusy(a.id)) await fileStore(dataDir).remove(a.id).catch((err) => req.log.warn({ err }, "Couldn't remove a deleted file"));
+    audit(db, req, { action: "file.deleted", target: { type: "page", id: page.id, label: page.title }, details: { file: a.filename } });
+    return { ok: true, deleted: { id: a.id, filename: a.filename } };
   });
 
   app.get<{ Params: { id: string }; Querystring: { download?: string } }>("/attachments/:id", async (req, reply) => {
