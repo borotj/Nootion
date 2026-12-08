@@ -31,8 +31,8 @@ The token (`nt_…`) is shown **once**: copy it then. The list shows when each t
 with OAuth (such as Claude), and what was changed with your tokens; revoke one there and apps using it stop at once.
 Page versions written with a token are marked with its name in the page's history. A token stops working too when it expires or when your account is disabled.
 
-A token can't change your account, other tokens, sharing or public links, delete anything for good (the trash keeps
-what it deletes), or use the administration.
+A token can't change your account, other tokens, sharing or public links, delete pages for good (the trash keeps
+what it deletes), or use the administration. It can delete an attachment no page uses any more; that one is gone for good.
 
 ## Requests and errors
 
@@ -68,7 +68,7 @@ Ids are UUIDs except opaque server-issued bulk operation identities. Dates are I
 | `GET /api/workspaces/:id/pages` | Every page and database of a space (`id`, `parentId`, `kind`, `title`, `icon`, `position`…). Database rows are not listed: query their database. |
 | `GET /api/pages/:id` | A page's details: title, icon, cover, `kind` (`page`, `database` or `row`), your role, breadcrumb. |
 | `POST /api/pages` | Creates a page: `{ "workspaceId", "parentId": null, "title", "icon"?, "markdown"? }` (or `content`, see below). A subpage gets a link at the end of its parent, unless `"linkInParent": false`. |
-| `PATCH /api/pages/:id` | Changes `title`, `icon`, `cover` (`https://…` image) and its `coverCredit`, `fullWidth`, `locked`. While a page is locked, changes to its content, title, icon or cover (and, for a database, to its columns, views and templates) answer `423 Locked`. |
+| `PATCH /api/pages/:id` | Changes `title`, `icon`, `cover` (`https://…` image, `/api/attachments/:id` image of this page (PNG, JPEG, GIF, WebP or AVIF), or `gradient:<name>`) and its `coverCredit`, `coverPosition`, `fullWidth`, `locked`. While a page is locked, changes to its content, title, icon or cover (and, for a database, to its columns, views and templates) answer `423 Locked`. |
 | `POST /api/pages/:id/move` | Moves it: `{ "parentId": "…" or null, "index"?, "workspaceId"? }`. A line holding only a link to it moves with it, from the old parent to the end of the new one. With `workspaceId`, it goes to another space with all its subpages (owners and editors of both spaces only; `parentId` must then be a page of that space, or null). |
 | `DELETE /api/pages/:id` | Moves it to the trash, with its subpages. |
 | `POST /api/pages/:id/restore` | Takes it out of the trash. |
@@ -272,6 +272,7 @@ Additive migrations 0051/0052 preserve legacy receipts. New absent UUIDs are irr
 | `POST /api/pages/:id/attachments` | Uploads a file (`multipart/form-data`, field `file`): `{ "attachment": { "id", "filename", "url" }, "sha256" }`. It is not shown in the page until its `url` is put in the content (`![photo](/api/attachments/…)`) or in a file column; `?insert=true` appends it to the end of the page instead (not for databases, 400). A locked page refuses it (423). |
 | `POST /api/pages/:id/upload-urls` | Issues a single-use upload address for an editor of the page (optional `expiresInSeconds`, 30–900, default 300; optional `insertIntoPage`, fixed at issuance, appends the uploaded file to the end of the page): `{ "url", "method", "field", "maxBytes", "expiresAt" }`. `POST` one file to `url` (`multipart/form-data`, field `file`) with no other credential: the answer is the same. The address works once; unknown, expired and used addresses, and ones whose issuer lost edit access, all answer 404. It is meant for command-line clients: a cross-origin browser request is refused. Read-only tokens cannot issue one. |
 | `GET /api/attachments/:id` | Downloads it (`?download` to save it under its name). |
+| `DELETE /api/pages/:id/attachments/:attachmentId` | Deletes an attachment of the page for good, with its file: `{ "ok": true, "deleted": { "id", "filename" } }`. Needs edit access; a locked page refuses it (423). While any page (trashed ones included) uses it as its cover, in its content or in a file cell, it answers `409 attachment_in_use`, naming the pages you can see. Saved versions are not checked. |
 
 ## Automations
 

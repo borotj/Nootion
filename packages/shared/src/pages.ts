@@ -126,6 +126,9 @@ export const titleSchema = z.string().max(500);
 export const iconSchema = z.string().max(64).nullable();
 
 /** Built-in cover gradients, stored as "gradient:<name>". */
+/** Image types a browser shows as a cover. Phones convert their own formats (HEIC) to one of these when asked for them. */
+export const COVER_IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"] as const;
+
 export const COVER_GRADIENTS = ["sunset", "ocean", "forest", "dusk", "peach", "slate"] as const;
 
 /** A page cover: an attachment of the page, an https image link, or "gradient:<name>". */

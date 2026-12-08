@@ -60,6 +60,7 @@ Agents that only know OAuth connect as Claude does above.
 | `download_attachment` | Reads an authorized attachment as bounded base64 chunks with SHA-256. |
 | `upload_attachment` | Uploads bounded base64 file bytes (up to 1 MiB) to a page or row. |
 | `create_upload_url` | Returns a short-lived, single-use URL for uploading one file up to the server limit to a page or row. |
+| `delete_attachment` | Deletes a page's or row's attachment for good, once no page uses it any more. |
 | `list_database_views`, `list_database_charts` | Reads native view configuration and top-level charts on a page. |
 | `list_linked_database_views` | Discovers accessible linked database blocks, saved local views and placement revision. |
 | `create_linked_database_view`, `add_linked_database_view`, `update_linked_database_view` | Inserts a linked block, adds local tabs or updates one local view. |
@@ -78,7 +79,7 @@ Agents that only know OAuth connect as Claude does above.
 | `append_to_page`, `replace_page_content` | Adds to a page, or rewrites it (the previous content stays in its history). |
 | `replace_page_section` | Rewrites the blocks under one top-level heading, keeping every other block. |
 | `list_page_versions`, `read_page_version`, `restore_page_version` | Lists, reads and restores versions from a page's history. |
-| `update_page`, `move_page`, `trash_page` | Renames, moves, or moves to the trash (from which you can restore it). |
+| `update_page`, `move_page`, `trash_page` | Changes the title, icon or cover; moves; or moves to the trash (from which you can restore it). |
 | `create_database` | A new database with the columns asked for. |
 | `create_database_property`, `update_database_property` | Creates typed properties, including two-way relations, rollups and formulas; renames or updates safe settings and select options. |
 | `delete_database_property` | Deletes a property no formula or rollup depends on; erasing values needs explicit confirmation. |
@@ -88,7 +89,7 @@ Agents that only know OAuth connect as Claude does above.
 With read-only access, an agent only gets the reading tools. It acts as you: it can't reach what you can't, and its
 changes show at once to people who have the page open. It can't delete pages for good, change sharing, public
 links, your account or the administration; deleting a database property or option is permanent and needs explicit
-confirmation when values would be lost.
+confirmation when values would be lost; deleting an attachment is permanent and refused while a page uses it.
 
 The runtime tool catalogue (`tools/list`) and its input schemas are the authority for parameters, limits, allowed types and defaults. The sections below describe behavior that is not apparent from the schema. See [API.md](API.md) for native routes and [source](../apps/server/src/mcp.ts) for the definitions.
 
@@ -154,6 +155,10 @@ Opt in to `includeFileProperties:true` on `read_page` or `query_database`: `file
 To append a file, read existing ordered IDs/names, upload separately, and patch the entire intended array by property ID. Entries may be plain attachment IDs (strings) instead of `{id,name}` objects; each then takes the filename it was uploaded with. Only attachments of the row itself are accepted. Preserve duplicate names with distinct IDs. Upload alone does not associate the cell. After uncertain response read exact membership; never re-upload blindly. With guarded bulk writes use fresh discovery, a server-issued V2 update ID and current revision for a new intent; reuse the exact eligible receipt identity on retry. Do not construct replacement membership from a missing/null projection or stale historical receipt.
 
 `read_page` lists a page's attachments (id, filename, mimeType, size, url, createdAt) in its header when it has any. An upload only attaches the file; it does not show it in the page. Pass `insertIntoPage: true` to `upload_attachment` or `create_upload_url` to also append it at the end of the page (an image block for an image, a link otherwise); the default is off. A locked page refuses uploads, like any other change (an upload URL used on a locked page is spent). With `insertIntoPage`, a failed insertion leaves no attachment behind. `upload_attachment` accepts actual canonical base64 bytes for PNG/JPEG/GIF/WebP/PDF/plain text (SVG is refused, since it can carry scripts; convert a vector chart to PNG before uploading it), up to 1 MiB and server limit; returns native ID, filename, size and SHA-256. `download_attachment` reads authorized offset/length chunks up to 256 KiB, returns base64, chunk SHA-256, total length and nextOffset (null when complete). Empty files and storage redirects use authorized REST. Larger files use `create_upload_url`: send the file from where it is with `curl -F file=@PATH URL`; the response returns the attachment and its SHA-256, and a failed or repeated attempt needs a new URL. The URL is the only credential, so treat it as a secret; it expires in 5 minutes by default (up to 15) and each person may hold 20 unused URLs. No arbitrary URL/host path; signature checks are not malware detection. Clients need byte/base64 access, not just SDK support.
+
+`update_page` sets a page's cover: `{ "attachmentId": "…" }`, a PNG, JPEG, GIF, WebP or AVIF attached to that page (upload it first; other types and other pages' files are refused), `{ "gradient": "sunset" | "ocean" | "forest" | "dusk" | "peach" | "slate" }`, or `null` to remove it. `coverPosition` (0 top to 100 bottom) chooses the part of the image shown; it resets to 50 when the cover changes without one. No URL is fetched. Removing or replacing a cover keeps its file: delete it with `delete_attachment`. `read_page` returns `cover` and `coverPosition` when the page has a cover. Locked pages refuse cover changes.
+
+`delete_attachment` deletes one attachment of the named page or row, with its stored bytes; it needs edit access and an unlocked page, and cannot be undone. It is refused (409) while any page, trashed ones included, still uses the file as its cover, in its content or in a file cell; the error lists those pages by title and ID (others you can't see are only mentioned). Saved page versions are not checked: restoring an older version can show a missing file. The deletion is in the activity log and the agent activity.
 
 ### Views and charts
 
