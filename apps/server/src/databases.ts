@@ -53,7 +53,7 @@ import type { Db, DbLike } from "./db/index.js";
 import { attachments, databaseProperties, databaseViews, notionViewLinks, pages, users } from "./db/schema.js";
 import { importedViewState } from "./notion/view-diagnostics.js";
 import { HttpError } from "./http.js";
-import { getPageRole } from "./permissions.js";
+import { getPageRole, readableChildren } from "./permissions.js";
 import type { PageMeta } from "./pages.js";
 import { currentLocale, t } from "@nootion/shared";
 
@@ -263,7 +263,17 @@ export function collectPeople(
 }
 
 /** Whether the reader may see the rows of a database (used for relations and rollups). */
-export type CanRead = (databaseId: string) => boolean;
+export type CanRead = ((databaseId: string) => boolean) & {
+  /** The ones of these children of `parentId` the reader can see, checked together (see readableChildren). */
+  children?: (parentId: string, ids: readonly string[]) => Set<string>;
+};
+
+/** `canRead`, with the rows of a database checked all at once rather than one page at a time. */
+export function withReadableRows(canRead: CanRead, databaseId: string, rowIds: readonly string[]): CanRead {
+  if (!canRead.children || !rowIds.length) return canRead;
+  const readable = canRead.children(databaseId, rowIds);
+  return Object.assign((id: string) => readable.has(id) || canRead(id), { children: canRead.children });
+}
 
 /** Bounded, request-scoped validation, independent of observed memberships.
  * No global target catalogue is constructed or returned to the caller.
@@ -357,13 +367,15 @@ export function loadDatabase(db: Db, page: PageMeta, role: PageRole, canRead: Ca
   const rawRows = listRowPages(db, page.id).map((r) => toRow(r, properties));
   const views = readOnlyViews ?? (linked ? ensureLinkedViews(db, page.id, linked, canRead) : listViews(db, page.id));
   const protectedViews = views.some(v => hasRelationIdentityFilters(v.config));
-  const identity = protectedViews
-    ? projectIdentityViews(db, properties, views, canRead, { rows: rawRows, related: {} }) : undefined;
   // Degraded source expressions may broaden only the set of authorized rows, never native access.
   const restrictedRows = protectedViews || views.some(v => v.importState !== undefined);
-  const rows = restrictedRows ? rawRows.filter(row => canRead(row.id)) : rawRows;
+  // Every row is checked on these paths: together, not one page at a time.
+  const read = restrictedRows ? withReadableRows(canRead, page.id, rawRows.map(r => r.id)) : canRead;
+  const identity = protectedViews
+    ? projectIdentityViews(db, properties, views, read, { rows: rawRows, related: {} }) : undefined;
+  const rows = restrictedRows ? rawRows.filter(row => read(row.id)) : rawRows;
   if (views.some((v) => v.type === "gallery")) addImagePreviews(db, rows);
-  const { related, rollupTargets } = enrichRows(db, properties, rows, canRead, restrictedRows);
+  const { related, rollupTargets } = enrichRows(db, properties, rows, read, restrictedRows);
   const people = collectPeople(db, properties, rows, rollupTargets);
   const templates = listRowTemplates(db, page.id);
   const defaultTemplateId = templates.some((t) => t.id === page.defaultTemplateId) ? page.defaultTemplateId : null;
@@ -502,8 +514,10 @@ export function enrichRows(db: DbLike, properties: DatabaseProperty[], rows: Dat
     // Keep the existing batched direct-relation read. For deeper dependencies only
     // fetch referenced live rows; never load the contents of an unrelated database.
     if (t && eager && !t.complete) {
-      for (const r of listRowPages(db, databaseId)) {
-        if (!strictRead || canRead(r.id)) t.rows.set(r.id, toRow(r, t.properties));
+      const live = listRowPages(db, databaseId);
+      const read = strictRead ? withReadableRows(canRead, databaseId, live.map(r => r.id)) : canRead;
+      for (const r of live) {
+        if (!strictRead || read(r.id)) t.rows.set(r.id, toRow(r, t.properties));
       }
       t.complete = true;
     }
@@ -1021,10 +1035,10 @@ export function syncTwin(db: DbLike, prop: DatabaseProperty, rowId: string, befo
 }
 
 /** Relations and rollups only read databases the user can see. */
-export const canReadAs =
-  (db: Db, userId: string): CanRead =>
-  (databaseId) =>
-    atLeast(getPageRole(db, userId, databaseId), "viewer");
+export const canReadAs = (db: Db, userId: string): CanRead =>
+  Object.assign((databaseId: string) => atLeast(getPageRole(db, userId, databaseId), "viewer"), {
+    children: (parentId: string, ids: readonly string[]) => readableChildren(db, userId, parentId, ids),
+  });
 
 /**
  * Computes an expression as a formula column of a row would (its columns, relations and rollups included), or with no
