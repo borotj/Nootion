@@ -73,6 +73,8 @@ export interface VisualGroupKey {
   order?: number;
   /** Natural position of a numeric group on its axis; `order`, then the label, otherwise. */
   sortKey?: number | string;
+  /** Value type shown after the label only when another group displays the same label (a formula's 0 and "0"). */
+  typeLabel?: string;
 }
 
 /** Chart display settings, shared by the editor and the MCP/API contracts. */
@@ -170,6 +172,10 @@ export function aggregateVisualGroups(
     }
   }
   let list = [...map.values()];
+  // Distinct keys can display alike (number 0 and text "0"): only those labels name their type.
+  const shown = new Map<string, number>();
+  for (const group of list) shown.set(group.label, (shown.get(group.label) ?? 0) + 1);
+  list = list.map(({ typeLabel, ...group }) => typeLabel && shown.get(group.label)! > 1 ? { ...group, label: `${group.label} · ${typeLabel}` } : group);
   // Validate the full set before folding "Others": a negative must never be hidden by that fold.
   if (donut && list.length) {
     const total = list.reduce((sum, group) => sum + group.value, 0);

@@ -53,9 +53,9 @@ function keysOf(
     if (!scalar) return null;
     if (scalar.kind === "text" && scalar.value === "") return [none];
     const label = scalar.kind === "number" ? visualFormat(scalar.value, prop, targets) : scalar.kind === "boolean" ? t(scalar.value ? "common.yes" : "common.no") : scalar.value;
-    // A numeric zero, text "0" and boolean false are distinct even when displayed alike.
-    const typedLabel = prop.type === "formula" && scalar.kind !== "boolean" ? label + " · " + t(scalar.kind === "number" ? "type.number" : "type.text") : label;
-    return [{ key: visualGroupIdentity(scalar), label: typedLabel, ...(scalar.kind === "boolean" ? { order: scalar.value ? 0 : 1 } : scalar.kind === "number" ? { sortKey: scalar.value } : {}) }];
+    // A numeric zero, text "0" and boolean false stay distinct groups; the type is shown only if their labels collide.
+    const typeLabel = prop.type === "formula" && scalar.kind !== "boolean" ? t(scalar.kind === "number" ? "type.number" : "type.text") : undefined;
+    return [{ key: visualGroupIdentity(scalar), label, ...(typeLabel ? { typeLabel } : {}), ...(scalar.kind === "boolean" ? { order: scalar.value ? 0 : 1 } : scalar.kind === "number" ? { sortKey: scalar.value } : {}) }];
   }
   if (v === null || v === undefined || v === "" || (Array.isArray(v) && !v.length))
     return prop.type === "checkbox" ? [{ key: "no", label: t("common.no"), order: 1 }] : [none];
