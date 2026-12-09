@@ -324,6 +324,13 @@ describe("MCP server", () => {
             expect(config.properties?.prefix).toMatchObject({ type: "string", description: expect.stringContaining("20") });
             expect(config.properties?.prefix).not.toHaveProperty("pattern");
           }
+          for (const name of ["create_database_view", "update_database_view", "create_linked_database_view", "add_linked_database_view", "update_linked_database_view"]) {
+            const config = tools.find((t) => t.name === name)!.inputSchema.properties?.config as { properties?: Record<string, unknown> };
+            expect(config.properties?.rowLimit, name).toMatchObject({
+              anyOf: [{ type: "integer", minimum: 1, maximum: 500 }, { type: "null" }],
+              description: expect.stringContaining("Show more"),
+            });
+          }
         }
       } finally {
         await client.close();

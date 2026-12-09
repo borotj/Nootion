@@ -631,7 +631,8 @@ export function TableView({
                       <Plus size={14} /> {t("table.newRow")}
                     </button>
                   )}
-                  {open && !cut && renderCalcs(g.rows)}
+                  {/* A group cut by the view's row limit still totals all its rows. */}
+                  {open && (!cut || paging) && renderCalcs(g.rows)}
                 </Fragment>
               );
             })}

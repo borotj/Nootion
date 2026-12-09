@@ -320,7 +320,8 @@ export const viewConfigSchema = z
     cardSize: z.enum(["small", "medium", "large"]).optional(),
     bodyPreview: z.enum(BODY_PREVIEW_MODES).optional(),
     bodyPreviewBlocks: z.number().int().min(1).max(BODY_PREVIEW_MAX_BLOCKS).optional(),
-    rowLimit: z.number().int().min(1).max(ROW_LIMIT_MAX).nullable().optional(),
+    rowLimit: z.number().int().min(1).max(ROW_LIMIT_MAX).nullable().optional()
+      .describe("Rows the app shows before Show more (1-500), after filters and sorts; per column on a board; null shows every row. Not for calendar views."),
   })
   .passthrough();
 
