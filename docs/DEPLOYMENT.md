@@ -33,6 +33,8 @@ They go to:
 
 Downstream bulk receipts use the normal database migrations and server startup. Existing Docker installations update by replacing the verified image and restarting with their current configuration; no receipt-specific file, mount or environment variable is required. See [receipt lifecycle](downstream/RECEIPT-LIFECYCLE.md) for bulk-client compatibility and recovery limits.
 
+A downstream image also starts on a data folder used by an upstream release up to the [synchronized upstream version](downstream/baseline.json): migrations that both ship under different numbers are recorded, not run twice. Moving from a newer upstream release, or back from the downstream image to upstream, is not supported; restore a backup instead.
+
 ## Environment variables
 
 | Variable | Required | Description |
