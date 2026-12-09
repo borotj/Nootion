@@ -1,9 +1,9 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { Link } from "react-router-dom";
 import type { NodeViewProps } from "@tiptap/react";
 import { NodeViewWrapper } from "@tiptap/react";
 import { BarChart3 } from "lucide-react";
-import { aggregateVisualGroups, hostRelationProperty, intlLocale, isComputedVisualProperty, nativeChartGroupTypes, orderedOptions, rowsLinkedToHost, t, visualGroupProperty, visualGroupIdentity, visualGroupValue, visualNumericProperty, visualRollupKind, type DatabaseProperty, type DatabaseRow, type DateValue, type VisualGroupKey } from "@nootion/shared";
+import { aggregateVisualGroups, chartDisplayDefaults, chartScale, chartColors, chartHeights, chartSorts, chartValueLabels, CHART_TEXT_AUTO, CHART_TEXT_MAX, CHART_TEXT_MIN, CHART_TITLE_MAX, hostRelationProperty, intlLocale, isComputedVisualProperty, nativeChartGroupTypes, orderedOptions, rowsLinkedToHost, t, visualGroupProperty, visualGroupIdentity, visualGroupValue, visualNumericProperty, visualRollupKind, type DatabaseProperty, type DatabaseRow, type DateValue, type ChartColor, type ChartHeight, type ChartSort, type ChartValueLabels, type VisualGroupKey } from "@nootion/shared";
 import { useUserDirectory } from "../../lib/queries";
 import { pageTitle } from "../../lib/tree";
 import { pageIcon } from "../../lib/icons";
@@ -18,6 +18,16 @@ interface Group {
   value: number;
   color: string;
 }
+
+/** A whole pixel size within bounds, or null for the automatic size. */
+const textSizeOf = (v: unknown): number | null => {
+  const n = typeof v === "string" && v.trim() !== "" ? Number(v) : v;
+  return typeof n === "number" && Number.isInteger(n) && n >= CHART_TEXT_MIN && n <= CHART_TEXT_MAX ? n : null;
+};
+
+interface Display { chartTitle: string; sort: ChartSort; valueLabels: ChartValueLabels; valueAxis: boolean; fromZero: boolean; textSize: number | null; chartHeight: ChartHeight; color: ChartColor; grid: boolean }
+const CHART_PLOT_PX: Record<ChartHeight, number> = { compact: 120, normal: 170, tall: 260 };
+const LINE_HEX = "#2383e2";
 
 const GROUPABLE = (nativeChartGroupTypes as readonly string[]).filter(type => type !== "title");
 type RollupTargets = Record<string, DatabaseProperty | null>;
@@ -45,7 +55,7 @@ function keysOf(
     const label = scalar.kind === "number" ? visualFormat(scalar.value, prop, targets) : scalar.kind === "boolean" ? t(scalar.value ? "common.yes" : "common.no") : scalar.value;
     // A numeric zero, text "0" and boolean false are distinct even when displayed alike.
     const typedLabel = prop.type === "formula" && scalar.kind !== "boolean" ? label + " · " + t(scalar.kind === "number" ? "type.number" : "type.text") : label;
-    return [{ key: visualGroupIdentity(scalar), label: typedLabel, ...(scalar.kind === "boolean" ? { order: scalar.value ? 0 : 1 } : {}) }];
+    return [{ key: visualGroupIdentity(scalar), label: typedLabel, ...(scalar.kind === "boolean" ? { order: scalar.value ? 0 : 1 } : scalar.kind === "number" ? { sortKey: scalar.value } : {}) }];
   }
   if (v === null || v === undefined || v === "" || (Array.isArray(v) && !v.length))
     return prop.type === "checkbox" ? [{ key: "no", label: t("common.no"), order: 1 }] : [none];
@@ -81,13 +91,17 @@ function keysOf(
   }
 }
 
-function groups(rows: DatabaseRow[], group: DatabaseProperty | undefined, measure: DatabaseProperty | undefined, people: Record<string, string>, targets: RollupTargets, kind: Kind): Group[] | null {
-  const list = aggregateVisualGroups(rows, measure, row => keysOf(row, group, people, targets), kind === "donut", t("widget.chartOther"));
+function groups(rows: DatabaseRow[], group: DatabaseProperty | undefined, measure: DatabaseProperty | undefined, people: Record<string, string>, targets: RollupTargets, kind: Kind, sort: ChartSort): Group[] | null {
+  const list = aggregateVisualGroups(rows, measure, row => keysOf(row, group, people, targets), kind === "donut", t("widget.chartOther"), sort);
   return list?.map((g, i) => ({ ...g, color: g.color ?? PALETTE[i % PALETTE.length]! })) ?? null;
 }
 
 export function ChartView({ node, updateAttributes, editor, extension }: NodeViewProps) {
-  const attrs = node.attrs as { databaseId: string | null; viewId: string | null; kind: Kind; groupBy: string | null; measure: string; hostRelation?: string | null };
+  const attrs = { ...chartDisplayDefaults, ...(node.attrs as Partial<Display>) } as { databaseId: string | null; viewId: string | null; kind: Kind; groupBy: string | null; measure: string; hostRelation?: string | null } & Display;
+  const display: Display = { chartTitle: attrs.chartTitle, sort: chartSorts.includes(attrs.sort) ? attrs.sort : "auto",
+    valueLabels: chartValueLabels.includes(attrs.valueLabels) ? attrs.valueLabels : "auto", valueAxis: attrs.valueAxis !== false, fromZero: attrs.fromZero !== false,
+    textSize: textSizeOf(attrs.textSize), chartHeight: chartHeights.includes(attrs.chartHeight) ? attrs.chartHeight : "normal",
+    color: chartColors.includes(attrs.color) ? attrs.color : "auto", grid: attrs.grid !== false };
   // The page this chart is shown in, for "only rows linked to this page".
   const hostPageId = (extension.options as { pageId?: string | null }).pageId ?? null;
   const editable = editor.isEditable && !isPublic(extension);
@@ -104,11 +118,14 @@ export function ChartView({ node, updateAttributes, editor, extension }: NodeVie
   const rows = useMemo(() => (attrs.hostRelation ? (hostProp ? rowsLinkedToHost(viewRows, hostProp, hostPageId) : []) : viewRows), [attrs.hostRelation, hostProp, viewRows, hostPageId]);
   const invalidConfig = (attrs.groupBy != null && !groupProp) || (attrs.measure !== "count" && !numberProp) || (!!attrs.hostRelation && !hostProp);
   const computed = hasComputedFilters || !!(groupProp && isComputedVisualProperty(groupProp)) || !!(numberProp && isComputedVisualProperty(numberProp));
-  const list = useMemo(
+  const grouped = useMemo(
     () => data && !invalidConfig && !computedFilterUnavailable && (!computed || calculationReady)
-      ? groups(rows, groupProp, numberProp, people, data.rollupTargets, attrs.kind) : null,
-    [data, rows, groupProp, numberProp, people, attrs.kind, invalidConfig, computedFilterUnavailable, computed, calculationReady],
+      ? groups(rows, groupProp, numberProp, people, data.rollupTargets, attrs.kind, display.sort) : null,
+    [data, rows, groupProp, numberProp, people, attrs.kind, display.sort, invalidConfig, computedFilterUnavailable, computed, calculationReady],
   );
+  // One chosen color replaces the option/palette colors (a donut keeps one color per slice).
+  const single = display.color !== "auto" && attrs.kind !== "donut" ? OPTION_HEX[display.color] : undefined;
+  const list = useMemo(() => (single && grouped ? grouped.map((g) => ({ ...g, color: single })) : grouped), [grouped, single]);
   // Keeps the chart's height while it waits for a fresh calculation, so the page does not jump.
   const body = useRef<HTMLDivElement>(null);
   const lastHeight = useRef<number | undefined>(undefined);
@@ -116,12 +133,15 @@ export function ChartView({ node, updateAttributes, editor, extension }: NodeVie
     if (body.current) lastHeight.current = body.current.offsetHeight;
   });
   const fmt = (n: number) => numberProp && data ? visualFormat(n, numberProp, data.rollupTargets) : n.toLocaleString(intlLocale());
+  // Axis ticks are round numbers: same currency/percent format as the property, with only the decimals the ticks need.
+  const fmtTick = (n: number, decimals: number) => numberProp && !visualRollupKind(numberProp)
+    ? formatNumber(n, { ...numberFormatOf(numberProp), config: { ...numberProp.config, decimals } }) : fmt(n);
   if (isPublic(extension)) return <NodeViewWrapper />;
 
   const title = data ? (
     <Link to={`/page/${attrs.databaseId}`} className="hover:underline">
-      {pageIcon(data.icon) ?? "🗃"} {pageTitle(data.title)}
-      {groupProp && <span className="font-normal text-neutral-400"> · {numberProp ? `${numberProp.name} / ${groupProp.name}` : groupProp.name}</span>}
+      {display.chartTitle.trim() ? <span data-chart-title>{display.chartTitle}</span> : <>{pageIcon(data.icon) ?? "🗃"} {pageTitle(data.title)}</>}
+      {!display.chartTitle.trim() && groupProp && <span className="font-normal text-neutral-400"> · {numberProp ? `${numberProp.name} / ${groupProp.name}` : groupProp.name}</span>}
     </Link>
   ) : (
     t("widget.chart")
@@ -150,7 +170,7 @@ export function ChartView({ node, updateAttributes, editor, extension }: NodeVie
         <p className={empty}>{t("widget.rowsEmpty")}</p>
       ) : (
         <div ref={body}>
-          <ChartBody kind={attrs.kind} list={list} fmt={fmt} />
+          <ChartBody kind={attrs.kind} list={list} fmt={fmt} display={display} integer={!numberProp} fmtTick={fmtTick} />
         </div>
       )}
       {settings.panel(
@@ -213,6 +233,66 @@ export function ChartView({ node, updateAttributes, editor, extension }: NodeVie
                     ))}
                 </select>
               </Field>
+              <Field label={t("widget.chartTitle")}>
+                <input className={field} value={attrs.chartTitle} maxLength={CHART_TITLE_MAX} placeholder={pageTitle(data.title)} onChange={(e) => updateAttributes({ chartTitle: e.target.value })} />
+              </Field>
+              <Field label={t("widget.chartSort")}>
+                <select className={field} value={display.sort} onChange={(e) => updateAttributes({ sort: e.target.value })}>
+                  {chartSorts.map((s) => <option key={s} value={s}>{t(`widget.chartSort_${s}`)}</option>)}
+                </select>
+              </Field>
+              {attrs.kind !== "donut" && (
+                <Field label={t("widget.chartColor")}>
+                  <select className={field} value={display.color} onChange={(e) => updateAttributes({ color: e.target.value })}>
+                    {chartColors.map((c) => <option key={c} value={c}>{c === "auto" ? t("widget.chartColor_auto") : t(`color.${c}`)}</option>)}
+                  </select>
+                </Field>
+              )}
+              <Field label={t("widget.chartTextSize")}>
+                <input
+                  type="number"
+                  className={field}
+                  min={CHART_TEXT_MIN}
+                  max={CHART_TEXT_MAX}
+                  step={1}
+                  defaultValue={display.textSize ?? ""}
+                  placeholder={t("widget.chartTextSizeAuto", { size: CHART_TEXT_AUTO })}
+                  onChange={(e) => {
+                    const raw = e.target.value.trim();
+                    if (raw === "") return updateAttributes({ textSize: null });
+                    const size = textSizeOf(Number(raw));
+                    if (size !== null) updateAttributes({ textSize: size });
+                  }}
+                />
+              </Field>
+              {(attrs.kind === "column" || attrs.kind === "line") && (
+                <>
+                  <Field label={t("widget.chartValueLabels")}>
+                    <select className={field} value={display.valueLabels} onChange={(e) => updateAttributes({ valueLabels: e.target.value })}>
+                      {chartValueLabels.map((v) => <option key={v} value={v}>{t(`widget.chartValueLabels_${v}`)}</option>)}
+                    </select>
+                  </Field>
+                  <Field label={t("widget.chartHeight")}>
+                    <select className={field} value={display.chartHeight} onChange={(e) => updateAttributes({ chartHeight: e.target.value })}>
+                      {chartHeights.map((h) => <option key={h} value={h}>{t(`widget.chartHeight_${h}`)}</option>)}
+                    </select>
+                  </Field>
+                  <label className="flex items-center gap-2 text-xs">
+                    <input type="checkbox" checked={display.grid} onChange={(e) => updateAttributes({ grid: e.target.checked })} />
+                    {t("widget.chartGrid")}
+                  </label>
+                  <label className="flex items-center gap-2 text-xs">
+                    <input type="checkbox" checked={display.valueAxis} onChange={(e) => updateAttributes({ valueAxis: e.target.checked })} />
+                    {t("widget.chartValueAxis")}
+                  </label>
+                  {attrs.kind === "line" && (
+                    <label className="flex items-center gap-2 text-xs">
+                      <input type="checkbox" checked={display.fromZero} onChange={(e) => updateAttributes({ fromZero: e.target.checked })} />
+                      {t("widget.chartFromZero")}
+                    </label>
+                  )}
+                </>
+              )}
               <p className="text-xs text-neutral-400">{t("widget.viewHelp")}</p>
             </>
           )}
@@ -222,22 +302,75 @@ export function ChartView({ node, updateAttributes, editor, extension }: NodeVie
   );
 }
 
-function ChartBody({ kind, list, fmt }: { kind: Kind; list: Group[]; fmt: (n: number) => string }) {
-  const [hover, setHover] = useState<string | null>(null);
-  const scale = Math.max(...list.map(g => Math.abs(g.value))) || 1;
-  const max = Math.max(...list.map(g => g.value / scale), 0);
-  const min = Math.min(...list.map(g => g.value / scale), 0);
-  const span = max - min || 1;
-  const position = (v: number) => (v / scale - min) / span;
-  const zero = position(0) * 100;
-  const box = "rounded-xl border border-neutral-200 p-3 dark:border-neutral-800";
-  const dim = (g: Group) => (hover && hover !== g.key ? 0.35 : 1);
+let measureCtx: CanvasRenderingContext2D | null | undefined;
+/** Rendered width of a label at `px`, so labels are laid out at their real size. */
+function textWidth(s: string, px: number): number {
+  if (measureCtx === undefined) measureCtx = typeof document === "undefined" ? null : document.createElement("canvas").getContext("2d");
+  if (!measureCtx) return s.length * px * 0.6;
+  measureCtx.font = `${px}px ${getComputedStyle(document.body).fontFamily || "sans-serif"}`;
+  return measureCtx.measureText(s).width;
+}
+const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
-  if (kind === "bar")
+/** Width of the element in CSS pixels, so the plot is drawn at screen scale rather than shrunk on phones. */
+function useWidth(kind: Kind) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(600);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const update = () => el.clientWidth > 0 && setWidth(el.clientWidth);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [kind]);
+  return { ref, width };
+}
+
+// A tap must read a value, not place the editor's caret (which opens the keyboard on phones).
+const keepFocus = (e: ReactPointerEvent) => e.preventDefault();
+
+function ChartBody({ kind, list, fmt, fmtTick, display, integer }: { kind: Kind; list: Group[]; fmt: (n: number) => string; fmtTick: (n: number, decimals: number) => string; display: Display; integer: boolean }) {
+  const [hover, setHover] = useState<string | null>(null);
+  // A clicked or tapped group stays selected until tapped again, for touch screens without hover.
+  const [selected, setSelected] = useState<string | null>(null);
+  const { ref, width } = useWidth(kind);
+  // Bar and donut rows keep their one pixel more than the plot text.
+  const FONT_PX = display.textSize ?? CHART_TEXT_AUTO;
+  const measure = (s: string) => textWidth(s, FONT_PX);
+  const lineColor = kind === "line" ? (display.color !== "auto" ? list[0]?.color ?? LINE_HEX : LINE_HEX) : list.find((g) => g.key === selected)?.color;
+  const active = hover ?? selected;
+  const toggle = (key: string) => setSelected((s) => (s === key ? null : key));
+  const box = "rounded-xl border border-neutral-200 p-3 dark:border-neutral-800";
+  const dim = (g: Group) => (active && active !== g.key ? 0.35 : 1);
+  const picked = list.find((g) => g.key === selected);
+  const readout = picked && (
+    <p data-chart-readout className="mt-2 flex items-center gap-2 text-neutral-600 dark:text-neutral-300" style={{ fontSize: FONT_PX + 1 }}>
+      <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: lineColor }} />
+      <span className="min-w-0 truncate">{picked.label}</span>
+      <span className="ml-auto font-medium tabular-nums">{fmt(picked.value)}</span>
+    </p>
+  );
+  // Hover is for mice only: a tap would otherwise leave a stale hover behind.
+  const handlers = (g: Group) => ({
+    onPointerEnter: (e: ReactPointerEvent) => e.pointerType === "mouse" && setHover(g.key),
+    onPointerLeave: (e: ReactPointerEvent) => e.pointerType === "mouse" && setHover(null),
+    onClick: () => toggle(g.key),
+  });
+
+  if (kind === "bar") {
+    const scale = Math.max(...list.map(g => Math.abs(g.value))) || 1;
+    const max = Math.max(...list.map(g => g.value / scale), 0);
+    const min = Math.min(...list.map(g => g.value / scale), 0);
+    const span = max - min || 1;
+    const position = (v: number) => (v / scale - min) / span;
+    const zero = position(0) * 100;
+    const valueW = Math.ceil(Math.max(...list.map((g) => measure(fmt(g.value)))) * 1.1) + 4;
     return (
-      <div className={`${box} space-y-1.5`} data-chart="bar">
+      <div className={`${box} space-y-1.5`} data-chart="bar" onPointerDown={keepFocus}>
         {list.map((g) => (
-          <div key={g.key} className="flex items-center gap-2 text-xs" onMouseEnter={() => setHover(g.key)} onMouseLeave={() => setHover(null)}>
+          <div key={g.key} className="flex cursor-pointer items-center gap-2" style={{ fontSize: FONT_PX + 1 }} data-chart-group={g.key} {...handlers(g)}>
             <span className="w-28 shrink-0 truncate text-right text-neutral-500" title={g.label}>
               {g.label}
             </span>
@@ -249,38 +382,39 @@ function ChartBody({ kind, list, fmt }: { kind: Kind; list: Group[]; fmt: (n: nu
                 style={{ left: `${Math.min(zero, position(g.value) * 100)}%`, width: `${Math.abs(position(g.value) * 100 - zero)}%`, background: g.color, opacity: dim(g) }}
               />
             </span>
-            <span className="w-16 shrink-0 tabular-nums text-neutral-600 dark:text-neutral-300">{fmt(g.value)}</span>
+            <span className="shrink-0 tabular-nums text-neutral-600 dark:text-neutral-300" style={{ width: valueW }}>{fmt(g.value)}</span>
           </div>
         ))}
       </div>
     );
+  }
 
   if (kind === "donut") {
     const total = list.reduce((s, g) => s + g.value, 0);
     let angle = -Math.PI / 2;
     const R = 60;
     const r = 38;
-    const shown = list.find((g) => g.key === hover);
+    const shown = list.find((g) => g.key === active);
     return (
-      <div className="@container" data-chart="donut">
+      <div className="@container" data-chart="donut" onPointerDown={keepFocus}>
         <div className={`${box} flex flex-col items-center gap-4 @sm:flex-row @sm:gap-6`}>
           <svg viewBox="-70 -70 140 140" className="h-40 w-40 shrink-0">
             {list.map((g) => {
               const share = g.value / total;
               const a0 = angle;
               const a1 = (angle += share * Math.PI * 2);
-              if (share >= 0.9999) return <circle key={g.key} r={(R + r) / 2} fill="none" stroke={g.color} strokeWidth={R - r} />;
+              if (share >= 0.9999) return <circle key={g.key} r={(R + r) / 2} fill="none" stroke={g.color} strokeWidth={R - r} {...handlers(g)} />;
               const large = a1 - a0 > Math.PI ? 1 : 0;
               const p = (rad: number, a: number) => `${rad * Math.cos(a)} ${rad * Math.sin(a)}`;
               return (
                 <path
                   key={g.key}
+                  data-chart-group={g.key}
                   d={`M ${p(R, a0)} A ${R} ${R} 0 ${large} 1 ${p(R, a1)} L ${p(r, a1)} A ${r} ${r} 0 ${large} 0 ${p(r, a0)} Z`}
                   fill={g.color}
                   opacity={dim(g)}
-                  className="transition-opacity duration-200"
-                  onMouseEnter={() => setHover(g.key)}
-                  onMouseLeave={() => setHover(null)}
+                  className="cursor-pointer transition-opacity duration-200"
+                  {...handlers(g)}
                 />
               );
             })}
@@ -288,15 +422,9 @@ function ChartBody({ kind, list, fmt }: { kind: Kind; list: Group[]; fmt: (n: nu
               {fmt(shown ? shown.value : total)}
             </text>
           </svg>
-          <ul className="w-full min-w-0 flex-1 space-y-1 text-xs">
+          <ul className="w-full min-w-0 flex-1 space-y-1" style={{ fontSize: FONT_PX + 1 }}>
             {list.map((g) => (
-              <li
-                key={g.key}
-                className="flex items-center gap-2"
-                style={{ opacity: dim(g) }}
-                onMouseEnter={() => setHover(g.key)}
-                onMouseLeave={() => setHover(null)}
-              >
+              <li key={g.key} className="flex cursor-pointer items-center gap-2" style={{ opacity: dim(g) }} {...handlers(g)}>
                 <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: g.color }} />
                 <span className="min-w-0 truncate">{g.label}</span>
                 <span className="ml-auto tabular-nums text-neutral-500">
@@ -310,77 +438,123 @@ function ChartBody({ kind, list, fmt }: { kind: Kind; list: Group[]; fmt: (n: nu
     );
   }
 
-  // Columns and line share a plot: values up, groups along.
-  const W = 600;
-  const H = 200;
-  const pad = { l: 8, r: 8, t: 14, b: 34 };
+  // Columns and line share a plot: values up, groups along. Laid out in CSS pixels at the box's real width.
+  const W = Math.max(width, 120);
+  const scale = chartScale(list.map((g) => g.value), kind === "column" || display.fromZero, integer);
+  const tickDecimals = Math.max(0, ...scale.ticks.map((tick) => (String(tick).split(".")[1] ?? "").length));
+  const tickLabels = scale.ticks.map((tick) => fmtTick(tick, tickDecimals));
+  const axisW = display.valueAxis ? Math.max(...tickLabels.map(measure)) + 8 : 0;
+  const pad = { l: axisW + 4, r: 6 };
   const step = (W - pad.l - pad.r) / list.length;
-  const y = (v: number) => pad.t + (H - pad.t - pad.b) * (1 - position(v));
+  const valueTexts = list.map((g) => fmt(g.value));
+  const valueW = Math.max(...valueTexts.map(measure));
+  const showValues = display.valueLabels !== "hover";
+  const vertical = display.valueLabels === "vertical" || (display.valueLabels === "auto" && valueW + 6 > step);
+  const labelRoom = showValues ? (vertical ? valueW + 8 : FONT_PX + 6) : FONT_PX + 6;
+  const negative = list.some((g) => g.value < 0);
+  const categories = list.map((g) => clip(g.label, 16));
+  const catW = Math.max(...categories.map(measure));
+  const catVertical = catW + 6 > step;
+  const plot = CHART_PLOT_PX[display.chartHeight];
+  const top = labelRoom + 2;
+  const bottomRoom = negative ? labelRoom : 0;
+  const H = top + plot + bottomRoom + (catVertical ? catW + 10 : FONT_PX + 12);
+  const y = (v: number) => top + plot * (1 - (v - scale.min) / (scale.max - scale.min));
+  const base = y(Math.min(Math.max(0, scale.min), scale.max));
   const x = (i: number) => pad.l + step * (i + 0.5);
-  const label = (s: string) => (s.length > 12 ? `${s.slice(0, 11)}…` : s);
+  const catY = top + plot + bottomRoom + 6;
+  const barW = Math.max(Math.min(step * 0.7, 56), 2);
   return (
-    <div className={box} data-chart={kind}>
-      <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full overflow-visible">
-        {[0.25, 0.5, 0.75, 1].map((f) => (
-          <line
-            key={f}
-            x1={pad.l}
-            x2={W - pad.r}
-            y1={pad.t + (H - pad.t - pad.b) * (1 - f)}
-            y2={pad.t + (H - pad.t - pad.b) * (1 - f)}
-            className="stroke-neutral-200 dark:stroke-neutral-800"
-            strokeDasharray="2 3"
-          />
+    <div className={box} data-chart={kind} data-chart-labels={showValues ? (vertical ? "vertical" : "horizontal") : "hover"} onPointerDown={keepFocus}>
+      <div ref={ref}>
+      <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} className="block max-w-full overflow-visible" style={{ fontSize: FONT_PX }}>
+        {scale.ticks.map((tick, i) => (
+          <g key={tick} data-chart-tick={display.valueAxis ? tickLabels[i] : undefined}>
+            {display.grid && <line x1={pad.l} x2={W - pad.r} y1={y(tick)} y2={y(tick)} className="stroke-neutral-200 dark:stroke-neutral-800" strokeDasharray="2 3" />}
+            {display.valueAxis && (
+              <text x={pad.l - 6} y={y(tick)} textAnchor="end" dominantBaseline="middle" className="fill-neutral-400 tabular-nums">
+                {tickLabels[i]}
+              </text>
+            )}
+          </g>
         ))}
-        <line data-chart-zero x1={pad.l} x2={W - pad.r} y1={y(0)} y2={y(0)} className="stroke-neutral-300 dark:stroke-neutral-700" />
+        <line data-chart-zero x1={pad.l} x2={W - pad.r} y1={base} y2={base} className="stroke-neutral-300 dark:stroke-neutral-700" />
         {kind === "line" && (
           <>
             <path
-              d={`M ${list.map((g, i) => `${x(i)} ${y(g.value)}`).join(" L ")} L ${x(list.length - 1)} ${y(0)} L ${x(0)} ${y(0)} Z`}
-              fill="#2383e2"
+              d={`M ${list.map((g, i) => `${x(i)} ${y(g.value)}`).join(" L ")} L ${x(list.length - 1)} ${base} L ${x(0)} ${base} Z`}
+              fill={lineColor}
               opacity={0.08}
             />
-            <polyline points={list.map((g, i) => `${x(i)},${y(g.value)}`).join(" ")} fill="none" stroke="#2383e2" strokeWidth={2} strokeLinejoin="round" />
+            <polyline points={list.map((g, i) => `${x(i)},${y(g.value)}`).join(" ")} fill="none" stroke={lineColor} strokeWidth={2} strokeLinejoin="round" />
           </>
         )}
-        {list.map((g, i) => (
-          <g key={g.key} onMouseEnter={() => setHover(g.key)} onMouseLeave={() => setHover(null)}>
-            <rect x={x(i) - step / 2} y={pad.t} width={step} height={H - pad.t - pad.b} fill="transparent" />
-            {kind === "column" ? (
-              <rect
-                x={x(i) - Math.min(step * 0.35, 28)}
-                y={Math.min(y(g.value), y(0))}
-                width={Math.min(step * 0.7, 56)}
-                height={Math.abs(y(0) - y(g.value))}
-                data-chart-value={g.value}
-                rx={3}
-                fill={g.color}
-                opacity={dim(g)}
-                className="transition-opacity duration-200"
-              />
-            ) : (
-              <circle
-                data-chart-value={g.value}
-                cx={x(i)}
-                cy={y(g.value)}
-                r={hover === g.key ? 5 : 3.5}
-                fill="#fff"
-                stroke="#2383e2"
-                strokeWidth={2}
-                className="transition-all duration-150"
-              />
-            )}
-            {(hover === g.key || list.length <= 8) && (
-              <text x={x(i)} y={y(g.value) - 6} textAnchor="middle" className="fill-neutral-600 text-[11px] tabular-nums dark:fill-neutral-300">
-                {fmt(g.value)}
+        {list.map((g, i) => {
+          const below = g.value < 0;
+          const labelY = below ? y(g.value) + 6 : y(g.value) - 6;
+          const shown = showValues || active === g.key;
+          const upright = !vertical || !showValues;
+          return (
+            <g key={g.key} data-chart-group={g.key} className="cursor-pointer" {...handlers(g)}>
+              <rect x={x(i) - step / 2} y={0} width={step} height={H} fill="transparent" />
+              {kind === "column" ? (
+                <rect
+                  x={x(i) - barW / 2}
+                  y={Math.min(y(g.value), base)}
+                  width={barW}
+                  height={Math.abs(base - y(g.value))}
+                  data-chart-value={g.value}
+                  rx={Math.min(3, barW / 2)}
+                  fill={g.color}
+                  opacity={dim(g)}
+                  className="transition-opacity duration-200"
+                />
+              ) : (
+                <circle
+                  data-chart-value={g.value}
+                  cx={x(i)}
+                  cy={y(g.value)}
+                  r={active === g.key ? 5 : 3.5}
+                  fill="#fff"
+                  stroke={lineColor}
+                  strokeWidth={2}
+                  className="transition-all duration-150"
+                />
+              )}
+              {shown && (
+                <text
+                  data-chart-label
+                  x={x(i)}
+                  y={labelY}
+                  textAnchor={upright ? "middle" : below ? "end" : "start"}
+                  dominantBaseline={upright ? (below ? "hanging" : "auto") : "middle"}
+                  transform={upright ? undefined : `rotate(-90 ${x(i)} ${labelY})`}
+                  // A halo keeps a label readable where it crosses the line or a gridline.
+                  strokeWidth={3}
+                  strokeLinejoin="round"
+                  paintOrder="stroke"
+                  className={`stroke-white tabular-nums dark:stroke-neutral-900 ${active === g.key ? "fill-neutral-900 font-semibold dark:fill-white" : "fill-neutral-600 dark:fill-neutral-300"}`}
+                >
+                  {valueTexts[i]}
+                </text>
+              )}
+              <text
+                x={x(i)}
+                y={catY}
+                textAnchor={catVertical ? "end" : "middle"}
+                dominantBaseline={catVertical ? "middle" : "hanging"}
+                transform={catVertical ? `rotate(-90 ${x(i)} ${catY})` : undefined}
+                className="fill-neutral-500"
+              >
+                <title>{g.label}</title>
+                {categories[i]}
               </text>
-            )}
-            <text x={x(i)} y={H - pad.b + 16} textAnchor="middle" className="fill-neutral-500 text-[11px]">
-              {label(g.label)}
-            </text>
-          </g>
-        ))}
+            </g>
+          );
+        })}
       </svg>
+      </div>
+      {readout}
     </div>
   );
 }

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { FastifyPluginAsync } from "fastify";
 import { eq } from "drizzle-orm";
-import { atLeast, calendarDateProp, visualNumericProperty, visualGroupProperty } from "@nootion/shared";
+import { atLeast, calendarDateProp, hostRelationProperty, visualNumericProperty, visualGroupProperty } from "@nootion/shared";
 import { pages } from "../db/schema.js";
 import { canReadAs, listProperties, listViews, validateIdentityConfig } from "../databases.js";
 import { readContent, insertPageBlock, updatePageBlockAttributes, type ProseMirrorNode } from "../collab.js";
@@ -20,7 +20,7 @@ const authorTypes = ["text", "select", "status"];
 const fields: Record<WidgetKind, string[]> = {
   databaseRows: ["databaseId", "viewId", "limit"],
   progressBar: ["databaseId", "viewId", "checkbox", "calculation", "label"],
-  chart: ["databaseId", "viewId", "chartType", "groupBy", "measure"],
+  chart: ["databaseId", "viewId", "chartType", "groupBy", "measure", "hostRelation", "chartTitle", "sort", "valueLabels", "valueAxis", "fromZero", "textSize", "chartHeight", "color", "grid"],
   calendarBlock: ["sources", "mode"],
   upcomingEvents: ["sources", "days"],
   quoteOfDay: ["databaseId", "viewId", "authorProp"],
@@ -88,6 +88,7 @@ export const dashboardWidgetRoutes: FastifyPluginAsync = async (app) => {
     } else if (config.kind === "chart") {
       if (config.groupBy !== null && !props.some(p => p.id === config.groupBy && visualGroupProperty(p))) throw invalid("Unsupported chart grouping property.");
       if (config.measure !== "count" && !props.some(p => p.id === config.measure && visualNumericProperty(p))) throw invalid("Chart measure must be count or a numeric property.");
+      if (config.hostRelation !== null && !props.some(p => p.id === config.hostRelation && hostRelationProperty(p))) throw invalid("hostRelation must be a relation property of the charted database.");
     } else if (config.kind === "quoteOfDay") {
       if (config.authorProp !== null && !matches(config.authorProp, authorTypes)) throw invalid("Unsupported quote author property.");
     }
@@ -213,7 +214,10 @@ export const dashboardWidgetRoutes: FastifyPluginAsync = async (app) => {
       checkIdentity(blocks, block.node);
       const current = storedConfig(block.node);
       if (current.kind !== input.config.kind) throw invalid("Widget kind cannot change.");
-      const next = parseBody(widgetConfig, { ...current, ...input.config });
+      // A chart restricted to rows linked to its page names a relation of the previous database: drop it with the database.
+      const dropHost = current.kind === "chart" && input.config.kind === "chart" && input.config.databaseId !== undefined &&
+        input.config.databaseId !== current.databaseId && input.config.hostRelation === undefined;
+      const next = parseBody(widgetConfig, { ...current, ...input.config, ...(dropHost ? { hostRelation: null } : {}) });
       validate(user.id, next);
       if (next.kind === "progressBar" && next.calculation === null) delete next.calculation;
       const previousFields: Record<string, unknown> = { ...current };
@@ -226,8 +230,7 @@ export const dashboardWidgetRoutes: FastifyPluginAsync = async (app) => {
           attrs.sources = next.sources.map(s => ({ ...old.find(o => o.databaseId === s.databaseId), ...s }));
         } else attrs[nativeKey(key)] = nextFields[key];
       }
-      // A chart restricted to rows linked to its page names a relation of the previous database: drop it with the database.
-      if (next.kind === "chart" && "databaseId" in attrs && block.node.attrs?.hostRelation != null) attrs.hostRelation = null;
+      if (dropHost && current.kind === "chart" && current.hostRelation !== null) attrs.hostRelation = null;
       if (input.legacyPath) attrs.blockId = input.blockId;
       changed = Object.keys(attrs).length > 0;
       return changed ? { path: block.path, attrs } : null;
