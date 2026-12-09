@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { calendarDateProp, dependencyProps, daysBetween, intlLocale, localDay, rowDays, shiftDate, t, type DatabaseRow, type DateValue } from "@nootion/shared";
+import { calendarDateProp, dependencyProps, daysBetween, intlLocale, localDay, rowDays, rowLimitOf, shiftDate, t, type DatabaseRow, type DateValue } from "@nootion/shared";
 import { RowTitle, type MoreViewProps } from "./MoreViews";
-import { ShowMoreRows, useShownRows } from "./progressive";
+import { ROWS_BATCH, ShowMoreRows, useShownRows } from "./progressive";
 
 type Scale = "day" | "week" | "month";
 
@@ -28,7 +28,7 @@ export function TimelineView(props: MoreViewProps) {
   const { data, actions, view, rows: allRows, editable, rowHref } = props;
   const navigate = useNavigate();
   // A line per row: thousands of rows are shown a batch at a time.
-  const { limit, more } = useShownRows(`${data.id}|${view.id}`);
+  const { limit, more, paging } = useShownRows(`${data.id}|${view.id}`, ROWS_BATCH, rowLimitOf(view));
   const rows = allRows.length > limit ? allRows.slice(0, limit) : allRows;
   const prop = calendarDateProp(data.properties, view.config.dateProperty);
   const [localScale, setLocalScale] = useState<Scale>("week");
@@ -282,7 +282,7 @@ export function TimelineView(props: MoreViewProps) {
               </div>
             );
           })}
-          <ShowMoreRows shown={rows.length} total={allRows.length} onMore={more} className="sticky left-0" />
+          <ShowMoreRows shown={rows.length} total={allRows.length} onMore={more} paging={paging} className="sticky left-0" />
           {!rows.length && <p className="px-2 py-3 text-neutral-400">{t("view.noRows")}</p>}
         </div>
       </div>

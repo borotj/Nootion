@@ -12,6 +12,7 @@ import {
   type DatabaseRow,
   type DatabaseViewInfo,
   type ViewContext,
+  rowLimitOf,
 } from "@nootion/shared";
 import { Cell } from "./Cell";
 import { OptionChip } from "./OptionPicker";
@@ -20,7 +21,7 @@ import type { useDatabaseActions } from "./hooks";
 import { pageTitle } from "../lib/tree";
 import { t } from "@nootion/shared";
 import { pageIcon } from "../lib/icons";
-import { ShowMoreRows } from "./progressive";
+import { ShowMoreRows, type RowPaging } from "./progressive";
 import { usePrinting } from "../lib/print";
 import { cardLabelClass, isEmpty, labelledOnCard, shownOnCard } from "./cardValues";
 export { isEmpty, shownOnCard };
@@ -62,11 +63,17 @@ export function BoardView({
   const [dragging, setDragging] = useState<{ rowId: string; from: string } | null>(null);
   const [over, setOver] = useState<string | null>(null);
   // Cards shown per column (by group key), so that a column of thousands of rows stays light.
-  const [shown, setShown] = useState<{ view: string; counts: Record<string, number> }>({ view: view.id, counts: {} });
-  const counts = shown.view === view.id ? shown.counts : {};
+  // With the view's row limit, each column shows that many cards, the next ones on request.
+  const rowLimit = rowLimitOf(view);
+  const step = rowLimit ?? CARDS_BATCH;
+  const scope = `${view.id}|${rowLimit ?? ""}`;
+  const [shown, setShown] = useState<{ view: string; counts: Record<string, number> }>({ view: scope, counts: {} });
+  const counts = shown.view === scope ? shown.counts : {};
   const printing = usePrinting();
-  const limitOf = (key: string) => (printing ? Infinity : (counts[key] ?? CARDS_BATCH));
-  const showMore = (key: string) => setShown({ view: view.id, counts: { ...counts, [key]: limitOf(key) + CARDS_BATCH } });
+  const limitOf = (key: string) => (printing && !rowLimit ? Infinity : (counts[key] ?? step));
+  const setCount = (key: string, count: number) => setShown({ view: scope, counts: { ...counts, [key]: count } });
+  const showMore = (key: string) => setCount(key, limitOf(key) + step);
+  const pagingOf = (key: string): RowPaging => (rowLimit ? { step: rowLimit, all: () => setCount(key, Infinity), collapse: () => setCount(key, rowLimit) } : null);
   const cardProps = orderedColumns(data.properties, view.config.columns).filter(
     (c) => !c.col.hidden && c.prop.type !== "title" && c.prop.id !== prop?.id,
   );
@@ -162,7 +169,7 @@ export function BoardView({
                 ))}
             </article>
           ))}
-          <ShowMoreRows shown={Math.min(limitOf(g.key), g.rows.length)} total={g.rows.length} onMore={() => showMore(g.key)} />
+          <ShowMoreRows shown={Math.min(limitOf(g.key), g.rows.length)} total={g.rows.length} onMore={() => showMore(g.key)} paging={pagingOf(g.key)} />
           {movable && actions && (
             <button
               onClick={() => actions.addRow.mutate(initialValues(ctx, view.config, { prop, key: g.key }))}

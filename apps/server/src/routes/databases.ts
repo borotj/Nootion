@@ -47,7 +47,7 @@ import { nextPosition } from "../pages.js";
 import { copyTree } from "../templates.js";
 import { readContent, writeContent } from "../collab.js";
 import { pageBlocks } from "../dashboard-blocks.js";
-import { validateBodyPreview, validatePreviewSelection } from "../view-settings.js";
+import { validateBodyPreview, validateRowLimit, validatePreviewSelection } from "../view-settings.js";
 import { findSessionUser, SESSION_COOKIE } from "../auth/sessions.js";
 import { guestsAllowed, isGuest } from "../guests.js";
 import { fileGallery, galleryPreviewManifest, selectGalleryPreview } from "../gallery-previews.js";
@@ -1063,6 +1063,8 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
     else if (input.config?.previewPropertyId !== view.config.previewPropertyId) validatePreviewSelection(properties, input.type ?? view.type, input.config?.previewPropertyId);
     if (input.configPatch !== undefined) validateBodyPreview(input.type ?? view.type, input.configPatch.bodyPreview);
     else if (input.config !== undefined && input.config.bodyPreview !== view.config.bodyPreview) validateBodyPreview(input.type ?? view.type, input.config.bodyPreview);
+    if (input.configPatch !== undefined) validateRowLimit(input.type ?? view.type, input.configPatch.rowLimit);
+    else if (input.config !== undefined && input.config.rowLimit !== view.config.rowLimit) validateRowLimit(input.type ?? view.type, input.config.rowLimit);
     if (config !== undefined) validateIdentityConfig(db, properties, config, canReadAs(db, user.id));
     db.update(databaseViews)
       .set({

@@ -260,6 +260,24 @@ export interface ViewConfig {
   bodyPreview?: BodyPreviewMode;
   /** How many top-level blocks an excerpt shows (default 3). */
   bodyPreviewBlocks?: number;
+  /**
+   * Table, list, gallery, board and timeline: rows shown before "Show more" (each board column on its own), after
+   * filters and sorts. Omitted or null: every row, a batch at a time as the reader scrolls.
+   */
+  rowLimit?: number | null;
+}
+
+/** The view types that can limit their rows; others keep a saved limit dormant. */
+export const ROW_LIMIT_VIEWS: readonly ViewType[] = ["table", "list", "gallery", "board", "timeline"];
+/** The limits the view menu offers; the API takes any whole number up to ROW_LIMIT_MAX. */
+export const ROW_LIMIT_PRESETS = [5, 10, 25, 50] as const;
+export const ROW_LIMIT_MAX = 500;
+
+/** How many rows a view shows before "Show more", or null when it shows them all (or its type cannot limit them). */
+export function rowLimitOf(view: { type: ViewType; config: ViewConfig } | undefined): number | null {
+  const limit = view?.config.rowLimit;
+  if (!view || !ROW_LIMIT_VIEWS.includes(view.type) || typeof limit !== "number" || !Number.isInteger(limit) || limit < 1) return null;
+  return Math.min(limit, ROW_LIMIT_MAX);
 }
 
 export const BODY_PREVIEW_MODES = ["none", "excerpt", "full"] as const;
@@ -302,6 +320,7 @@ export const viewConfigSchema = z
     cardSize: z.enum(["small", "medium", "large"]).optional(),
     bodyPreview: z.enum(BODY_PREVIEW_MODES).optional(),
     bodyPreviewBlocks: z.number().int().min(1).max(BODY_PREVIEW_MAX_BLOCKS).optional(),
+    rowLimit: z.number().int().min(1).max(ROW_LIMIT_MAX).nullable().optional(),
   })
   .passthrough();
 

@@ -1236,6 +1236,38 @@ describe("MCP server", () => {
     expect((await call(client, "read_page", { pageId: page.id })).text).toContain("Keep this text.");
   });
 
+  it("sets and reads view row limits through MCP", async () => {
+    const client = await connect(await token([personal], false));
+    const invoke = async (name: string, args: Record<string, unknown>) => {
+      const result = await call(client, name, args);
+      expect(result.error, result.text).toBe(false);
+      return result.json();
+    };
+    const db = await invoke("create_database", { spaceId: personal, title: "Limited", columns: [{ name: "Score", type: "number" }] });
+    const created = await invoke("create_database_view", { databaseId: db.id, name: "Top ten", type: "table", config: { rowLimit: 10 } });
+    expect(created.config).toEqual({ rowLimit: 10 });
+    expect((await call(client, "create_database_view", { databaseId: db.id, name: "Month", type: "calendar", config: { rowLimit: 10 } })).error).toBe(true);
+    expect((await call(client, "create_database_view", { databaseId: db.id, name: "Huge", config: { rowLimit: 501 } })).error).toBe(true);
+    expect((await invoke("list_database_views", { databaseId: db.id })).map((v: { name: string }) => v.name)).not.toContain("Month");
+    await invoke("update_database_view", { databaseId: db.id, viewId: created.id, config: { rowLimit: 25 } });
+    expect((await invoke("list_database_views", { databaseId: db.id })).find((v: { id: string }) => v.id === created.id).config).toEqual({ rowLimit: 25 });
+    await invoke("update_database_view", { databaseId: db.id, viewId: created.id, config: { rowLimit: null } });
+    expect((await invoke("list_database_views", { databaseId: db.id })).find((v: { id: string }) => v.id === created.id).config).toEqual({ rowLimit: null });
+    expect((await call(client, "update_database_view", { databaseId: db.id, viewId: created.id, type: "calendar", config: { rowLimit: 5 } })).error).toBe(true);
+
+    const page = await invoke("create_page", { spaceId: personal, title: "Host" });
+    await invoke("create_linked_database_view", { pageId: page.id, databaseId: db.id, linkId: "limited", name: "Latest", type: "gallery", config: { rowLimit: 5 } });
+    const block = (await invoke("list_linked_database_views", { pageId: page.id })).blocks[0];
+    const view = block.views[0];
+    expect(view.config).toMatchObject({ rowLimit: 5 });
+    await invoke("update_linked_database_view", { pageId: page.id, databaseId: db.id, linkId: "limited", viewId: view.id, config: { rowLimit: 50 } });
+    expect((await invoke("list_linked_database_views", { pageId: page.id })).blocks[0].views[0].config).toMatchObject({ rowLimit: 50 });
+    expect((await call(client, "update_linked_database_view", { pageId: page.id, databaseId: db.id, linkId: "limited", viewId: view.id, type: "calendar", config: { rowLimit: 5 } })).error).toBe(true);
+    // A limit only changes what the app shows: queries still page with their own limit.
+    for (let i = 0; i < 12; i++) await invoke("add_database_row", { databaseId: db.id, values: { Score: i } });
+    expect((await invoke("query_database", { databaseId: db.id, viewId: created.id })).rows).toHaveLength(12);
+  });
+
   it("deletes ordinary database views, never the last one", async () => {
     const client = await connect(await token([personal], false));
     const invoke = async (name: string, args: Record<string, unknown>) => {

@@ -1,11 +1,11 @@
 import { z } from "zod";
 import { HttpError } from "./http.js";
-import { viewConfigSchema, allViewFilters, BODY_PREVIEW_VIEWS, type ViewConfig, type ViewType, isActiveFilter, isRelationIdentityOperator, type DatabaseProperty, type DatabaseRow } from "@nootion/shared";
+import { viewConfigSchema, allViewFilters, BODY_PREVIEW_VIEWS, ROW_LIMIT_VIEWS, type ViewConfig, type ViewType, isActiveFilter, isRelationIdentityOperator, type DatabaseProperty, type DatabaseRow } from "@nootion/shared";
 
 export const viewSettings = viewConfigSchema.pick({
   columns: true, calculations: true, filters: true, filterMode: true, filterGroup: true, simpleFilters: true, sorts: true,
   groupBy: true, dateProperty: true, calendarMode: true, timelineScale: true, showPreview: true, cardSize: true, previewPropertyId: true,
-  bodyPreview: true, bodyPreviewBlocks: true,
+  bodyPreview: true, bodyPreviewBlocks: true, rowLimit: true,
 }).strict();
 
 export function viewSettingsError(database: { properties: DatabaseProperty[]; rows: DatabaseRow[] }, settings: z.infer<typeof viewSettings>) {
@@ -45,4 +45,10 @@ export function validateBodyPreview(type: string, mode: ViewConfig["bodyPreview"
   if (!BODY_PREVIEW_VIEWS[type as ViewType]?.includes(mode)) {
     throw new HttpError(400, "invalid_input", mode === "full" ? "Full row bodies need a list view." : "Row body excerpts need a list or gallery view.");
   }
+}
+
+/** Validate an explicitly supplied row limit against the view type; a saved limit stays dormant on other types. */
+export function validateRowLimit(type: string, limit: ViewConfig["rowLimit"]) {
+  if (limit === undefined || limit === null) return;
+  if (!ROW_LIMIT_VIEWS.includes(type as ViewType)) throw new HttpError(400, "invalid_input", "Row limits need a table, list, gallery, board or timeline view.");
 }
