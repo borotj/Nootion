@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { PageRole } from "./pages.js";
 import { CALC_FUNCTIONS, type CalcFunction, type CalcResult } from "./calculations.js";
 import type { FormulaResult } from "./formula.js";
+import type { DatabaseSlice } from "./viewSlices.js";
 import { VIEW_TYPES, filterGroupSchema, viewFilterSchema, viewSortSchema, type FilterGroup, type ViewFilter, type ViewSort, type ViewType } from "./views.js";
 import { t } from "./i18n/index.js";
 import { buttonConfigSchema } from "./buttons.js";
@@ -378,6 +379,8 @@ export interface DatabaseData {
    * them (an editor of the page may, even if they can only read the database).
    */
   linked?: { pageId: string; blockId: string; canEditViews: boolean };
+  /** Set when `rows` are only the first rows of one linked view (see canSliceView). */
+  slice?: DatabaseSlice;
 }
 
 export interface RowTemplate {
