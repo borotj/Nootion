@@ -12,10 +12,10 @@ export const ROWS_BATCH = 100;
 export type RowPaging = { step: number; all: () => void; collapse: () => void } | null;
 
 /**
- * Rows the server sent only the first of (see useViewSlice): how many the view shows in all, and how to ask for the
- * first n (Infinity: all of them).
+ * Rows the server sent only the first of (see useViewSlice): how many the view shows in all, whether they come in
+ * groups, and how to ask for the first n (Infinity: all of them).
  */
-export const RowSliceContext = createContext<{ total: number; request: (shown: number) => void } | null>(null);
+export const RowSliceContext = createContext<{ total: number; grouped: boolean; request: (shown: number) => void } | null>(null);
 
 /**
  * How many rows a view shows; back to one batch when `reset` changes (another view, other filters).
@@ -49,6 +49,7 @@ export function limitGroups<G extends { rows: unknown[] }>(
   groups: G[],
   limit: number,
   isOpen: (g: G) => boolean = () => true,
+  sizeOf: (g: G) => number = (g) => g.rows.length,
 ): { group: G; rows: G["rows"] }[] {
   const out: { group: G; rows: G["rows"] }[] = [];
   let left = limit;
@@ -59,15 +60,12 @@ export function limitGroups<G extends { rows: unknown[] }>(
     }
     if (left <= 0) break;
     const rows = g.rows.length > left ? g.rows.slice(0, left) : g.rows;
-    left -= rows.length;
+    // A group the server sent only the first rows of counts as all those it has, until the next ones come.
+    left -= Math.min(sizeOf(g), left);
     out.push({ group: g, rows });
   }
   return out;
 }
-
-/** Rows a list of groups holds (each open group counted once per row it shows). */
-export const countGroupRows = <G extends { rows: unknown[] }>(groups: G[], isOpen: (g: G) => boolean = () => true) =>
-  groups.reduce((n, g) => n + (isOpen(g) ? g.rows.length : 0), 0);
 
 /**
  * Placed after the rows shown: loads the next batch when it comes near the screen, and is a button too
@@ -77,7 +75,8 @@ export const countGroupRows = <G extends { rows: unknown[] }>(groups: G[], isOpe
 export function ShowMoreRows({ shown, total, onMore, className = "", paging = null }: { shown: number; total: number; onMore: () => void; className?: string; paging?: RowPaging }) {
   const ref = useRef<HTMLButtonElement>(null);
   const remote = useContext(RowSliceContext);
-  if (paging && remote) total = remote.total;
+  // Grouped rows are counted by their view, group by group.
+  if (paging && remote && !remote.grouped) total = remote.total;
   const visible = Math.min(shown, total);
   const left = total - visible;
   const onMoreRef = useRef(onMore);

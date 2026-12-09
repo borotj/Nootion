@@ -5,6 +5,7 @@ import type { FastifyPluginAsync, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
   createDatabaseInput,
+  initialDatabaseView,
   createPropertyInput,
   rowInput,
   moveRowInput,
@@ -356,12 +357,14 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
     }
     // The app asks again every few seconds: answered "not modified" in a few queries while nothing changed.
     let version = databaseVersion(db, page, role, canRead);
+    const currentViews = listViews(db, page.id, linked);
     const slice = linked ? parseSliceRequest(req.query) : null;
+    // The same answer whether the app names the view it opens first or leaves it to the server.
+    if (slice) slice.view = initialDatabaseView(currentViews, slice.view)?.id ?? slice.view;
     if (linked) version = `${version.slice(0, -1)}:${createHash("sha1").update(JSON.stringify([linked, slice])).digest("base64url").slice(0, 10)}"`;
     reply.header("etag", version).header("cache-control", "private, no-cache");
     // Identity evidence is permission-sensitive. Do not serve a cached 304 on this path,
     // including the initial linked clone of an ordinary view.
-    const currentViews = listViews(db, page.id, linked);
     const identity = currentViews.some(v => hasRelationIdentityFilters(v.config)) ||
       (!!linked && !currentViews.length && listViews(db, page.id).some(v => hasRelationIdentityFilters(v.config)));
     const session = previewSession(req);

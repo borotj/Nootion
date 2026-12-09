@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
-import { applyView, columnCalc, type DatabaseData, type DatabaseViewInfo } from "@nootion/shared";
+import { applyView, columnCalc, groupRows, type DatabaseData, type DatabaseViewInfo } from "@nootion/shared";
 import { Client, makeApp, setupAdmin } from "./helpers.js";
 
 // A limited linked view gets only its first rows from the server: the same rows, in the same order, with the same
@@ -89,9 +89,40 @@ describe("linked view slices", () => {
     expect((await read(d.id, host, "spending", { view: viewId, shown: "10", tz: serverZone }, { "if-none-match": tag })).statusCode).toBe(304);
     expect((await read(d.id, host, "spending", { view: viewId, shown: "20", tz: serverZone }, { "if-none-match": tag })).statusCode).toBe(200);
     expect((await read(d.id, host, "spending", {}, { "if-none-match": tag })).statusCode).toBe(200);
+    // Naming the first view or not: the same answer.
+    const first = await read(d.id, host, "spending", { view: "", tz: serverZone });
+    expect((await read(d.id, host, "spending", { view: viewId, tz: serverZone }, { "if-none-match": first.headers.etag as string })).statusCode).toBe(304);
   });
 
-  it("slices views with identity filters, and leaves grouped, unlimited and other-zone date views whole", async () => {
+  it("sends the first rows of each group, with each group's count and calculations", async () => {
+    const { d, host, amount, day, expense, account, accountIds } = await ledger();
+    await linked(host, "grouped", d.id, {
+      groupBy: account, sorts: [{ propertyId: day, direction: "asc" }], filters: [{ propertyId: amount, operator: "gt", value: 10 }],
+      calculations: { [amount]: "sum", [expense]: "average" }, rowLimit: 3,
+    });
+    const full = (await read(d.id, host, "grouped")).json().database as DatabaseData;
+    const view = full.views[0] as DatabaseViewInfo;
+    const expected = applyView({ ...full, me: null }, view.config);
+    const groups = groupRows(full.properties.find((p) => p.id === account)!, expected, { ...full, me: null }).filter((g) => g.rows.length);
+    expect(groups.map((g) => g.key).sort()).toEqual([...accountIds].sort());
+
+    const sliced = (await read(d.id, host, "grouped", { view: view.id, tz: serverZone })).json().database as DatabaseData;
+    const firsts = new Set(groups.flatMap((g) => g.rows.slice(0, 3).map((r) => r.id)));
+    expect(sliced.rows.map((r) => r.id)).toEqual(expected.filter((r) => firsts.has(r.id)).map((r) => r.id));
+    expect(sliced.slice!.total).toBe(expected.length);
+    for (const g of groups) {
+      expect(sliced.slice!.groups![g.key]!.count).toBe(g.rows.length);
+      for (const [propId, fn] of Object.entries(view.config.calculations!)) {
+        expect(sliced.slice!.groups![g.key]!.calcs[propId]).toEqual(columnCalc(full, full.properties.find((p) => p.id === propId)!, fn, g.rows));
+      }
+    }
+    // Grouped the same way in the app, from the rows sent.
+    const again = groupRows(full.properties.find((p) => p.id === account)!, sliced.rows, { ...sliced, me: null }).filter((g) => g.rows.length);
+    expect(again.map((g) => [g.key, g.label])).toEqual(groups.map((g) => [g.key, g.label]));
+    expect(again.map((g) => g.rows.map((r) => r.id))).toEqual(groups.map((g) => g.rows.slice(0, 3).map((r) => r.id)));
+  });
+
+  it("slices views with identity filters, and leaves unlimited and other-zone date views whole", async () => {
     const { d, host, kind, account, when, accountIds } = await ledger();
     await linked(host, "main", d.id, { filters: [{ propertyId: account, operator: "contains_id", value: accountIds[0] }], rowLimit: 5 });
     const main = (await read(d.id, host, "main", { view: "", tz: serverZone })).json().database as DatabaseData;
@@ -99,9 +130,8 @@ describe("linked view slices", () => {
     expect(main.rows.every((r) => (r.values[account] as string[]).includes(accountIds[0]!))).toBe(true);
     expect(main.related[accountIds[0]!]).toBeTruthy();
 
-    await linked(host, "grouped", d.id, { groupBy: kind, rowLimit: 5 });
     await linked(host, "unlimited", d.id, { filters: [{ propertyId: kind, operator: "is", value: "out" }] });
-    for (const linkId of ["grouped", "unlimited"]) {
+    for (const linkId of ["unlimited"]) {
       const res = (await read(d.id, host, linkId, { view: "", tz: serverZone })).json().database as DatabaseData;
       expect(res.slice, linkId).toBeUndefined();
       expect(res.rows, linkId).toHaveLength(40);

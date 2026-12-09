@@ -18,6 +18,7 @@ import {
   initialValues,
   moveToGroup,
   type DatabaseViewInfo,
+  type RowGroup,
   type ViewContext,
   calcLabel,
   t,
@@ -62,7 +63,7 @@ import { usePluginPropertyTypes } from "../plugins/registry";
 import { pageIcon } from "../lib/icons";
 import { RowMenu } from "./RowMenu";
 import type { MenuAnchor } from "../components/PageMenu";
-import { countGroupRows, countLine, limitGroups, RowSliceContext, ROWS_BATCH, ShowMoreRows, useShownRows } from "./progressive";
+import { countLine, limitGroups, RowSliceContext, ROWS_BATCH, ShowMoreRows, useShownRows } from "./progressive";
 import { useFoldedRows } from "./subItems";
 
 const DEFAULT_WIDTH = 180;
@@ -107,7 +108,8 @@ export function DatabaseViews(props: ViewProps) {
   const requestRef = useRef(request);
   requestRef.current = request;
   const total = slice?.total ?? (whole ? rows?.length : undefined);
-  const remote = useMemo(() => (total !== undefined ? { total, request: (n: number) => requestRef.current(n) } : null), [total]);
+  const grouped = !!slice?.groups;
+  const remote = useMemo(() => (total !== undefined ? { total, grouped, request: (n: number) => requestRef.current(n) } : null), [total, grouped]);
   const valid = (f: ViewFilter) => !isRelationIdentityOperator(f.operator) ||
     (isRelationIdentityValue(f.value) && data.relationIdentityTargets?.[f.propertyId]?.includes(f.value));
   const removable = allViewFilters(view?.config ?? {}).some(f => !valid(f));
@@ -192,6 +194,9 @@ export function TableView({
   // Empty groups are left out of tables (boards show them, to drop cards in).
   const groups = useMemo(() => (groupProp ? groupRows(groupProp, rows, ctx).filter((g) => g.rows.length) : null), [groupProp, rows, ctx]);
   const collapsed = new Set(view?.config.collapsedGroups ?? []);
+  // Rows in a group: all of them, or as counted by the server when it sent only the first ones.
+  const sizeOf = (g: RowGroup) => data.slice?.groups?.[g.key]?.count ?? g.rows.length;
+  const openRows = (all: RowGroup[]) => all.reduce((n, g) => n + (collapsed.has(g.key) ? 0 : sizeOf(g)), 0);
   // Thousands of rows: only the first ones are put on the page, the next ones come while scrolling.
   const { limit, more, paging } = useShownRows(`${data.id}|${view?.id}|${groupProp?.id}`, ROWS_BATCH, rowLimitOf(view));
   const toggleGroup = (key: string) => {
@@ -482,14 +487,17 @@ export function TableView({
             </div>
   );
 
-  const renderCalcs = (calcRows: DatabaseRow[]) =>
+  // Over all the view's rows, or a group's (`groupKey`): as the server computed them when it sent only the first ones.
+  const sliceCalcs = (groupKey?: string) => (groupKey === undefined ? data.slice?.calcs : data.slice?.groups?.[groupKey]?.calcs);
+  const renderCalcs = (calcRows: DatabaseRow[], groupKey?: string) =>
     (structure || Object.keys(view?.config.calculations ?? {}).length > 0) && (
             <div role="row" aria-label={t("table.calculations")} className="group/calc flex">
               <div className={gutter} />
               {visible.map((c) => {
                 const fn = view?.config.calculations?.[c.prop.id];
                 // The view's totals over all its rows, when the server sent only the first ones.
-                const result = !fn ? null : data.slice && !groups ? (data.slice.calcs[c.prop.id] ?? null) : calcColumn(data, c.prop, fn, calcRows);
+                const computed = sliceCalcs(groupKey);
+                const result = !fn ? null : computed ? (computed[c.prop.id] ?? null) : calcColumn(data, c.prop, fn, calcRows);
                 return (
                   <button
                     key={c.prop.id}
@@ -613,9 +621,9 @@ export function TableView({
 
           {groups ? (
             <>
-            {limitGroups(groups, limit, (g) => !collapsed.has(g.key)).map(({ group: g, rows: shownRows }) => {
+            {limitGroups(groups, limit, (g) => !collapsed.has(g.key), sizeOf).map(({ group: g, rows: shownRows }) => {
               const open = !collapsed.has(g.key);
-              const cut = shownRows.length < g.rows.length;
+              const cut = shownRows.length < sizeOf(g);
               return (
                 <Fragment key={g.key}>
                   <div role="row" aria-label={t("table.group", { name: g.label })} className="flex items-center gap-1.5 border-b border-neutral-200 py-1.5 pl-1 dark:border-neutral-800">
@@ -628,11 +636,11 @@ export function TableView({
                     >
                       {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                       {g.option ? <OptionChip option={g.option} status={groupProp?.type === "status"} /> : <span className="font-medium">{g.label}</span>}
-                      <span className="text-xs text-neutral-400">{g.rows.length}</span>
+                      <span className="text-xs text-neutral-400">{sizeOf(g)}</span>
                     </button>
                   </div>
                   {open && shownRows.map((r) => renderRow(r))}
-                  {open && cut && !paging && <ShowMoreRows shown={limit} total={countGroupRows(groups, (x) => !collapsed.has(x.key))} onMore={more} className="sticky left-0" />}
+                  {open && cut && !paging && <ShowMoreRows shown={limit} total={openRows(groups)} onMore={more} className="sticky left-0" />}
                   {open && !cut && editable && canMoveBetweenGroups(groupProp!.type) && (
                     <button
                       data-print-hide
@@ -643,11 +651,11 @@ export function TableView({
                     </button>
                   )}
                   {/* A group cut by the view's row limit still totals all its rows. */}
-                  {open && (!cut || paging) && renderCalcs(g.rows)}
+                  {open && (!cut || paging) && renderCalcs(g.rows, g.key)}
                 </Fragment>
               );
             })}
-            {paging && <ShowMoreRows shown={limit} total={countGroupRows(groups, (x) => !collapsed.has(x.key))} onMore={more} paging={paging} className="sticky left-0" />}
+            {paging && <ShowMoreRows shown={limit} total={openRows(groups)} onMore={more} paging={paging} className="sticky left-0" />}
             </>
           ) : (
             <>
