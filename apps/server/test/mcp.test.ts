@@ -975,6 +975,48 @@ describe("MCP server", () => {
     expect(await invoke("list_database_charts", { pageId: edition.id })).toEqual([expect.objectContaining({ databaseId: editions.id, hostRelation: null })]);
   });
 
+  it("sets chart display settings on creation, placement and update", async () => {
+    const client = await connect(await token([personal], false));
+    const invoke = async (name: string, args: Record<string, unknown>) => {
+      const result = await call(client, name, args);
+      expect(result.error, result.text).toBe(false);
+      return result.json();
+    };
+    const months = await invoke("create_database", { spaceId: personal, title: "Synthetic months", columns: [{ name: "Month", type: "text" }, { name: "Amount", type: "currency" }] });
+    const host = await invoke("create_database", { spaceId: personal, title: "Synthetic hosts", columns: [] });
+    const link = (await boris.post(`/api/databases/${months.id}/properties`, { name: "Host", type: "relation", config: { databaseId: host.id } })).json().property;
+    const col = (name: string) => months.columns.find((c: { name: string }) => c.name === name).id;
+    const page = await invoke("create_page", { spaceId: personal, title: "Synthetic report", content: "# Top\n\nIntro\n\n# Bottom" });
+
+    // Legacy append keeps its defaults and now returns the block ID.
+    const appended = await invoke("append_database_chart", { pageId: page.id, databaseId: months.id, kind: "line", groupBy: col("Month"), measure: col("Amount"), sort: "axisAsc", valueLabels: "vertical", valueAxis: false, fromZero: false, chartTitle: "Monthly amount - synthetic" });
+    expect(appended).toMatchObject({ blockId: expect.any(String), sort: "axisAsc", valueLabels: "vertical", valueAxis: false, fromZero: false, chartTitle: "Monthly amount - synthetic" });
+    expect((await call(client, "append_database_chart", { pageId: page.id, databaseId: months.id, valueLabels: "diagonal" })).error).toBe(true);
+
+    // Placement and host relation through the widget tools.
+    let layout = await invoke("list_dashboard_widgets", { pageId: page.id });
+    const created = await invoke("create_dashboard_widget", { pageId: page.id, blockId: randomUUID(), expectedRevision: layout.revision, placement: { index: 1 },
+      config: { kind: "chart", databaseId: months.id, chartType: "column", groupBy: col("Month"), measure: col("Amount"), hostRelation: link.id, sort: "view" } });
+    expect(created.config).toMatchObject({ hostRelation: link.id, sort: "view", valueLabels: "auto", valueAxis: true, fromZero: true, chartTitle: "" });
+    const doc = (await boris.get(`/api/pages/${page.id}/content`)).json().content;
+    expect(doc.content.findIndex((n: { attrs?: { blockId?: string } }) => n.attrs?.blockId === created.blockId)).toBe(1);
+    layout = await invoke("list_dashboard_widgets", { pageId: page.id });
+    expect((await call(client, "update_dashboard_widget", { pageId: page.id, blockId: created.blockId, expectedRevision: layout.revision, config: { kind: "chart", hostRelation: col("Month") } })).error).toBe(true);
+    for (const bad of [{ textSize: 7 }, { textSize: 12.5 }, { color: "teal" }, { chartHeight: "huge" }]) {
+      expect((await call(client, "update_dashboard_widget", { pageId: page.id, blockId: created.blockId, expectedRevision: layout.revision, config: { kind: "chart", ...bad } })).error).toBe(true);
+    }
+    expect(created.config).toMatchObject({ textSize: null, chartHeight: "normal", color: "auto", grid: true });
+    const updated = await invoke("update_dashboard_widget", { pageId: page.id, blockId: created.blockId, expectedRevision: layout.revision, config: { kind: "chart", valueLabels: "hover", valueAxis: false, textSize: 16, chartHeight: "tall", color: "green", grid: false } });
+    expect(updated.config).toMatchObject({ valueLabels: "hover", valueAxis: false, sort: "view", hostRelation: link.id, textSize: 16, chartHeight: "tall", color: "green", grid: false });
+
+    const charts = await invoke("list_database_charts", { pageId: page.id });
+    expect(charts).toHaveLength(2);
+    expect(charts).toEqual(expect.arrayContaining([
+      expect.objectContaining({ blockId: created.blockId, kind: "column", valueLabels: "hover", valueAxis: false, hostRelation: link.id }),
+      expect.objectContaining({ blockId: appended.blockId, kind: "line", sort: "axisAsc", chartTitle: "Monthly amount - synthetic" }),
+    ]));
+  });
+
   it("accepts plain attachment IDs for a file cell and refuses IDs of another page", async () => {
     const client = await connect(await token([personal], false));
     const db = (await call(client, "create_database", { spaceId: personal, title: "Synthetic files", columns: [{ name: "Files", type: "file" }] })).json();

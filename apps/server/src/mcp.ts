@@ -10,7 +10,7 @@ import { englishErrorsHeader } from "./i18n.js";
 import type { FilePropertyReadback } from "./databases.js";
 import { viewSettings, viewSettingsError } from "./view-settings.js";
 import { linkedCreate, linkedAdd, linkedUpdate } from "./linked-view-contract.js";
-import { widgetCreate, widgetUpdate } from "./dashboard-widget-contract.js";
+import { chartDisplayConfig, widgetCreate, widgetUpdate } from "./dashboard-widget-contract.js";
 
 import { columnGroupCreate, columnGroupResize } from "./dashboard-layout-contract.js";
 import { bulkId, operationId as bulkOperationId, bulkCreateItem, bulkUpdateItem, conflictPolicy, bytes, itemLimitError, issuanceTargets, normalizeOperationId, identityStop, nonRetryableTail, BULK_BUDGET_MS, MAX_BULK_BYTES, MAX_BULK_ROWS, type BulkResult } from "./bulk-row-contract.js";
@@ -264,6 +264,7 @@ const chartSettings = z.object({
   measure: z.string().min(1).max(200).default("count"),
   hostRelation: id("relation property").nullable().default(null)
     .describe("A relation property of the charted database: only rows linking to the page that shows the chart are counted. Null for all rows of the view."),
+  ...chartDisplayConfig,
 }).strict();
 
 /** The tools a token gets: reading always, writing unless it is read-only. */
@@ -517,7 +518,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     "list_database_charts",
     {
       title: "List database charts on a page",
-      description: "Reads top-level native chart configuration from a page for source databases this token can read.",
+      description: "Reads top-level native chart configuration, with each chart's blockId for update_dashboard_widget, from a page for source databases this token can read.",
       inputSchema: { pageId: id("page") },
       annotations: read,
     },
@@ -531,7 +532,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
         if (!parsed.success) continue;
         try {
           await readSchema(call, parsed.data.databaseId);
-          charts.push(parsed.data);
+          charts.push({ blockId: typeof attrs.blockId === "string" ? attrs.blockId : null, ...parsed.data });
         } catch (err) {
           if (!(err instanceof ApiError)) throw err;
         }
@@ -748,7 +749,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     "append_database_chart",
     {
       title: "Append a database chart",
-      description: "Appends a native dynamic chart to a page without replacing content. Use property IDs for grouping and numeric measures, including compatible calculated properties; count counts rows.",
+      description: "Appends a native dynamic chart to a page without replacing content. Use property IDs for grouping and numeric measures, including compatible calculated properties; count counts rows. To place it elsewhere than the end, use create_dashboard_widget; change it later with update_dashboard_widget.",
       inputSchema: { pageId: id("page"), ...chartSettings.shape },
       annotations: write,
     },
@@ -762,8 +763,9 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
       if (attrs.groupBy && !database.properties.some(p => p.id === attrs.groupBy && visualGroupProperty(p))) throw new ApiError("Unsupported chart grouping property.");
       if (attrs.measure !== "count" && !database.properties.some(p => p.id === attrs.measure && visualNumericProperty(p))) throw new ApiError("Chart measure must be count or a numeric property.");
       if (attrs.hostRelation && !database.properties.some(p => p.id === attrs.hostRelation && hostRelationProperty(p))) throw new ApiError("hostRelation must be a relation property of the charted database.");
-      await call("POST", "/pages/" + encodeURIComponent(pageId) + "/content", { content: { type: "doc", content: [{ type: "chart", attrs: { ...attrs, blockId: randomUUID() } }] } });
-      return json({ pageId, ...attrs });
+      const blockId = randomUUID();
+      await call("POST", "/pages/" + encodeURIComponent(pageId) + "/content", { content: { type: "doc", content: [{ type: "chart", attrs: { ...attrs, blockId } }] } });
+      return json({ pageId, blockId, ...attrs });
     },
   );
 

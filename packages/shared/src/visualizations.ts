@@ -1,4 +1,4 @@
-import type { CellValue, DatabaseProperty, DatabaseRow } from "./databases.js";
+import { OPTION_COLORS, type CellValue, type DatabaseProperty, type DatabaseRow } from "./databases.js";
 
 type VisualProperty = Pick<DatabaseProperty, "type" | "config">;
 type NumericKind = "number" | "count" | "percent" | "days";
@@ -71,6 +71,73 @@ export interface VisualGroupKey {
   label: string;
   color?: string;
   order?: number;
+  /** Natural position of a numeric group on its axis; `order`, then the label, otherwise. */
+  sortKey?: number | string;
+}
+
+/** Chart display settings, shared by the editor and the MCP/API contracts. */
+export const chartSorts = ["auto", "view", "axisAsc", "axisDesc", "valueAsc", "valueDesc"] as const;
+export type ChartSort = (typeof chartSorts)[number];
+export const chartValueLabels = ["auto", "horizontal", "vertical", "hover"] as const;
+export type ChartValueLabels = (typeof chartValueLabels)[number];
+/** Chart text size in pixels; null keeps the automatic size. */
+export const CHART_TEXT_MIN = 8;
+export const CHART_TEXT_MAX = 32;
+export const CHART_TEXT_AUTO = 11;
+export const chartHeights = ["compact", "normal", "tall"] as const;
+export type ChartHeight = (typeof chartHeights)[number];
+export const chartColors = ["auto", ...OPTION_COLORS] as const;
+export type ChartColor = (typeof chartColors)[number];
+export const CHART_TITLE_MAX = 200;
+export const chartDisplayDefaults = { chartTitle: "", sort: "auto" as ChartSort, valueLabels: "auto" as ChartValueLabels, valueAxis: true, fromZero: true, textSize: null as number | null, chartHeight: "normal" as ChartHeight, color: "auto" as ChartColor, grid: true };
+
+const NONE_GROUP = "group:";
+function compareAxis(a: VisualGroup, b: VisualGroup): number {
+  const natural = (g: VisualGroup) => g.sortKey ?? (g.order !== undefined && g.order < 1e9 ? g.order : g.label);
+  const x = natural(a);
+  const y = natural(b);
+  if (typeof x === "number" && typeof y === "number") return x - y;
+  if (typeof x !== typeof y) return typeof x === "number" ? -1 : 1;
+  return String(x).localeCompare(String(y), undefined, { numeric: true, sensitivity: "base" });
+}
+
+function sortGroups(list: VisualGroup[], sort: ChartSort): VisualGroup[] {
+  // "view": first appearance in the view's own row order.
+  if (sort === "view") return list;
+  if (sort === "valueAsc") return list.sort((a, b) => a.value - b.value);
+  if (sort === "valueDesc") return list.sort((a, b) => b.value - a.value);
+  if (sort === "axisAsc" || sort === "axisDesc") {
+    const sign = sort === "axisAsc" ? 1 : -1;
+    // The empty group stays last whatever the direction.
+    return list.sort((a, b) => (a.key === NONE_GROUP ? 1 : 0) - (b.key === NONE_GROUP ? 1 : 0) || sign * compareAxis(a, b));
+  }
+  const ordered = list.some(g => g.order !== undefined && g.order < 1e9);
+  return list.sort((a, b) => ordered ? (a.order ?? 1e8) - (b.order ?? 1e8) : b.value - a.value);
+}
+
+/** A value scale with a few round ticks. `fromZero` keeps zero in range; `integer` avoids fractional ticks for counts. */
+export function chartScale(values: readonly number[], fromZero: boolean, integer: boolean, count = 4): { min: number; max: number; ticks: number[] } {
+  let lo = Math.min(...values);
+  let hi = Math.max(...values);
+  if (fromZero) {
+    lo = Math.min(lo, 0);
+    hi = Math.max(hi, 0);
+  }
+  // With zero in range, a flat series is all zeros; otherwise widen around the single value.
+  if (lo === hi) {
+    const pad = Math.abs(lo) / 10 || 1;
+    lo = lo === 0 ? 0 : lo - pad;
+    hi += pad;
+  }
+  // The smallest round step that needs at most count + 1 intervals.
+  const exp = 10 ** Math.floor(Math.log10((hi - lo) / count));
+  const steps = [0.1, 1, 10].flatMap(e => [1, 2, 2.5, 5].map(m => Number((m * e * exp).toPrecision(6)))).filter(st => !integer || (Number.isInteger(st) && st >= 1));
+  const step = steps.find(st => Math.ceil(hi / st) - Math.floor(lo / st) <= count + 1) ?? Math.max(10 * exp, integer ? 1 : 0);
+  const min = Math.floor(lo / step) * step;
+  const max = Math.ceil(hi / step) * step;
+  const ticks: number[] = [];
+  for (let i = 0; min + i * step <= max + step / 1e6 && i <= 20; i++) ticks.push(Number((min + i * step).toPrecision(12)));
+  return { min, max: max > min ? max : min + step, ticks };
 }
 export interface VisualGroup extends VisualGroupKey { value: number }
 
@@ -81,6 +148,7 @@ export function aggregateVisualGroups(
   keysOf: (row: DatabaseRow) => VisualGroupKey[] | null,
   donut: boolean,
   otherLabel: string,
+  sort: ChartSort = "auto",
 ): VisualGroup[] | null {
   const map = new Map<string, VisualGroup>();
   for (const row of rows) {
@@ -107,8 +175,7 @@ export function aggregateVisualGroups(
     const total = list.reduce((sum, group) => sum + group.value, 0);
     if (list.some(group => group.value < 0) || !Number.isFinite(total) || total <= 0) return null;
   }
-  const ordered = list.some(g => g.order !== undefined && g.order < 1e9);
-  list.sort((a, b) => ordered ? (a.order ?? 1e8) - (b.order ?? 1e8) : b.value - a.value);
+  list = sortGroups(list, sort);
   const maxGroups = 12;
   if (list.length > maxGroups) {
     const rest = list.slice(maxGroups - 1);
