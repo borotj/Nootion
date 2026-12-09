@@ -255,7 +255,7 @@ export function GalleryView(props: MoreViewProps) {
       ))}
       {(rows.length > limit || (paging && rows.length > paging.step)) && (
         <div className="col-span-full">
-          <ShowMoreRows shown={limit} total={rows.length} onMore={more} paging={paging} />
+          <ShowMoreRows shown={Math.min(limit, rows.length)} total={rows.length} onMore={more} paging={paging} />
         </div>
       )}
       {editable && (

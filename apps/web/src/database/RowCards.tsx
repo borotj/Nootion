@@ -7,7 +7,7 @@ import { shownOnCard } from "./cardValues";
 import type { useDatabaseActions } from "./hooks";
 import { pageTitle } from "../lib/tree";
 import { pageIcon } from "../lib/icons";
-import { countGroupRows, limitGroups, ShowMoreRows, useShownRows } from "./progressive";
+import { countGroupRows, countLine, limitGroups, ShowMoreRows, useShownRows } from "./progressive";
 
 /**
  * Table view on phones: one card per row with its filled-in properties. A tap opens the row,
@@ -134,7 +134,7 @@ export function RowCards({
       {rows.length === 0 && !editable && <div className="px-1 py-2 text-neutral-400">{t("table.noRows")}</div>}
       {editable && !(groups && movable) && newButton()}
       <div className="px-1 pt-1 text-xs text-neutral-400">
-        {rows.length !== data.rows.length ? t("table.countOf", { count: rows.length, total: data.rows.length }) : t("table.count", { count: rows.length })}
+        {countLine(data, rows)}
       </div>
     </div>
   );

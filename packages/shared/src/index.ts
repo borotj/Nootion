@@ -9,6 +9,7 @@ export * from "./calculations.js";
 export * from "./visualizations.js";
 export * from "./formula.js";
 export * from "./views.js";
+export * from "./viewSlices.js";
 export * from "./subitems.js";
 export * from "./calendar.js";
 export * from "./drawing.js";

@@ -175,6 +175,9 @@ for (const k of ["A", "B", "C", "D"]) {
   const url = `/api/databases/${id}?page=${host.pageId}&block=view-${k}`;
   const r = await time(`GET vue liée ${k}`, url);
   await time(`GET vue liée ${k} inchangée (304 ?)`, url, { "if-none-match": r.headers.etag as string });
+  // As the app asks for it: the view's first rows only, when it can be sliced.
+  const slice = `${url}&view=&tz=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}`;
+  await time(`GET vue liée ${k}, tranche`, slice);
 }
 {
   // Does reading one linked view change what the others answer?

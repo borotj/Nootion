@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { CellValue, DatabaseData, DatabaseProperty, DatabaseRow, DatabaseSummary, PropertyConfig, PropertyType, RelatedRow, ViewConfig, ViewType, DatabaseViewInfo, ViewOwner } from "@nootion/shared";
 import { hasRelationIdentityFilters, initialDatabaseView, mergeViewConfig } from "@nootion/shared";
@@ -10,7 +10,29 @@ export const dbKey = (id: string) => ["database", id] as const;
 export const viewMutationKey = (id: string) => ["database-view", id] as const;
 /** A linked view's copy: the same database with that block's views (refreshed along with the database's key). */
 const linkedKey = (id: string, owner?: ViewOwner | null) => (owner ? (["database", id, owner.pageId, owner.blockId] as const) : dbKey(id));
-const linkedQuery = (owner?: ViewOwner | null) => (owner ? `?${new URLSearchParams({ page: owner.pageId, block: owner.blockId })}` : "");
+/**
+ * What each linked view asks for, by its block: the first rows of the view it is on (as many as `shown`, else its row
+ * limit), or every row (`all`). The server answers with every row when the view cannot be sliced (see canSliceView).
+ */
+const sliceRequests = new Map<string, { view: string | null; shown?: number; all?: boolean }>();
+const blockOf = (id: string, owner: ViewOwner) => `${id}|${owner.pageId}|${owner.blockId}`;
+const sliceRequestOf = (id: string, owner: ViewOwner) => {
+  let request = sliceRequests.get(blockOf(id, owner));
+  if (!request) sliceRequests.set(blockOf(id, owner), (request = { view: pickedView(id, owner.blockId) }));
+  return request;
+};
+const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+const linkedQuery = (id: string, owner?: ViewOwner | null) => {
+  if (!owner) return "";
+  const query = new URLSearchParams({ page: owner.pageId, block: owner.blockId });
+  const request = sliceRequestOf(id, owner);
+  if (!request.all) {
+    query.set("view", request.view ?? "");
+    if (request.shown) query.set("shown", String(request.shown));
+    query.set("tz", timeZone());
+  }
+  return `?${query}`;
+};
 
 interface RowResponse {
   row: DatabaseRow;
@@ -56,7 +78,7 @@ export function useDatabase(id: string, owner?: ViewOwner | null) {
     queryFn: async ({ signal }) => {
       const current = qc.getQueryData<DatabaseSnapshot>(key);
       try {
-        return await readDatabaseSnapshot(`/databases/${id}${linkedQuery(owner)}`, current, qc.getQueryState(key)?.isInvalidated === true);
+        return await readDatabaseSnapshot(`/databases/${id}${linkedQuery(id, owner)}`, current, qc.getQueryState(key)?.isInvalidated === true);
       } catch (error) {
         // A failed refresh must remove preview authority immediately, even during native query retries.
         if (!signal.aborted && current?.galleryPreviews) qc.setQueryData<DatabaseSnapshot>(key, old => old === current ? { ...old, galleryPreviews: undefined } : old);
@@ -253,17 +275,18 @@ export function useDatabaseActions(id: string, owner?: ViewOwner | null) {
 }
 
 const VIEW_KEY = "nootion-view-";
+const pickedView = (databaseId: string, linkId?: string) => {
+  try {
+    return localStorage.getItem(VIEW_KEY + databaseId + (linkId ? `-${linkId}` : ""));
+  } catch {
+    return null;
+  }
+};
 
 /** The view shown for a database, remembered per browser. */
 export function useActiveView(databaseId: string, views: DatabaseViewInfo[], linkId?: string) {
   const storageKey = VIEW_KEY + databaseId + (linkId ? `-${linkId}` : "");
-  const [picked, setPicked] = useState<string | null>(() => {
-    try {
-      return localStorage.getItem(storageKey);
-    } catch {
-      return null;
-    }
-  });
+  const [picked, setPicked] = useState<string | null>(() => pickedView(databaseId, linkId));
   const view = initialDatabaseView(views, picked);
   const select = (viewId: string) => {
     setPicked(viewId);
@@ -274,4 +297,41 @@ export function useActiveView(databaseId: string, views: DatabaseViewInfo[], lin
     }
   };
   return [view, select] as const;
+}
+
+/** Most rows a slice holds (as the server allows); past that, every row is asked for. */
+const MAX_SLICE = 500;
+
+/**
+ * The slice of a linked view's rows the server sent for `view`, if any, and how to ask for another one: `request(n)`
+ * for its first n rows (Infinity: every row). Asking again refreshes the view; its rows stay until the answer comes.
+ */
+export function useViewSlice(data: DatabaseData, view: DatabaseViewInfo | undefined) {
+  const qc = useQueryClient();
+  const owner = data.linked;
+  const slice = data.slice && data.slice.viewId === view?.id ? data.slice : undefined;
+  const stale = !!data.slice && !slice;
+  const ask = (change: { view?: string; shown?: number; all?: boolean }, now: boolean) => {
+    if (!owner) return;
+    const request = sliceRequestOf(data.id, owner);
+    const next = { ...request, ...change };
+    const same = next.view === request.view && next.shown === request.shown && !!next.all === !!request.all;
+    if (!same) sliceRequests.set(blockOf(data.id, owner), next);
+    if (now && (!same || stale)) void qc.refetchQueries({ queryKey: linkedKey(data.id, owner), exact: true });
+  };
+  // Another view: its own rows, right away if those shown are a slice of the previous one (else at the next refresh).
+  useEffect(() => {
+    if (view) ask({ view: view.id, shown: undefined, all: false }, stale);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [owner?.pageId, owner?.blockId, view?.id, stale]);
+  return {
+    slice,
+    /** The answer is a slice of another view: wait for the rows of this one. */
+    waiting: stale,
+    /** Every row was asked for ("Show all"): fewer can be asked for again. */
+    whole: !slice && !!owner && !!sliceRequestOf(data.id, owner).all,
+    request: (shown: number) => {
+      if (slice ? shown !== slice.shown : owner && sliceRequestOf(data.id, owner).all && shown <= MAX_SLICE) ask(shown > MAX_SLICE ? { all: true } : { shown, all: false }, true);
+    },
+  };
 }

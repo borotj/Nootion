@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { t } from "@nootion/shared";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { t, type DatabaseData, type DatabaseRow } from "@nootion/shared";
 import { usePrinting } from "../lib/print";
 
 /**
@@ -10,6 +10,12 @@ export const ROWS_BATCH = 100;
 
 /** A view's own row limit: pages of `step` rows, shown with a counter, "Show all" and "Collapse". */
 export type RowPaging = { step: number; all: () => void; collapse: () => void } | null;
+
+/**
+ * Rows the server sent only the first of (see useViewSlice): how many the view shows in all, and how to ask for the
+ * first n (Infinity: all of them).
+ */
+export const RowSliceContext = createContext<{ total: number; request: (shown: number) => void } | null>(null);
 
 /**
  * How many rows a view shows; back to one batch when `reset` changes (another view, other filters).
@@ -25,11 +31,15 @@ export function useShownRows(reset: unknown, batch = ROWS_BATCH, rowLimit: numbe
     current = { key, limit: step };
     setState(current);
   }
-  const more = () => setState((s) => ({ ...s, limit: s.limit + step }));
+  // When the server sent only the first rows, a click asks for those it now has to show.
+  const remote = useContext(RowSliceContext);
+  const show = (limit: number) => {
+    setState((s) => ({ ...s, limit }));
+    if (remote && rowLimit) remote.request(limit);
+  };
+  const more = () => show(current.limit + step);
   const printing = usePrinting();
-  const paging: RowPaging = rowLimit
-    ? { step: rowLimit, all: () => setState((s) => ({ ...s, limit: Infinity })), collapse: () => setState((s) => ({ ...s, limit: rowLimit })) }
-    : null;
+  const paging: RowPaging = rowLimit ? { step: rowLimit, all: () => show(Infinity), collapse: () => show(rowLimit) } : null;
   // On paper there is no scrolling down for the next batch: every row is printed, unless the view limits its rows.
   return { limit: printing && !rowLimit ? Infinity : current.limit, more, paging };
 }
@@ -66,6 +76,8 @@ export const countGroupRows = <G extends { rows: unknown[] }>(groups: G[], isOpe
  */
 export function ShowMoreRows({ shown, total, onMore, className = "", paging = null }: { shown: number; total: number; onMore: () => void; className?: string; paging?: RowPaging }) {
   const ref = useRef<HTMLButtonElement>(null);
+  const remote = useContext(RowSliceContext);
+  if (paging && remote) total = remote.total;
   const visible = Math.min(shown, total);
   const left = total - visible;
   const onMoreRef = useRef(onMore);
@@ -120,4 +132,11 @@ export function ShowMoreRows({ shown, total, onMore, className = "", paging = nu
       {t("view.showMore", { count: left })}
     </button>
   );
+}
+
+/** "12 rows", or "12 of 340" when the view's filters leave some out (counted by the server for a slice). */
+export function countLine(data: DatabaseData, rows: DatabaseRow[]) {
+  const count = data.slice?.total ?? rows.length;
+  const total = data.slice?.rowCount ?? data.rows.length;
+  return count !== total ? t("table.countOf", { count, total }) : t("table.count", { count });
 }

@@ -45,7 +45,7 @@ import { PropertyIcon } from "./icons";
 import { Popover } from "./Popover";
 import { newOption } from "./OptionPicker";
 import { formatCalc, numberFormatOf, typeLabel } from "./format";
-import { useActiveView, useDatabase, useDatabaseActions, useDatabaseList } from "./hooks";
+import { useActiveView, useDatabase, useDatabaseActions, useDatabaseList, useViewSlice } from "./hooks";
 import { ViewBar } from "./ViewBar";
 import { BoardView } from "./BoardView";
 import { RowCards } from "./RowCards";
@@ -62,7 +62,7 @@ import { usePluginPropertyTypes } from "../plugins/registry";
 import { pageIcon } from "../lib/icons";
 import { RowMenu } from "./RowMenu";
 import type { MenuAnchor } from "../components/PageMenu";
-import { countGroupRows, limitGroups, ROWS_BATCH, ShowMoreRows, useShownRows } from "./progressive";
+import { countGroupRows, countLine, limitGroups, RowSliceContext, ROWS_BATCH, ShowMoreRows, useShownRows } from "./progressive";
 import { useFoldedRows } from "./subItems";
 
 const DEFAULT_WIDTH = 180;
@@ -100,12 +100,18 @@ export function DatabaseViews(props: ViewProps) {
   const me = useSession().user?.id ?? null;
   const ctx: ViewContext = useMemo(() => ({ ...data, me }), [data, me]);
   const online = useOnline();
-  const rows = useMemo(() => !online && hasRelationIdentityFilters(view?.config)
-    ? null : applyViewOrUnavailable(ctx, view?.config ?? {}), [ctx, view?.config, online]);
+  // A linked view may get only its first rows from the server, already filtered and sorted (see useViewSlice).
+  const { slice, waiting, whole, request } = useViewSlice(data, view);
+  const rows = useMemo(() => slice ? data.rows : !online && hasRelationIdentityFilters(view?.config)
+    ? null : applyViewOrUnavailable(ctx, view?.config ?? {}), [slice, data.rows, ctx, view?.config, online]);
+  const requestRef = useRef(request);
+  requestRef.current = request;
+  const total = slice?.total ?? (whole ? rows?.length : undefined);
+  const remote = useMemo(() => (total !== undefined ? { total, request: (n: number) => requestRef.current(n) } : null), [total]);
   const valid = (f: ViewFilter) => !isRelationIdentityOperator(f.operator) ||
     (isRelationIdentityValue(f.value) && data.relationIdentityTargets?.[f.propertyId]?.includes(f.value));
   const removable = allViewFilters(view?.config ?? {}).some(f => !valid(f));
-  return (
+  const content = (
     <div>
       {view && <ViewBar data={data} view={view} onSelect={select} actions={actions} editable={viewsEditable} rowsEditable={editable} />}
       {(view?.importState === "degraded" || view?.importState === "locally_modified") && (
@@ -113,7 +119,9 @@ export function DatabaseViews(props: ViewProps) {
           {t(view.importState === "degraded" ? "view.importDegraded" : "view.importLocallyModified")}
         </div>
       )}
-      {rows === null ? (
+      {waiting ? (
+        <SkeletonLines count={5} className="py-4" />
+      ) : rows === null ? (
         <div role="alert" data-relation-filter-unavailable className="py-4 text-sm text-neutral-500">
           {t("filter.identityUnavailable")}
           {view && viewsEditable && online && removable && (
@@ -148,6 +156,8 @@ export function DatabaseViews(props: ViewProps) {
       )}
     </div>
   );
+  // Always the same tree, so that the rows shown are kept when the answer stops being a slice ("Show all").
+  return <RowSliceContext.Provider value={remote}>{content}</RowSliceContext.Provider>;
 }
 
 /** Orders the properties by the view settings; properties missing from the view come last. */
@@ -478,7 +488,8 @@ export function TableView({
               <div className={gutter} />
               {visible.map((c) => {
                 const fn = view?.config.calculations?.[c.prop.id];
-                const result = fn ? calcColumn(data, c.prop, fn, calcRows) : null;
+                // The view's totals over all its rows, when the server sent only the first ones.
+                const result = !fn ? null : data.slice && !groups ? (data.slice.calcs[c.prop.id] ?? null) : calcColumn(data, c.prop, fn, calcRows);
                 return (
                   <button
                     key={c.prop.id}
@@ -661,7 +672,7 @@ export function TableView({
         </button>
       )}
       <div className="px-2 pt-1 text-xs text-neutral-400">
-        {rows.length !== data.rows.length ? t("table.countOf", { count: rows.length, total: data.rows.length }) : t("table.count", { count: rows.length })}
+        {countLine(data, rows)}
       </div>
 
       {rowMenu && actions && menuRows(rowMenu.rowId).length > 0 && (

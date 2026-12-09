@@ -1,4 +1,5 @@
 import { describeImportedViews } from "../notion/view-diagnostics.js";
+import { parseSliceRequest, sliceLinkedView } from "../view-slice.js";
 import { createHash, createHmac, randomUUID } from "node:crypto";
 import type { FastifyPluginAsync, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -342,7 +343,8 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
   });
 
   // `page` and `block`: shown in a linked view, with that block's own views.
-  app.get<{ Params: { id: string }; Querystring: { page?: string; block?: string; importDiagnostics?: string } }>("/:id", async (req, reply) => {
+  // With `view` and `shown` too (and the reader's `tz`): only the first rows of that linked view, if it can be sliced.
+  app.get<{ Params: { id: string }; Querystring: { page?: string; block?: string; importDiagnostics?: string; view?: string; shown?: string; tz?: string } }>("/:id", async (req, reply) => {
     const user = requireUser(req);
     const { page, role } = requireDatabase(db, user.id, req.params.id, "viewer");
     const canRead = canReadAs(db, user.id);
@@ -354,7 +356,8 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
     }
     // The app asks again every few seconds: answered "not modified" in a few queries while nothing changed.
     let version = databaseVersion(db, page, role, canRead);
-    if (linked) version = `${version.slice(0, -1)}:${createHash("sha1").update(JSON.stringify(linked)).digest("base64url").slice(0, 10)}"`;
+    const slice = linked ? parseSliceRequest(req.query) : null;
+    if (linked) version = `${version.slice(0, -1)}:${createHash("sha1").update(JSON.stringify([linked, slice])).digest("base64url").slice(0, 10)}"`;
     reply.header("etag", version).header("cache-control", "private, no-cache");
     // Identity evidence is permission-sensitive. Do not serve a cached 304 on this path,
     // including the initial linked clone of an ordinary view.
@@ -367,7 +370,8 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
     const imported = currentViews.some(v => v.importState !== undefined) || (!!linked && !currentViews.length && listViews(db, page.id).some(v => v.importState !== undefined));
     if (!identity && !fileMode && !imported && req.query.importDiagnostics !== "1" && req.headers["if-none-match"] === version) return reply.code(304).send();
     if (identity || fileMode || imported || req.query.importDiagnostics === "1") reply.header("cache-control", "private, no-store");
-    const database = loadDatabase(db, page, role, canRead, linked);
+    let database = loadDatabase(db, page, role, canRead, linked);
+    if (slice && !fileMode) database = sliceLinkedView(database, slice, user.id);
     if (!linked && req.query.importDiagnostics === "1" && atLeast(role, "editor")) {
       database.views = describeImportedViews(db, page.id, database.views, database.properties);
     }
