@@ -53,6 +53,36 @@ describe("native conditional response provenance", () => {
   });
 });
 
+describe("database refresh after a change", () => {
+  it("keeps asking with the server's version once React Query has merged a changed answer", async () => {
+    const { replaceEqualDeep } = await import("@tanstack/react-query");
+    const { readDatabaseSnapshot } = await import("../src/database/hooks");
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    const response = (rows: string[], etag: string) => new Response(JSON.stringify({ database: { id: "a", rows } }), {
+      headers: { "content-type": "application/json", etag },
+    });
+    try {
+      fetch.mockResolvedValueOnce(response(["one"], "v1"));
+      let current = await readDatabaseSnapshot("/databases/a", undefined);
+      // The answer changes: the cache keeps a merged copy, not the object that was read.
+      fetch.mockResolvedValueOnce(response(["one", "two"], "v2"));
+      const read = await readDatabaseSnapshot("/databases/a", current);
+      expect(fetch.mock.lastCall?.[1].headers["if-none-match"]).toBe("v1");
+      current = replaceEqualDeep(current, read);
+      expect(current).not.toBe(read);
+      fetch.mockResolvedValueOnce(new Response(null, { status: 304 }));
+      const again = await readDatabaseSnapshot("/databases/a", current);
+      expect(fetch.mock.lastCall?.[1].headers["if-none-match"]).toBe("v2");
+      expect(again).toBe(current);
+      // A copy changed here is always asked for in full.
+      fetch.mockResolvedValueOnce(response(["one", "two"], "v3"));
+      await readDatabaseSnapshot("/databases/a", { ...current, nativeSnapshotGeneration: null } as typeof current);
+      expect(fetch.mock.lastCall?.[1].headers["if-none-match"]).toBeUndefined();
+    } finally { vi.unstubAllGlobals(); }
+  });
+});
+
 describe("calculated snapshot reconnect lifecycle", () => {
   it("requires each database to be natively revalidated after observed disconnects", async () => {
     // Import with browser events installed before the transport is initialized.

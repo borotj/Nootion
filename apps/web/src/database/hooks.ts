@@ -19,22 +19,19 @@ interface RowResponse {
   people: Record<string, string>;
 }
 
-/**
- * Server version of each database answer, by the answer itself: a copy changed here (a cell being edited) is not in
- * the map, so it is always asked again in full.
- */
-const versions = new WeakMap<DatabaseData, string>();
-
 // Browser-cache metadata, not a stored property or server response field. Keep it with
 // the particular snapshot through React Query structural sharing, not global reachability.
-type DatabaseSnapshot = DatabaseData & { nativeSnapshotGeneration?: number | null; nativeGalleryRefresh?: number };
+// nativeVersion: the server's version of this answer, sent back to be told "not modified". It is a field of the
+// snapshot so that the merged copy React Query keeps of a changed answer still has it. A copy changed here (a cell
+// being edited) has no generation, so it is always asked again in full.
+type DatabaseSnapshot = DatabaseData & { nativeSnapshotGeneration?: number | null; nativeGalleryRefresh?: number; nativeVersion?: string };
 export const galleryRefreshOf = (data: DatabaseData) => (data as DatabaseSnapshot).nativeGalleryRefresh ?? 0;
 export const isNativeDatabaseSnapshot = (data: DatabaseData | undefined, generation = getConnectivityGeneration()) =>
   (data as DatabaseSnapshot | undefined)?.nativeSnapshotGeneration === generation;
 
 /** Read this database through its native query path; a valid 304 can renew a trusted prior snapshot. */
 export async function readDatabaseSnapshot(path: string, current: DatabaseSnapshot | undefined, refreshOriginals = false): Promise<DatabaseSnapshot> {
-  const etag = current?.nativeSnapshotGeneration != null && !current.galleryPreviews ? versions.get(current) : undefined;
+  const etag = current?.nativeSnapshotGeneration != null && !current.galleryPreviews ? current.nativeVersion : undefined;
   const res = await apiIfChanged<{ database: DatabaseData }>(path, etag);
   // Only this database's own native response in the current generation can confirm it.
   // Never send a conditional validator for an offline or locally patched snapshot.
@@ -44,7 +41,8 @@ export async function readDatabaseSnapshot(path: string, current: DatabaseSnapsh
   // File previews must be confirmed by a full fresh 200, never by an offline/conditional answer.
   if (!res.data || nativeSnapshotGeneration === null) delete snapshot.galleryPreviews;
   if (snapshot.galleryPreviews) snapshot.nativeGalleryRefresh = (current?.nativeGalleryRefresh ?? 0) + Number(refreshOriginals);
-  if (nativeSnapshotGeneration !== null && res.etag) versions.set(snapshot, res.etag);
+  if (nativeSnapshotGeneration !== null && res.etag) snapshot.nativeVersion = res.etag;
+  else delete snapshot.nativeVersion;
   return snapshot;
 }
 
