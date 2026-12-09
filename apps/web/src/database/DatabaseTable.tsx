@@ -37,6 +37,7 @@ import {
   type ViewOwner,
   allViewFilters,
   pruneFilterGroup,
+  rowLimitOf,
 } from "@nootion/shared";
 import { Cell } from "./Cell";
 import { PropertyMenu } from "./PropertyMenu";
@@ -61,7 +62,7 @@ import { usePluginPropertyTypes } from "../plugins/registry";
 import { pageIcon } from "../lib/icons";
 import { RowMenu } from "./RowMenu";
 import type { MenuAnchor } from "../components/PageMenu";
-import { countGroupRows, limitGroups, ShowMoreRows, useShownRows } from "./progressive";
+import { countGroupRows, limitGroups, ROWS_BATCH, ShowMoreRows, useShownRows } from "./progressive";
 import { useFoldedRows } from "./subItems";
 
 const DEFAULT_WIDTH = 180;
@@ -182,7 +183,7 @@ export function TableView({
   const groups = useMemo(() => (groupProp ? groupRows(groupProp, rows, ctx).filter((g) => g.rows.length) : null), [groupProp, rows, ctx]);
   const collapsed = new Set(view?.config.collapsedGroups ?? []);
   // Thousands of rows: only the first ones are put on the page, the next ones come while scrolling.
-  const { limit, more } = useShownRows(`${data.id}|${view?.id}|${groupProp?.id}`);
+  const { limit, more, paging } = useShownRows(`${data.id}|${view?.id}|${groupProp?.id}`, ROWS_BATCH, rowLimitOf(view));
   const toggleGroup = (key: string) => {
     if (!view || !actions || !structure) return;
     const next = collapsed.has(key) ? [...collapsed].filter((k) => k !== key) : [...collapsed, key];
@@ -600,7 +601,8 @@ export function TableView({
           </div>
 
           {groups ? (
-            limitGroups(groups, limit, (g) => !collapsed.has(g.key)).map(({ group: g, rows: shownRows }) => {
+            <>
+            {limitGroups(groups, limit, (g) => !collapsed.has(g.key)).map(({ group: g, rows: shownRows }) => {
               const open = !collapsed.has(g.key);
               const cut = shownRows.length < g.rows.length;
               return (
@@ -619,7 +621,7 @@ export function TableView({
                     </button>
                   </div>
                   {open && shownRows.map((r) => renderRow(r))}
-                  {open && cut && <ShowMoreRows shown={limit} total={countGroupRows(groups, (x) => !collapsed.has(x.key))} onMore={more} className="sticky left-0" />}
+                  {open && cut && !paging && <ShowMoreRows shown={limit} total={countGroupRows(groups, (x) => !collapsed.has(x.key))} onMore={more} className="sticky left-0" />}
                   {open && !cut && editable && canMoveBetweenGroups(groupProp!.type) && (
                     <button
                       data-print-hide
@@ -632,13 +634,15 @@ export function TableView({
                   {open && !cut && renderCalcs(g.rows)}
                 </Fragment>
               );
-            })
+            })}
+            {paging && <ShowMoreRows shown={limit} total={countGroupRows(groups, (x) => !collapsed.has(x.key))} onMore={more} paging={paging} className="sticky left-0" />}
+            </>
           ) : (
             <>
               {tree
                 ? (tree.length > limit ? tree.slice(0, limit) : tree).map((n) => renderRow(n.row, n))
                 : (rows.length > limit ? rows.slice(0, limit) : rows).map((r) => renderRow(r))}
-              <ShowMoreRows shown={Math.min(limit, (tree ?? rows).length)} total={(tree ?? rows).length} onMore={more} className="sticky left-0" />
+              <ShowMoreRows shown={Math.min(limit, (tree ?? rows).length)} total={(tree ?? rows).length} onMore={more} paging={paging} className="sticky left-0" />
               {renderCalcs(rows)}
             </>
           )}

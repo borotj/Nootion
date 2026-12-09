@@ -3,6 +3,7 @@ import { useMemo } from "react";
 import { FileText, Plus } from "lucide-react";
 import {
   bodyPreviewOf,
+  rowLimitOf,
   initialValues,
   t,
   type DatabaseData,
@@ -20,7 +21,7 @@ import { FileGalleryPreview, createPreviewQueue } from "./FileGalleryPreview";
 import { CoverFill } from "../components/PageCover";
 import { pageTitle } from "../lib/tree";
 import { pageIcon } from "../lib/icons";
-import { ShowMoreRows, useShownRows } from "./progressive";
+import { ROWS_BATCH, ShowMoreRows, useShownRows } from "./progressive";
 import { RowBody, hasBody, useRowBodies } from "./RowBodies";
 
 export interface MoreViewProps {
@@ -109,7 +110,7 @@ function LineView(props: MoreViewProps) {
   const { rows, editable, rowHref } = props;
   const navigate = useNavigate();
   const add = useAddRow(props);
-  const { limit, more } = useShownRows(`${props.data.id}|${props.view.id}`);
+  const { limit, more, paging } = useShownRows(`${props.data.id}|${props.view.id}`, ROWS_BATCH, rowLimitOf(props.view));
   const shown = rows.slice(0, limit);
   const excerpt = bodyPreviewOf(props.view) === "excerpt";
   const body = useRowBodies(props.data.id, props.view, shown, excerpt && !props.fileUrl);
@@ -133,7 +134,7 @@ function LineView(props: MoreViewProps) {
           </li>
         ))}
       </ul>
-      <ShowMoreRows shown={Math.min(limit, rows.length)} total={rows.length} onMore={more} />
+      <ShowMoreRows shown={Math.min(limit, rows.length)} total={rows.length} onMore={more} paging={paging} />
       {!rows.length && <p className="px-2 py-3 text-neutral-400">{t("view.noRows")}</p>}
       {editable && (
         <button onClick={() => add()} className={`${newButton} mt-1`}>
@@ -153,7 +154,7 @@ function ReadingView(props: MoreViewProps) {
   const { rows, editable, rowHref } = props;
   const add = useAddRow(props);
   // Bodies are long: a few rows at a time, the next ones as the reader scrolls down.
-  const { limit, more } = useShownRows(`${props.data.id}|${props.view.id}|full`, 5);
+  const { limit, more, paging } = useShownRows(`${props.data.id}|${props.view.id}|full`, 5, rowLimitOf(props.view));
   const shown = rows.slice(0, limit);
   const body = useRowBodies(props.data.id, props.view, shown, !props.fileUrl);
   return (
@@ -171,7 +172,7 @@ function ReadingView(props: MoreViewProps) {
           <RowBody rowId={row.id} body={body(row.id)} />
         </article>
       ))}
-      <ShowMoreRows shown={Math.min(limit, rows.length)} total={rows.length} onMore={more} />
+      <ShowMoreRows shown={Math.min(limit, rows.length)} total={rows.length} onMore={more} paging={paging} />
       {!rows.length && <p className="px-2 py-3 text-neutral-400">{t("view.noRows")}</p>}
       {editable && (
         <button onClick={() => add()} className={`${newButton} mt-1`}>
@@ -200,7 +201,7 @@ export function GalleryView(props: MoreViewProps) {
   const proofs = !fileUrl && props.actions && online && !session.loading && manifest?.accountId === session.user?.id &&
     isNativeDatabaseSnapshot(props.data, generation) ? manifest?.views[view.id] : undefined;
   const size = view.config.cardSize ?? "medium";
-  const { limit, more } = useShownRows(`${props.data.id}|${view.id}`, 60);
+  const { limit, more, paging } = useShownRows(`${props.data.id}|${view.id}`, 60, rowLimitOf(view));
   const excerpt = bodyPreviewOf(view) === "excerpt";
   // Like Notion's "page content" preview: rows without an image show the start of their body.
   const body = useRowBodies(props.data.id, view, rows.slice(0, limit).filter((r) => !r.cover), preview && excerpt && !explicitFile && !fileUrl);
@@ -252,9 +253,9 @@ export function GalleryView(props: MoreViewProps) {
           </div>
         </article>
       ))}
-      {rows.length > limit && (
+      {(rows.length > limit || (paging && rows.length > paging.step)) && (
         <div className="col-span-full">
-          <ShowMoreRows shown={limit} total={rows.length} onMore={more} />
+          <ShowMoreRows shown={limit} total={rows.length} onMore={more} paging={paging} />
         </div>
       )}
       {editable && (

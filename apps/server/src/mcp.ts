@@ -4,7 +4,7 @@ import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
-import { allViewFilters, COVER_GRADIENTS, hostRelationProperty, visualNumericProperty, visualGroupProperty, OPTION_COLORS, SEARCH_KINDS, VIEW_TYPES, isRelationIdentityOperator, isRelationIdentityValue, propertyConfigSchema, type DatabaseRow, type DatabaseViewInfo, uniqueIdText, type PropertyConfig, type PropertyType, type CellValue, type DatabaseProperty, type RelatedRow, type WorkspaceSummary } from "@nootion/shared";
+import { allViewFilters, COVER_GRADIENTS, hostRelationProperty, visualNumericProperty, visualGroupProperty, OPTION_COLORS, SEARCH_KINDS, VIEW_TYPES, ROW_LIMIT_VIEWS, isRelationIdentityOperator, isRelationIdentityValue, propertyConfigSchema, type DatabaseRow, type DatabaseViewInfo, uniqueIdText, type PropertyConfig, type PropertyType, type CellValue, type DatabaseProperty, type RelatedRow, type WorkspaceSummary } from "@nootion/shared";
 import { findTokenUser, type TokenScope } from "./api-tokens.js";
 import { englishErrorsHeader } from "./i18n.js";
 import type { FilePropertyReadback } from "./databases.js";
@@ -691,15 +691,28 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     "create_database_view",
     {
       title: "Create database view",
-      description: "Creates an ordinary database view. Configure it afterwards with update_database_view; read before retrying.",
-      inputSchema: { databaseId: id("database"), name: z.string().trim().min(1).max(100), type: z.enum(VIEW_TYPES).default("table") },
+      description: "Creates an ordinary database view, optionally with the settings update_database_view takes (applied right after creation); read before retrying.",
+      inputSchema: { databaseId: id("database"), name: z.string().trim().min(1).max(100), type: z.enum(VIEW_TYPES).default("table"), config: viewSettings.optional() },
       annotations: write,
     },
-    async ({ databaseId, name, type }) => {
+    async ({ databaseId, name, type, config }) => {
       const database = await readSchema(call, databaseId);
       if (database.views.some(v => v.name.toLowerCase() === name.toLowerCase())) throw new ApiError("A view with this name already exists.");
+      if (config) {
+        validateViewSettings(database, config);
+        if (config.rowLimit != null && !ROW_LIMIT_VIEWS.includes(type)) throw new ApiError("Row limits need a table, list, gallery, board or timeline view.");
+      }
       const { view } = await call<{ view: DatabaseViewInfo }>("POST", "/databases/" + encodeURIComponent(databaseId) + "/views", { name, type });
-      return json(view);
+      if (!config || !Object.keys(config).length) return json(view);
+      const path = "/databases/" + encodeURIComponent(databaseId) + "/views/" + encodeURIComponent(view.id);
+      try {
+        await call("PATCH", path, { configPatch: config });
+      } catch (err) {
+        // A view without the settings asked for is not left behind.
+        await call("DELETE", path).catch(() => undefined);
+        throw err;
+      }
+      return json((await readSchema(call, databaseId)).views.find(v => v.id === view.id));
     },
   );
 

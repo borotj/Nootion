@@ -27,6 +27,9 @@ import {
 import {
   t,
   BODY_PREVIEW_VIEWS,
+  ROW_LIMIT_PRESETS,
+  ROW_LIMIT_VIEWS,
+  rowLimitOf,
   bodyPreviewOf,
   type BodyPreviewMode,
   dependencyProps,
@@ -351,6 +354,18 @@ export function ViewBar({
                 <option value="none">{t("view.bodyNone")}</option>
                 {BODY_PREVIEW_VIEWS[view.type]!.map(mode => (
                   <option key={mode} value={mode}>{t(mode === "full" ? "view.bodyFull" : "view.bodyExcerpt")}</option>
+                ))}
+              </select>
+            </label>
+          )}
+          {ROW_LIMIT_VIEWS.includes(view.type) && (
+            <label className="block px-2 py-1.5 text-xs text-neutral-500">
+              {t("view.rowLimit")}
+              <select className="mt-1 block w-full rounded border border-neutral-200 bg-transparent p-1.5 text-sm dark:border-neutral-700"
+                value={rowLimitOf(view) ?? ""} onChange={e => save({ rowLimit: e.target.value ? Number(e.target.value) : null })}>
+                <option value="">{t("view.rowLimitAll")}</option>
+                {[...new Set([...ROW_LIMIT_PRESETS, ...(rowLimitOf(view) ? [rowLimitOf(view)!] : [])])].sort((a, b) => a - b).map(n => (
+                  <option key={n} value={n}>{n}</option>
                 ))}
               </select>
             </label>

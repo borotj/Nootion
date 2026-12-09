@@ -1,6 +1,6 @@
 import { useNavigate } from "react-router-dom";
 import { Plus } from "lucide-react";
-import { canMoveBetweenGroups, initialValues, t, type RowGroup, type DatabaseData, type DatabaseProperty, type DatabaseRow, type DatabaseViewInfo, type ViewColumn, type ViewContext } from "@nootion/shared";
+import { canMoveBetweenGroups, initialValues, rowLimitOf, t, type RowGroup, type DatabaseData, type DatabaseProperty, type DatabaseRow, type DatabaseViewInfo, type ViewColumn, type ViewContext } from "@nootion/shared";
 import { Cell } from "./Cell";
 import { OptionChip } from "./OptionPicker";
 import { shownOnCard } from "./cardValues";
@@ -40,7 +40,7 @@ export function RowCards({
 }) {
   const navigate = useNavigate();
   // Cards come a batch at a time, so that a phone stays smooth with thousands of rows.
-  const { limit, more } = useShownRows(`${data.id}|${view?.id}|${groupProp?.id}`, 50);
+  const { limit, more, paging } = useShownRows(`${data.id}|${view?.id}|${groupProp?.id}`, 50, rowLimitOf(view));
   const shown = columns.filter((c) => c.prop.type !== "title" && c.prop.id !== groupProp?.id);
 
   async function addRow(group?: { prop: DatabaseProperty; key: string }) {
@@ -119,16 +119,16 @@ export function RowCards({
             </header>
             <div role="list" className="space-y-2">{shownRows.map(card)}</div>
             {shownRows.length < g.rows.length ? (
-              <ShowMoreRows shown={limit} total={countGroupRows(groups)} onMore={more} />
+              !paging && <ShowMoreRows shown={limit} total={countGroupRows(groups)} onMore={more} />
             ) : (
               editable && movable && newButton({ prop: groupProp, key: g.key })
             )}
           </section>
-        ))
+        )).concat(paging ? [<ShowMoreRows key="paging" shown={limit} total={countGroupRows(groups)} onMore={more} paging={paging} />] : [])
       ) : (
         <>
           <div role="list" className="space-y-2">{rows.slice(0, limit).map(card)}</div>
-          <ShowMoreRows shown={Math.min(limit, rows.length)} total={rows.length} onMore={more} />
+          <ShowMoreRows shown={Math.min(limit, rows.length)} total={rows.length} onMore={more} paging={paging} />
         </>
       )}
       {rows.length === 0 && !editable && <div className="px-1 py-2 text-neutral-400">{t("table.noRows")}</div>}
