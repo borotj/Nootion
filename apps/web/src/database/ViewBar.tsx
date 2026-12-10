@@ -349,8 +349,8 @@ export function ViewBar({
           {view.type === "gallery" && config.showPreview !== false && ([
             { label: "view.imageFit", value: config.imageFit ?? "auto", key: "imageFit",
               options: [["cover", "view.imageFitCover"], ["contain", "view.imageFitContain"], ["auto", "view.imageFitAuto"]] },
-            { label: "view.previewAspect", value: config.previewAspect ?? "landscape", key: "previewAspect",
-              options: [["landscape", "view.previewLandscape"], ["portrait", "view.previewPortrait"]] },
+            { label: "view.previewAspect", value: config.previewAspect ?? "auto", key: "previewAspect",
+              options: [["landscape", "view.previewLandscape"], ["portrait", "view.previewPortrait"], ["auto", "view.imageFitAuto"]] },
           ] as const).map(({ label, value, key, options }) => (
             <div key={key} className="px-2 py-1.5">
               <div className="mb-1 text-xs text-neutral-500">{t(label)}</div>

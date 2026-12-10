@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { galleryObjectFit } from "@nootion/shared";
+import { dominantPreviewAspect, galleryObjectFit } from "@nootion/shared";
 
 const portrait = { width: 600, height: 840 };
 const landscape = { width: 1600, height: 900 };
@@ -25,4 +25,12 @@ it("auto shows the whole image only when its orientation differs from the frame"
   expect(galleryObjectFit({ imageFit: "auto" }, square)).toBe("cover");
   expect(galleryObjectFit({ imageFit: "auto" }, null)).toBe("cover");
   expect(galleryObjectFit({ imageFit: "auto" }, { width: 0, height: 0 })).toBe("cover");
+});
+
+it("an auto frame takes the orientation most measured previews have", () => {
+  expect(dominantPreviewAspect([])).toBe("landscape");
+  expect(dominantPreviewAspect([portrait, portrait, landscape])).toBe("portrait");
+  expect(dominantPreviewAspect([portrait, landscape])).toBe("landscape");
+  expect(dominantPreviewAspect([portrait, square, landscape])).toBe("landscape");
+  expect(dominantPreviewAspect([portrait, { width: 0, height: 0 }])).toBe("portrait");
 });

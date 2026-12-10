@@ -431,7 +431,11 @@ export function CoverBanner({ cover, position, credit }: { cover: string; positi
 
 /** A cover filling its box: a gradient, or an image cropped at the chosen position. */
 /** `fit`: a gallery view's image settings; without it the image fills its box, as page covers do. */
-export function CoverFill({ cover, position, fit }: { cover: string; position: number; fit?: Pick<ViewConfig, "imageFit" | "previewAspect"> }) {
+export function CoverFill({ cover, position, fit, onSize }: {
+  cover: string; position: number; fit?: Pick<ViewConfig, "imageFit" | "previewAspect">;
+  /** The image's natural size once loaded, or null if it fails. */
+  onSize?: (size: { width: number; height: number } | null) => void;
+}) {
   const gradient = gradientOf(cover);
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);
   if (gradient) return <div className="h-full w-full" style={{ background: gradient }} />;
@@ -442,6 +446,11 @@ export function CoverFill({ cover, position, fit }: { cover: string; position: n
     <img src={cover} alt="" loading="lazy" data-object-fit={objectFit}
       className={`h-full w-full ${objectFit === "contain" ? "object-contain" : "object-cover"} ${waiting ? "invisible" : ""}`}
       style={{ objectPosition: objectFit === "contain" ? "center" : `center ${position}%` }}
-      onLoad={e => setSize({ width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight })} />
+      onLoad={e => {
+        const loaded = { width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight };
+        setSize(loaded);
+        onSize?.(loaded);
+      }}
+      onError={() => onSize?.(null)} />
   );
 }

@@ -33,7 +33,11 @@ export function createPreviewQueue(limit: number): PreviewQueue {
 const rasterTypes = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 
 /** A private preview is mounted only with matching native session/snapshot evidence. No persistent image cache. */
-export function FileGalleryPreview({ path, queue, fit }: { path: string; queue: PreviewQueue; fit?: Pick<ViewConfig, "imageFit" | "previewAspect"> }) {
+export function FileGalleryPreview({ path, queue, fit, onSize }: {
+  path: string; queue: PreviewQueue; fit?: Pick<ViewConfig, "imageFit" | "previewAspect">;
+  /** The image's natural size once decoded. */
+  onSize?: (size: { width: number; height: number }) => void;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
   const [url, setUrl] = useState<string | null>(null);
@@ -79,7 +83,12 @@ export function FileGalleryPreview({ path, queue, fit }: { path: string; queue: 
       {(!visible || !decoded) && <div data-file-preview-unavailable className="absolute inset-0 flex items-center justify-center text-neutral-300 dark:text-neutral-600"><FileText size={32} strokeWidth={1.5} /></div>}
       {visible && url && <img data-file-preview src={url} alt="" data-object-fit={objectFit}
         className={`h-full w-full ${objectFit === "contain" ? "object-contain" : "object-cover"} object-center ${decoded ? "" : "invisible"}`}
-        onLoad={e => { URL.revokeObjectURL(url); setDecoded({ width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight }); }}
+        onLoad={e => {
+          URL.revokeObjectURL(url);
+          const size = { width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight };
+          setDecoded(size);
+          onSize?.(size);
+        }}
         onError={() => { URL.revokeObjectURL(url); setDecoded(null); setUrl(null); }} />}
     </div>
   );

@@ -1225,6 +1225,7 @@ describe("MCP server", () => {
     await invoke("update_database_view", { databaseId: db.id, viewId: gallery.id, config: { cardSize: "small" } });
     await invoke("update_database_view", { databaseId: db.id, viewId: gallery.id, config: { imageFit: "auto", previewAspect: "portrait" } });
     expect((await call(client, "update_database_view", { databaseId: db.id, viewId: gallery.id, config: { imageFit: "stretch" } })).error).toBe(true);
+    expect((await call(client, "update_database_view", { databaseId: db.id, viewId: gallery.id, config: { previewAspect: "square" } })).error).toBe(true);
     const views = await invoke("list_database_views", { databaseId: db.id });
     expect(views.find((v: { id: string }) => v.id === table.id).config).toMatchObject({ filters: [{ propertyId: score, operator: "gt", value: 5 }] });
     expect(views.find((v: { id: string }) => v.id === gallery.id)).toMatchObject({ type: "gallery", config: { cardSize: "small", showPreview: true, previewPropertyId: image.id, imageFit: "auto", previewAspect: "portrait" } });

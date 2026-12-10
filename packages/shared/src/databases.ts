@@ -259,7 +259,10 @@ export interface ViewConfig {
    * "contain" shows the whole image, "auto" shows the whole image only when its orientation differs from the frame's.
    */
   imageFit?: GalleryImageFit;
-  /** Gallery: the preview frame's shape (default "landscape", 16:9); "portrait" is 5:7. */
+  /**
+   * Gallery: the preview frame's shape (default "auto"): "landscape" is 16:9, "portrait" 5:7, and "auto" takes the
+   * orientation most of the view's loaded previews have, the same for every card.
+   */
   previewAspect?: GalleryPreviewAspect;
   /**
    * List and gallery: show the body of each row, read live from the row page (never copied).
@@ -290,7 +293,7 @@ export function rowLimitOf(view: { type: ViewType; config: ViewConfig } | undefi
 
 export const GALLERY_IMAGE_FITS = ["cover", "contain", "auto"] as const;
 export type GalleryImageFit = (typeof GALLERY_IMAGE_FITS)[number];
-export const GALLERY_PREVIEW_ASPECTS = ["landscape", "portrait"] as const;
+export const GALLERY_PREVIEW_ASPECTS = ["landscape", "portrait", "auto"] as const;
 export type GalleryPreviewAspect = (typeof GALLERY_PREVIEW_ASPECTS)[number];
 
 /**
@@ -307,6 +310,13 @@ export function galleryObjectFit(
   if (!size || !(size.width > 0) || !(size.height > 0)) return "cover";
   const portraitFrame = (config.previewAspect ?? "landscape") === "portrait";
   return portraitFrame ? (size.width > size.height ? "contain" : "cover") : (size.height > size.width ? "contain" : "cover");
+}
+
+/** The frame an "auto" gallery takes: portrait when most measured previews are taller than wide, else landscape. */
+export function dominantPreviewAspect(sizes: readonly { width: number; height: number }[]): "landscape" | "portrait" {
+  const measured = sizes.filter(s => s.width > 0 && s.height > 0);
+  const portrait = measured.filter(s => s.height > s.width).length;
+  return portrait * 2 > measured.length ? "portrait" : "landscape";
 }
 
 export const BODY_PREVIEW_MODES = ["none", "excerpt", "full"] as const;
@@ -350,7 +360,7 @@ export const viewConfigSchema = z
     imageFit: z.enum(GALLERY_IMAGE_FITS).optional()
       .describe("Gallery: auto (default) shows the whole image only when it is oriented differently from the frame, otherwise fills it; cover always fills the frame and may crop; contain always shows the whole image."),
     previewAspect: z.enum(GALLERY_PREVIEW_ASPECTS).optional()
-      .describe("Gallery: shape of the preview frame, landscape (16:9, default) or portrait (5:7)."),
+      .describe("Gallery: shape of the preview frame: auto (default) takes the orientation most of the view's images have; landscape (16:9) or portrait (5:7) fix it."),
     bodyPreview: z.enum(BODY_PREVIEW_MODES).optional(),
     bodyPreviewBlocks: z.number().int().min(1).max(BODY_PREVIEW_MAX_BLOCKS).optional(),
     rowLimit: z.number().int().min(1).max(ROW_LIMIT_MAX).nullable().optional()

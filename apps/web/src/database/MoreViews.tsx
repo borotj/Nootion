@@ -1,8 +1,9 @@
 import { Link, useNavigate } from "react-router-dom";
-import { useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FileText, Plus } from "lucide-react";
 import {
   bodyPreviewOf,
+  dominantPreviewAspect,
   rowLimitOf,
   initialValues,
   t,
@@ -186,6 +187,49 @@ function ReadingView(props: MoreViewProps) {
 const card =
   "overflow-hidden rounded-lg bg-white shadow-[0_0_0_1px_rgba(15,15,15,0.08),0_2px_4px_rgba(15,15,15,0.06)] transition-colors dark:bg-neutral-800/80 dark:shadow-[0_0_0_1px_rgba(255,255,255,0.07),0_2px_4px_rgba(0,0,0,0.3)]";
 
+type ImageSize = { width: number; height: number };
+const FRAME_KEY = "nootion-gallery-frame-";
+const FRAME_SAMPLE = 3;
+const FRAME_WAIT_MS = 1000;
+
+/**
+ * The frame of an "auto" gallery: the orientation most of its first loaded previews have (FRAME_SAMPLE of them, or
+ * those loaded FRAME_WAIT_MS after the first one). Landscape until then, or the frame this view had last time on
+ * this device. Decided once per view and mount, the same for every card, so the grid changes shape at most once.
+ */
+/** The frame this view last took on this device (only its orientation is kept). */
+function storedFrame(viewId: string): "landscape" | "portrait" {
+  try { return localStorage.getItem(FRAME_KEY + viewId) === "portrait" ? "portrait" : "landscape"; } catch { return "landscape"; }
+}
+
+function useAutoFrame(viewId: string, enabled: boolean, expected: number) {
+  const [frame, setFrame] = useState(() => storedFrame(viewId));
+  const state = useRef({ viewId, sizes: new Map<string, ImageSize | null>(), decided: false, timer: 0 as ReturnType<typeof setTimeout> | 0 });
+  if (state.current.viewId !== viewId) {
+    clearTimeout(state.current.timer);
+    state.current = { viewId, sizes: new Map(), decided: false, timer: 0 };
+  }
+  useEffect(() => setFrame(storedFrame(viewId)), [viewId]);
+  useEffect(() => () => clearTimeout(state.current.timer), []);
+  const decide = useCallback(() => {
+    const current = state.current;
+    if (current.decided) return;
+    current.decided = true;
+    clearTimeout(current.timer);
+    const next = dominantPreviewAspect([...current.sizes.values()].filter((size): size is ImageSize => !!size));
+    try { localStorage.setItem(FRAME_KEY + current.viewId, next); } catch { /* private mode: decide again next time */ }
+    setFrame(next);
+  }, []);
+  const report = useCallback((rowId: string, size: ImageSize | null) => {
+    const current = state.current;
+    if (!enabled || current.decided) return;
+    current.sizes.set(rowId, size);
+    if (current.sizes.size >= Math.min(FRAME_SAMPLE, Math.max(1, expected))) decide();
+    else if (!current.timer) current.timer = setTimeout(decide, FRAME_WAIT_MS);
+  }, [enabled, expected, decide]);
+  return [frame, report] as const;
+}
+
 /** Cards in a grid, topped by the row's cover or first image, as in Notion. */
 export function GalleryView(props: MoreViewProps) {
   const { rows, editable, rowHref, view, fileUrl } = props;
@@ -210,18 +254,23 @@ export function GalleryView(props: MoreViewProps) {
     const m = /^\/api\/attachments\/(.+)$/.exec(cover);
     return m && fileUrl ? fileUrl(m[1]!) : cover;
   };
-  const coverBox = view.config.previewAspect === "portrait" ? "aspect-[5/7]" : "aspect-[16/9]";
-  const fit = { imageFit: view.config.imageFit, previewAspect: view.config.previewAspect };
+  const shown = rows.slice(0, limit);
+  const autoFrame = (view.config.previewAspect ?? "auto") === "auto";
+  const withImage = preview ? shown.filter(row => explicitFile ? !!proofs?.[row.id] : !!row.cover && !row.cover.startsWith("gradient:")).length : 0;
+  const [frame, reportSize] = useAutoFrame(view.id, autoFrame && withImage > 0, withImage);
+  const aspect = autoFrame ? frame : view.config.previewAspect!;
+  const coverBox = aspect === "portrait" ? "aspect-[5/7]" : "aspect-[16/9]";
+  const fit = { imageFit: view.config.imageFit, previewAspect: aspect };
   return (
     <div
       className="grid gap-3 text-sm"
       style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${CARD_WIDTH[size]}px), 1fr))` }}
       data-card-size={size}
-      data-preview-aspect={view.config.previewAspect ?? "landscape"}
+      data-preview-aspect={aspect}
     >
       {rows.slice(0, limit).map((row) => (
         <article
-          key={row.id}
+          key={`${view.id}:${row.id}`} // a new view measures its own images
           onClick={(e) => !(e.target as HTMLElement).closest("a") && navigate(rowHref(row))}
           aria-label={row.title || t("common.untitled")}
           className={`${card} flex cursor-pointer flex-col hover:bg-neutral-50 dark:hover:bg-neutral-700/60`}
@@ -232,10 +281,10 @@ export function GalleryView(props: MoreViewProps) {
                 proofs?.[row.id] && manifest ? (
                   <FileGalleryPreview key={JSON.stringify([manifest.sessionEpoch, generation, galleryRefreshOf(props.data), view.id, row.id, proofs[row.id]])}
                     path={`/api/databases/${encodeURIComponent(props.data.id)}/views/${encodeURIComponent(view.id)}/rows/${encodeURIComponent(row.id)}/preview?${new URLSearchParams({ revision: proofs[row.id]! })}`}
-                    queue={queue} fit={fit} />
+                    queue={queue} fit={fit} onSize={size => reportSize(row.id, size)} />
                 ) : <div data-file-preview-unavailable className="flex h-full items-center justify-center text-neutral-300 dark:text-neutral-600"><FileText size={32} strokeWidth={1.5} /></div>
               ) : row.cover ? (
-                <CoverFill cover={coverUrl(row.cover)} position={row.coverPosition} fit={fit} />
+                <CoverFill cover={coverUrl(row.cover)} position={row.coverPosition} fit={fit} onSize={size => reportSize(row.id, size)} />
               ) : excerpt && (body(row.id) === undefined || hasBody(body(row.id))) ? (
                 <RowBody rowId={row.id} body={body(row.id)} excerpt className="row-body-card h-full overflow-hidden px-3 pt-2.5 text-neutral-600 dark:text-neutral-400" />
               ) : (
