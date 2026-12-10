@@ -210,12 +210,14 @@ export function GalleryView(props: MoreViewProps) {
     const m = /^\/api\/attachments\/(.+)$/.exec(cover);
     return m && fileUrl ? fileUrl(m[1]!) : cover;
   };
-  const coverBox = "aspect-[16/9]";
+  const coverBox = view.config.previewAspect === "portrait" ? "aspect-[5/7]" : "aspect-[16/9]";
+  const fit = { imageFit: view.config.imageFit, previewAspect: view.config.previewAspect };
   return (
     <div
       className="grid gap-3 text-sm"
       style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${CARD_WIDTH[size]}px), 1fr))` }}
       data-card-size={size}
+      data-preview-aspect={view.config.previewAspect ?? "landscape"}
     >
       {rows.slice(0, limit).map((row) => (
         <article
@@ -230,10 +232,10 @@ export function GalleryView(props: MoreViewProps) {
                 proofs?.[row.id] && manifest ? (
                   <FileGalleryPreview key={JSON.stringify([manifest.sessionEpoch, generation, galleryRefreshOf(props.data), view.id, row.id, proofs[row.id]])}
                     path={`/api/databases/${encodeURIComponent(props.data.id)}/views/${encodeURIComponent(view.id)}/rows/${encodeURIComponent(row.id)}/preview?${new URLSearchParams({ revision: proofs[row.id]! })}`}
-                    queue={queue} />
+                    queue={queue} fit={fit} />
                 ) : <div data-file-preview-unavailable className="flex h-full items-center justify-center text-neutral-300 dark:text-neutral-600"><FileText size={32} strokeWidth={1.5} /></div>
               ) : row.cover ? (
-                <CoverFill cover={coverUrl(row.cover)} position={row.coverPosition} />
+                <CoverFill cover={coverUrl(row.cover)} position={row.coverPosition} fit={fit} />
               ) : excerpt && (body(row.id) === undefined || hasBody(body(row.id))) ? (
                 <RowBody rowId={row.id} body={body(row.id)} excerpt className="row-body-card h-full overflow-hidden px-3 pt-2.5 text-neutral-600 dark:text-neutral-400" />
               ) : (

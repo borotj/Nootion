@@ -52,6 +52,20 @@ describe("Notion saved view conversion", () => {
     expect(JSON.stringify(v.config)).not.toContain("Missing");
   });
 
+  it("maps the gallery's fit-image setting and reports an unknown one", () => {
+    const gallery = viewFixture.views[1];
+    const withFit = (cover_aspect: unknown) => convertNotionView({ ...gallery, configuration: { ...gallery.configuration, cover_aspect } }, ctx);
+    const fit = withFit("contain");
+    const fill = withFit("cover");
+    const odd = withFit("stretch");
+    if (fit.outcome === "omitted" || fill.outcome === "omitted" || odd.outcome === "omitted") throw new Error("Gallery was omitted");
+    expect(fit.config.imageFit).toBe("contain");
+    expect(fill.config.imageFit).toBeUndefined();
+    expect(odd.config.imageFit).toBeUndefined();
+    for (const v of [fit, fill]) expect(v.issues.map(i => i.path)).not.toContain("configuration");
+    expect(odd.issues).toContainEqual({ path: "configuration.cover_aspect", reason: "unsupported_image_fit" });
+  });
+
   it("converts mixed AND/OR expressions to a native filter tree on ordinary and linked tables", () => {
     const ordinary = convertNotionView({ ...viewFixture.views[3], filter: viewFixture.mixedFilter }, ctx);
     const local = convertNotionView({ ...viewFixture.views[4], filter: viewFixture.mixedFilter }, ctx);
