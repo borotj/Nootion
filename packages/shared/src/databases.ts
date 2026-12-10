@@ -255,7 +255,7 @@ export interface ViewConfig {
   /** Gallery: how wide the cards are (default medium); there are as many in a row as fit. */
   cardSize?: "small" | "medium" | "large";
   /**
-   * Gallery: how the preview image sits in its frame (default "cover"). "cover" fills the frame and may crop,
+   * Gallery: how the preview image sits in its frame (default "auto"). "cover" fills the frame and may crop,
    * "contain" shows the whole image, "auto" shows the whole image only when its orientation differs from the frame's.
    */
   imageFit?: GalleryImageFit;
@@ -302,7 +302,7 @@ export function galleryObjectFit(
   config: Pick<ViewConfig, "imageFit" | "previewAspect">,
   size?: { width: number; height: number } | null,
 ): "cover" | "contain" {
-  const fit = config.imageFit ?? "cover";
+  const fit = config.imageFit ?? "auto";
   if (fit !== "auto") return fit;
   if (!size || !(size.width > 0) || !(size.height > 0)) return "cover";
   const portraitFrame = (config.previewAspect ?? "landscape") === "portrait";
@@ -348,7 +348,7 @@ export const viewConfigSchema = z
     previewPropertyId: z.string().min(1).max(64).nullable().optional(),
     cardSize: z.enum(["small", "medium", "large"]).optional(),
     imageFit: z.enum(GALLERY_IMAGE_FITS).optional()
-      .describe("Gallery: cover (default) fills the frame and may crop; contain shows the whole image; auto shows the whole image only when it is oriented differently from the frame."),
+      .describe("Gallery: auto (default) shows the whole image only when it is oriented differently from the frame, otherwise fills it; cover always fills the frame and may crop; contain always shows the whole image."),
     previewAspect: z.enum(GALLERY_PREVIEW_ASPECTS).optional()
       .describe("Gallery: shape of the preview frame, landscape (16:9, default) or portrait (5:7)."),
     bodyPreview: z.enum(BODY_PREVIEW_MODES).optional(),

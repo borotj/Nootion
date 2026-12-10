@@ -347,7 +347,7 @@ export function ViewBar({
             </div>
           )}
           {view.type === "gallery" && config.showPreview !== false && ([
-            { label: "view.imageFit", value: config.imageFit ?? "cover", key: "imageFit",
+            { label: "view.imageFit", value: config.imageFit ?? "auto", key: "imageFit",
               options: [["cover", "view.imageFitCover"], ["contain", "view.imageFitContain"], ["auto", "view.imageFitAuto"]] },
             { label: "view.previewAspect", value: config.previewAspect ?? "landscape", key: "previewAspect",
               options: [["landscape", "view.previewLandscape"], ["portrait", "view.previewPortrait"]] },

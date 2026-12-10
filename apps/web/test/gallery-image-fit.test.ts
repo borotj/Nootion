@@ -5,9 +5,11 @@ const portrait = { width: 600, height: 840 };
 const landscape = { width: 1600, height: 900 };
 const square = { width: 500, height: 500 };
 
-it("keeps filling by default, so existing galleries do not change", () => {
-  expect(galleryObjectFit({}, portrait)).toBe("cover");
-  expect(galleryObjectFit({ previewAspect: "portrait" }, landscape)).toBe("cover");
+it("defaults to auto: images of the frame's orientation still fill it", () => {
+  expect(galleryObjectFit({}, landscape)).toBe("cover");
+  expect(galleryObjectFit({}, square)).toBe("cover");
+  expect(galleryObjectFit({}, portrait)).toBe("contain");
+  expect(galleryObjectFit({ previewAspect: "portrait" }, portrait)).toBe("cover");
 });
 
 it("applies an explicit fit whatever the image", () => {

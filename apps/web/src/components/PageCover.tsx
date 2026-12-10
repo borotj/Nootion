@@ -435,9 +435,9 @@ export function CoverFill({ cover, position, fit }: { cover: string; position: n
   const gradient = gradientOf(cover);
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);
   if (gradient) return <div className="h-full w-full" style={{ background: gradient }} />;
-  const objectFit = galleryObjectFit(fit ?? {}, size);
+  const objectFit = fit ? galleryObjectFit(fit, size) : "cover";
   // "auto" decides once the image's size is known; it stays hidden until then rather than switching under the reader.
-  const waiting = fit?.imageFit === "auto" && !size;
+  const waiting = !!fit && (fit.imageFit ?? "auto") === "auto" && !size;
   return (
     <img src={cover} alt="" loading="lazy" data-object-fit={objectFit}
       className={`h-full w-full ${objectFit === "contain" ? "object-contain" : "object-cover"} ${waiting ? "invisible" : ""}`}
