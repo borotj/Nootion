@@ -346,6 +346,33 @@ export function ViewBar({
               </div>
             </div>
           )}
+          {view.type === "gallery" && config.showPreview !== false && ([
+            { label: "view.imageFit", value: config.imageFit ?? "auto", key: "imageFit",
+              options: [["cover", "view.imageFitCover"], ["contain", "view.imageFitContain"], ["auto", "view.imageFitAuto"]] },
+            { label: "view.previewAspect", value: config.previewAspect ?? "auto", key: "previewAspect",
+              options: [["landscape", "view.previewLandscape"], ["portrait", "view.previewPortrait"], ["auto", "view.imageFitAuto"]] },
+          ] as const).map(({ label, value, key, options }) => (
+            <div key={key} className="px-2 py-1.5">
+              <div className="mb-1 text-xs text-neutral-500">{t(label)}</div>
+              <div className="flex rounded-md border border-neutral-200 p-0.5 dark:border-neutral-700" role="radiogroup" aria-label={t(label)}>
+                {options.map(([option, text]) => (
+                  <button
+                    key={option}
+                    role="radio"
+                    aria-checked={value === option}
+                    onClick={() => save({ [key]: option })}
+                    className={`flex-1 rounded px-2 py-1 text-xs ${
+                      value === option
+                        ? "bg-neutral-100 font-medium text-neutral-900 dark:bg-neutral-700 dark:text-neutral-100"
+                        : "text-neutral-500 hover:bg-neutral-50 dark:hover:bg-neutral-800"
+                    }`}
+                  >
+                    {t(text)}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
           {BODY_PREVIEW_VIEWS[view.type] && (
             <label className="block px-2 py-1.5 text-xs text-neutral-500">
               {t("view.bodyPreview")}

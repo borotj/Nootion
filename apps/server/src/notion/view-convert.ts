@@ -411,9 +411,13 @@ export function convertNotionView(raw: unknown, ctx: ViewConversionContext): Con
       if (preference?.center_timestamp != null) note("configuration.preference.center_timestamp", "unsupported_timeline_center");
     }
     if (type === "gallery") {
-      known.add("cover"); known.add("cover_size");
+      known.add("cover"); known.add("cover_size"); known.add("cover_aspect");
       if (c.cover_size === "small" || c.cover_size === "medium" || c.cover_size === "large") config.cardSize = c.cover_size;
       else if (c.cover_size != null) note("configuration.cover_size", "unsupported_card_size");
+      // Notion's "Fit image": always the whole image. Its "cover" is left to the native default ("auto"), which
+      // still fills the frame with images of the frame's orientation.
+      if (c.cover_aspect === "contain") config.imageFit = "contain";
+      else if (c.cover_aspect != null && c.cover_aspect !== "cover") note("configuration.cover_aspect", "unsupported_image_fit");
       if (c.cover === null) config.showPreview = false;
       else if (c.cover != null) {
         const cover = object(c.cover);

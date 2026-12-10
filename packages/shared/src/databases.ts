@@ -255,6 +255,16 @@ export interface ViewConfig {
   /** Gallery: how wide the cards are (default medium); there are as many in a row as fit. */
   cardSize?: "small" | "medium" | "large";
   /**
+   * Gallery: how the preview image sits in its frame (default "auto"). "cover" fills the frame and may crop,
+   * "contain" shows the whole image, "auto" shows the whole image only when its orientation differs from the frame's.
+   */
+  imageFit?: GalleryImageFit;
+  /**
+   * Gallery: the preview frame's shape (default "auto"): "landscape" is 16:9, "portrait" 5:7, and "auto" takes the
+   * orientation most of the view's loaded previews have, the same for every card.
+   */
+  previewAspect?: GalleryPreviewAspect;
+  /**
    * List and gallery: show the body of each row, read live from the row page (never copied).
    * "excerpt" (list, gallery): its first `bodyPreviewBlocks` blocks; "full" (list): the whole body, row after row.
    */
@@ -279,6 +289,34 @@ export function rowLimitOf(view: { type: ViewType; config: ViewConfig } | undefi
   const limit = view?.config.rowLimit;
   if (!view || !ROW_LIMIT_VIEWS.includes(view.type) || typeof limit !== "number" || !Number.isInteger(limit) || limit < 1) return null;
   return Math.min(limit, ROW_LIMIT_MAX);
+}
+
+export const GALLERY_IMAGE_FITS = ["cover", "contain", "auto"] as const;
+export type GalleryImageFit = (typeof GALLERY_IMAGE_FITS)[number];
+export const GALLERY_PREVIEW_ASPECTS = ["landscape", "portrait", "auto"] as const;
+export type GalleryPreviewAspect = (typeof GALLERY_PREVIEW_ASPECTS)[number];
+
+/**
+ * How a gallery preview image of the given natural size is drawn. "auto" fills the frame unless the image is
+ * oriented the other way (a portrait image in a landscape frame, or the reverse); square images fill it.
+ * An unknown size (not loaded yet) is treated as filling.
+ */
+export function galleryObjectFit(
+  config: Pick<ViewConfig, "imageFit" | "previewAspect">,
+  size?: { width: number; height: number } | null,
+): "cover" | "contain" {
+  const fit = config.imageFit ?? "auto";
+  if (fit !== "auto") return fit;
+  if (!size || !(size.width > 0) || !(size.height > 0)) return "cover";
+  const portraitFrame = (config.previewAspect ?? "landscape") === "portrait";
+  return portraitFrame ? (size.width > size.height ? "contain" : "cover") : (size.height > size.width ? "contain" : "cover");
+}
+
+/** The frame an "auto" gallery takes: portrait when most measured previews are taller than wide, else landscape. */
+export function dominantPreviewAspect(sizes: readonly { width: number; height: number }[]): "landscape" | "portrait" {
+  const measured = sizes.filter(s => s.width > 0 && s.height > 0);
+  const portrait = measured.filter(s => s.height > s.width).length;
+  return portrait * 2 > measured.length ? "portrait" : "landscape";
 }
 
 export const BODY_PREVIEW_MODES = ["none", "excerpt", "full"] as const;
@@ -319,6 +357,10 @@ export const viewConfigSchema = z
     showPreview: z.boolean().optional(),
     previewPropertyId: z.string().min(1).max(64).nullable().optional(),
     cardSize: z.enum(["small", "medium", "large"]).optional(),
+    imageFit: z.enum(GALLERY_IMAGE_FITS).optional()
+      .describe("Gallery: auto (default) shows the whole image only when it is oriented differently from the frame, otherwise fills it; cover always fills the frame and may crop; contain always shows the whole image."),
+    previewAspect: z.enum(GALLERY_PREVIEW_ASPECTS).optional()
+      .describe("Gallery: shape of the preview frame: auto (default) takes the orientation most of the view's images have; landscape (16:9) or portrait (5:7) fix it."),
     bodyPreview: z.enum(BODY_PREVIEW_MODES).optional(),
     bodyPreviewBlocks: z.number().int().min(1).max(BODY_PREVIEW_MAX_BLOCKS).optional(),
     rowLimit: z.number().int().min(1).max(ROW_LIMIT_MAX).nullable().optional()
