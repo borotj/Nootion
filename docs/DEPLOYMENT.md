@@ -347,7 +347,8 @@ Browsers only offer this over **HTTPS** (or on `localhost`), so put Nootion behi
 - **iPhone / iPad (Safari)**: Share button › *Add to Home Screen*.
 - **Computer (Chrome, Edge)**: the install icon at the right of the address bar.
 
-On a phone the sidebar opens from the ☰ button, a toolbar above the keyboard gives the "/" menu, formatting,
+On a phone the sidebar opens from the ☰ button, its shortcuts show as one row of icons (the button in the *Shortcuts*
+heading switches them to labelled rows; the heading itself folds them away, and both choices are kept on the device), a toolbar above the keyboard gives the "/" menu, formatting,
 lists, indentation and moving blocks, and database tables show as cards (tap one to edit the row).
 A new version of Nootion reaches installed apps the next time they open.
 

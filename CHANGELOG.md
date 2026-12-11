@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Changed
+
+- Sidebar: the shortcuts (Quick capture, Home, Notifications, Tasks, All pages, Graph) sit under a "Shortcuts" heading
+  that folds them away, and can show as one row of icons instead of labelled rows. On phones the icons are the default
+  (44 px targets, about a fifth of the height); elsewhere the rows stay. Both choices are remembered on the device.
+
 ## [4.4.0] - 2026-12-06
 
 ### Added
