@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- View filters and conditional formatting rules that name a select, status or multi-select option by its label (e.g. "Done") now match like the option's id: the label is stored as the id on write, and saved labels are read the same way.
 - Conditional formatting: the "Format" panel no longer blanks the page when it re-renders on a view without rules (an unstable empty array made it update itself endlessly).
 
 ### Changed

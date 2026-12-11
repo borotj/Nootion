@@ -1933,6 +1933,37 @@ describe("MCP server", () => {
     expect(linked.blocks[0].views[0].config.formatRules).toEqual([rules[0]]);
   });
 
+  it("stores option ids when view filters and format rules name options by label", async () => {
+    const client = await connect(await token([personal], false));
+    const invoke = async (name: string, args: Record<string, unknown>) => {
+      const result = await call(client, name, args);
+      expect(result.error, result.text).toBe(false);
+      return result.json();
+    };
+    const db = await invoke("create_database", { spaceId: personal, title: "Synthetic option labels", columns: [{ name: "Stage", type: "select", options: ["Open", "Done"] }, { name: "Tags", type: "multi_select", options: ["Alpha", "Beta"] }] });
+    const schema = await invoke("get_database_schema", { databaseId: db.id });
+    const col = (name: string) => schema.properties.find((p: { name: string }) => p.name === name)!;
+    const optionId = (name: string, label: string) => col(name).config.options.find((o: { name: string }) => o.name === label).id;
+    const done = optionId("Stage", "Done");
+    const beta = optionId("Tags", "Beta");
+    const rules = [
+      { id: "done", condition: { propertyId: col("Stage").id, operator: "is", value: "done" }, target: "row", style: { background: "green" } },
+      { id: "beta", condition: { mode: "or", children: [{ propertyId: col("Tags").id, operator: "contains", value: "BETA" }] }, target: "row", style: { text: "blue" } },
+    ];
+    const view = await invoke("create_database_view", { databaseId: db.id, name: "Labelled", type: "table", config: {
+      filterGroup: { mode: "and", children: [{ propertyId: col("Stage").id, operator: "is_not", value: "Open" }] },
+      formatRules: rules,
+    } });
+    expect(view.config.filterGroup.children[0].value).toBe(optionId("Stage", "Open"));
+    expect(view.config.formatRules[0].condition.value).toBe(done);
+    expect(view.config.formatRules[1].condition.children[0].value).toBe(beta);
+    // Ids still work, and a name that matches no option is stored as written (it never matches).
+    const flat = await invoke("update_database_view", { databaseId: db.id, viewId: view.id, config: { filters: [{ propertyId: col("Stage").id, operator: "is", value: "Done" }] } });
+    expect(flat.config.filters[0].value).toBe(done);
+    const again = await invoke("update_database_view", { databaseId: db.id, viewId: view.id, config: { filters: [{ propertyId: col("Stage").id, operator: "is", value: done }, { propertyId: col("Tags").id, operator: "contains", value: "Missing" }] } });
+    expect(again.config.filters.map((f: { value: string }) => f.value)).toEqual([done, "Missing"]);
+  });
+
   it("reports API errors to the agent", async () => {
     const client = await connect(await token([personal], false));
     const res = await call(client, "read_page", { pageId: "nope" });

@@ -507,6 +507,18 @@ export function isActiveFilter(f: ViewFilter, ctx: Pick<ViewContext, "properties
   return VALUELESS_OPERATORS.includes(f.operator) || (f.value !== null && f.value !== undefined && f.value !== "");
 }
 
+/**
+ * The option a filter or format rule names: by id, or failing that by its name (ignoring case and accents) when exactly one option has it.
+ * Anything else is returned as written, so stale ids stay as they are and never match.
+ */
+export function resolveOptionKey(prop: Pick<DatabaseProperty, "config">, key: string): string {
+  const options = prop.config.options ?? [];
+  if (options.some((o) => o.id === key)) return key;
+  const named = options.filter((o) => o.name === key);
+  const matches = named.length ? named : options.filter((o) => norm(o.name) === norm(key));
+  return matches.length === 1 ? matches[0]!.id : key;
+}
+
 export function matchesFilter(row: DatabaseRow, f: ViewFilter, ctx: ViewContext, now = new Date()): boolean {
   if (isRelationIdentityOperator(f.operator)) {
     assertRelationIdentityTarget(ctx, f);
@@ -521,7 +533,7 @@ export function matchesFilter(row: DatabaseRow, f: ViewFilter, ctx: ViewContext,
   if (f.operator === "is_not_empty") return kind === "checkbox" ? v === true : !empty;
   if (f.operator === "checked") return v === true;
   if (f.operator === "unchecked") return v !== true;
-  const target = f.value!;
+  const target = kind === "select" || kind === "multi_select" ? resolveOptionKey(prop, String(f.value)) : f.value!;
 
   switch (kind) {
     case "text": {
