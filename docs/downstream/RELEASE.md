@@ -23,6 +23,8 @@ An ordinary reviewed, owner-authorized merge on protected develop automatically 
 
 For partial publication use a fresh owner dispatch of CI on exact current develop (purpose=retry, expected_sha=<full SHA>). An existing exact tag must have trusted original native provenance and successful original test/delivery jobs. Pull and freshly qualify the same digest, then finish a known incomplete channel movement or confirm the identical alias. Never rebuild, overwrite or issue new build provenance for reused content. Missing established alias, unavailable original proof, ambiguous identity, conflicting or uncertain registry state require reconciliation. Blind failed-job reruns can inherit evidence and are unsupported.
 
+If the attestation step fails after the image was pushed (for example a transparency-log outage), that exact tag has no trusted provenance, so `retry` stops in the plan job at attestation verification and does not rebuild. Do not rerun the failed jobs. Deliver a new protected-develop commit instead (an ordinary reviewed merge builds, attests and advances the channel with a new source and digest), or reconcile the unattested tag in the registry first.
+
 Native delivery was initialized and independently verified in [#67](https://github.com/borotj/Nootion/issues/67) ([CI](https://github.com/borotj/Nootion/actions/runs/46878674882/attempts/1)). The previous transition contract, legacy decisions and failed publication evidence remain in [immutable history](https://github.com/borotj/Nootion/tree/937e6fcdd929817df98fcabbe89d6ee3d4de013e) and #2/#6; they are not current procedures.
 
 ## Synchronization and monitoring
