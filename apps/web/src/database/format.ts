@@ -39,7 +39,8 @@ export function formatNumber(value: number, prop: DatabaseProperty): string {
     decimals !== undefined ? { minimumFractionDigits: decimals, maximumFractionDigits: decimals } : { maximumFractionDigits: 10 };
   if (prop.type === "currency")
     return numberFormat({ style: "currency", currency: prop.config.currency ?? "EUR", ...opts }).format(value);
-  if (prop.type === "percent") return numberFormat({ style: "percent", ...opts }).format(value / 100);
+  // A formula shown as a ratio percentage holds 0.25 for 25 %; a percent column holds 25.
+  if (prop.type === "percent") return numberFormat({ style: "percent", ...opts }).format(prop.config.formulaFormat === "percent_ratio" ? value : value / 100);
   return numberFormat(opts).format(value);
 }
 
@@ -106,7 +107,9 @@ const NUMERIC: PropertyType[] = ["number", "currency", "percent"];
 /** Text of a calculation result; numbers take the format of `prop` (currency…) when it is numeric. */
 /** The property whose number format applies: a formula is shown with its chosen format. */
 export function numberFormatOf(prop: DatabaseProperty): DatabaseProperty {
-  return prop.type === "formula" ? { ...prop, type: prop.config.formulaFormat ?? "number" } : prop;
+  if (prop.type !== "formula") return prop;
+  const format = prop.config.formulaFormat ?? "number";
+  return { ...prop, type: format === "percent_ratio" ? "percent" : format };
 }
 
 export function formatCalc(r: CalcResult, prop: DatabaseProperty | null | undefined): string {

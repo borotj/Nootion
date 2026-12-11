@@ -208,7 +208,8 @@ on a phone, offline use and imports.
   [docs/EDITOR.md](docs/EDITOR.md#linked-views-a-database-shown-in-another-page).
 - Calculations under columns (sum, average, median, min, max, count, percent checked, dates…).
 - Relations between databases (one way or both ways, kept up to date automatically) and rollups
-  (e.g. the total of a supplier's invoices).
+  (e.g. the total of a supplier's invoices), which can keep only the related rows matching a filter, take the latest
+  or earliest value by date, list distinct values, or roll up another rollup (clients → projects → tasks).
 - Sub-items and dependencies: rows shown under their parent in tables, folded or not, with the share of sub-items
   done; "Blocked by" / "Blocking" drawn as arrows on the timeline, with the rows that wait moving along with the
   dates if wanted. See [docs/DATABASES.md](docs/DATABASES.md).
@@ -216,7 +217,9 @@ on a phone, offline use and imports.
   Editor with live checking and function help; formulas work with relations, rollups and calculations. The newer
   formula syntax works too: lists `[1, 2]`, methods `prop("Name").upper()`, `let`/`lets`, and `map`, `filter`, `find`,
   `some`, `every`, `sort` with `current`, including the columns of related pages:
-  `prop("Invoices").filter(current.prop("Paid")).map(current.prop("Total")).sum()`.
+  `prop("Invoices").filter(current.prop("Paid")).map(current.prop("Total")).sum()`. `coalesce`, `ifEmpty` and
+  `divide` (empty rather than an error on division by zero) help with missing values, and a formula can show a ratio
+  as a percentage (0.25 as 25 %).
 - Several views per database (table, board, list, gallery, calendar or timeline), each with its own filters
   (and / or, relative dates such as "the next week"), sorts, groups and visible columns. Drag and drop between board
   columns, between calendar days to change a date, and along the timeline to move or stretch a date range.

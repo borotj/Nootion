@@ -573,9 +573,15 @@ describe("formula columns", () => {
     expect(before.rows.find(r => r.id === empty.id)!.values[aggregate.id]).toEqual({ kind: "number", value: 0 });
     expect(before.rows.find(r => r.id === empty.id)!.values[distinct.id]).toEqual({ kind: "number", value: 0 });
 
+    // A rollup may read another rollup; a relation target is still refused.
+    const nested = await boris.post(`/api/databases/${summary.id}/properties`, {
+      name: "Nested", type: "rollup",
+      config: { relationPropertyId: links.id, targetPropertyId: subtotal.id, rollupFunction: "sum" },
+    });
+    expect(nested.statusCode, nested.body).toBe(200);
     const rejected = await boris.post(`/api/databases/${summary.id}/properties`, {
       name: "Unsupported", type: "rollup",
-      config: { relationPropertyId: links.id, targetPropertyId: subtotal.id, rollupFunction: "sum" },
+      config: { relationPropertyId: links.id, targetPropertyId: links.id, rollupFunction: "count_all" },
     });
     expect(rejected.statusCode).toBe(400);
 

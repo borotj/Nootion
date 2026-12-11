@@ -510,6 +510,28 @@ describe("MCP server", () => {
     await invoke("update_database_property", { databaseId: projects.id, propertyId: rollup.id, name: "Total score" });
     expect((await read(projects.id, project.id))["Total score"]).toEqual({ kind: "number", value: 9 });
     expect((await schema(projects.id)).properties.find((p: { id: string }) => p.id === rollup.id).config).toMatchObject({ relationPropertyId: link.id, targetPropertyId: taskScore.id, rollupFunction: "sum" });
+
+    // Filtered rollups, the latest value by date, a rollup of a rollup and a ratio formula shown as a percentage.
+    const due = await create(tasks.id, "Due", "date");
+    const second = await invoke("add_database_row", { databaseId: tasks.id, values: { Score: 2, Due: { start: "2030-01-02" } } });
+    await invoke("update_database_row", { databaseId: tasks.id, rowId: task.id, values: { Due: { start: "2030-01-01" } } });
+    await invoke("update_database_row", { databaseId: projects.id, rowId: project.id, values: { "Linked tasks": [task.id, second.id] } });
+    const high = await create(projects.id, "High", "rollup", { relationPropertyId: link.id, targetPropertyId: taskScore.id, rollupFunction: "count_all",
+      rollupFilter: { propertyId: taskScore.id, operator: "gt", value: 5 } });
+    await create(projects.id, "Latest score", "rollup", { relationPropertyId: link.id, targetPropertyId: taskScore.id, rollupFunction: "latest_value", rollupDateProperty: due.id });
+    await create(projects.id, "Share", "formula", { expression: 'divide(prop("High"), 2)', formulaFormat: "percent_ratio" });
+    const back = await create(tasks.id, "Project totals", "rollup", { relationPropertyId: twin.id, targetPropertyId: rollup.id, rollupFunction: "sum" });
+    const values = await read(projects.id, project.id);
+    expect(values.High).toEqual({ kind: "count", value: 1 });
+    expect(values["Latest score"]).toEqual({ kind: "list", values: [2] });
+    expect(values.Share).toEqual({ kind: "number", value: 0.5 });
+    expect((await read(tasks.id, task.id))["Project totals"]).toEqual({ kind: "number", value: 11 });
+    expect((await schema(projects.id)).properties.find((p: { id: string }) => p.id === high.id).config.rollupFilter).toEqual({ propertyId: taskScore.id, operator: "gt", value: 5 });
+    // A loop of rollups is refused, naming both properties.
+    const loop = await call(client, "update_database_property", { databaseId: projects.id, propertyId: rollup.id, config: { targetPropertyId: back.id } });
+    expect(loop.error).toBe(true);
+    expect(loop.text).toContain("Total score");
+    expect(loop.text).toContain("Project totals");
   });
 
   it("reads nested calculations through MCP without crossing token space boundaries", async () => {

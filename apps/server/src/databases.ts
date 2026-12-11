@@ -9,6 +9,13 @@ import {
   computeCalc,
   evaluateFormula,
   formulaCalcInput,
+  rollupCalcInput,
+  activeGroup,
+  filterGroupLeaves,
+  isFilterGroup,
+  matchesNode,
+  type FilterGroup,
+  type RollupFunction,
   formulaReferences as formulaReferencesOf,
   makeDate,
   parseFormula,
@@ -422,6 +429,8 @@ export function databaseVersion(db: DbLike, page: Pick<PageMeta, "id">, role: Pa
     if (depth === 0) nested = props.some(p => p.type === "formula" || p.type === "rollup");
     for (const p of props) {
       if (p.type === "formula" && READS_CLOCK.test(p.config.expression ?? "")) clock = true;
+      // A rollup filter may compare with today: refresh like a formula reading the clock.
+      if (p.type === "rollup" && p.config.rollupFilter) clock = true;
       if (p.type !== "relation" || !p.config.databaseId || depth >= (nested ? MAX_RELATION_HOPS : 1)) continue;
       const id = p.config.databaseId;
       if (seen.has(id)) continue;
@@ -486,6 +495,15 @@ interface CalculationState {
   done: Map<string, CellValue>;
 }
 
+/** The date (or date and time) of a date cell, a creation time or a computed date, as an ISO string that sorts. */
+function dayValue(v: CellValue): string | null {
+  if (typeof v === "string") return v;
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  if ("start" in v) return (v as { start: string }).start;
+  if ("kind" in v && v.kind === "date" && typeof v.value === "string") return v.value;
+  return null;
+}
+
 const numericRollups = new Set<CalcFunction>(["sum", "average", "median", "min", "max", "range"]);
 const calculationLimit = () => new FormulaError(t("formula.error.tooLong", { fn: "calculation" }));
 
@@ -544,10 +562,57 @@ export function enrichRows(db: DbLike, properties: DatabaseProperty[], rows: Dat
   };
   const rollupRelation = (data: RelatedRowData, p: DatabaseProperty) =>
     data.properties.find(x => x.id === p.config.relationPropertyId && x.type === "relation");
-  const rollupTarget = (data: RelatedRowData, p: DatabaseProperty) => {
-    const relation = rollupRelation(data, p);
+  const targetIn = (properties: DatabaseProperty[], p: DatabaseProperty) => {
+    const relation = properties.find(x => x.id === p.config.relationPropertyId && x.type === "relation");
     const t = relation ? relationTarget(relation) : null;
-    return t?.properties.find(x => x.id === p.config.targetPropertyId && x.type !== "rollup" && x.type !== "relation") ?? null;
+    return t?.properties.find(x => x.id === p.config.targetPropertyId && x.type !== "relation") ?? null;
+  };
+  const rollupTarget = (data: RelatedRowData, p: DatabaseProperty) => targetIn(data.properties, p);
+  /** The property a rollup's values come from in the end: through rollups of rollups, the first one that is not a rollup. */
+  const leafTarget = (properties: DatabaseProperty[], p: DatabaseProperty): DatabaseProperty | null => {
+    let props = properties;
+    let current: DatabaseProperty | null = p;
+    for (let hops = 0; current?.type === "rollup" && hops <= MAX_RELATION_HOPS; hops++) {
+      const target: DatabaseProperty | null = targetIn(props, current);
+      if (!target) return null;
+      if (target.type !== "rollup") return target;
+      const relation = props.find(x => x.id === current!.config.relationPropertyId && x.type === "relation");
+      props = (relation ? relationTarget(relation)?.properties : null) ?? [];
+      current = target;
+    }
+    return null;
+  };
+  /** The related rows a filtered rollup keeps: its condition read like a view filter on the related database. */
+  const filterRows = (p: DatabaseProperty, t: Target, ids: string[], hops: number, state: CalculationState): string[] => {
+    const condition = p.config.rollupFilter;
+    if (!condition || !ids.length) return ids;
+    const group: FilterGroup = isFilterGroup(condition) ? condition : { mode: "and", children: [condition] };
+    const byId = new Map(t.properties.map(x => [x.id, x]));
+    const read = [...new Set(filterGroupLeaves(group).map(f => f.propertyId))].map(id => byId.get(id)).filter((x): x is DatabaseProperty => !!x);
+    const computed = read.filter(x => x.type === "formula" || x.type === "rollup" || x.type === "relation");
+    const related: Record<string, RelatedRow> = {};
+    const rollupTargets: Record<string, DatabaseProperty | null> = {};
+    const rows = ids.map(id => {
+      const row = targetRow(t, id)!;
+      if (!computed.length) return row;
+      const values = { ...row.values };
+      for (const x of computed) values[x.id] = readCell({ row, properties: t.properties }, x, hops, state);
+      return { ...row, values };
+    });
+    for (const x of read) {
+      if (x.type === "rollup") rollupTargets[x.id] = leafTarget(t.properties, x);
+      if (x.type !== "relation") continue;
+      const next = relationTarget(x);
+      for (const row of rows) for (const id of (row.values[x.id] as string[] | null) ?? []) {
+        const r = next ? targetRow(next, id) : null;
+        if (r) related[id] = { title: r.title, icon: r.icon, databaseId: x.config.databaseId! };
+      }
+    }
+    const ctx = { properties: t.properties, rows, people: {}, related, rollupTargets };
+    const tree = activeGroup(group, ctx);
+    if (!tree) return ids;
+    const now = new Date();
+    return rows.filter(r => matchesNode(r, tree, ctx, now)).map(r => r.id);
   };
   let names: Map<string, string> | null = null;
   const userName = (id: string) => {
@@ -620,7 +685,7 @@ export function enrichRows(db: DbLike, properties: DatabaseProperty[], rows: Dat
           result = formula;
         }
       } else {
-        const fn = p.config.rollupFunction as CalcFunction | "show_original" | undefined;
+        const fn = p.config.rollupFunction as RollupFunction | undefined;
         // An unconfigured rollup remains empty; an unavailable configured dependency is a failure.
         if (p.config.relationPropertyId && p.config.targetPropertyId && fn) {
           const next = follow(hops);
@@ -628,11 +693,39 @@ export function enrichRows(db: DbLike, properties: DatabaseProperty[], rows: Dat
           const t = relation ? relationTarget(relation) : null;
           const targetProp = rollupTarget(data, p);
           if (!relation || !t || !targetProp) throw columnError(p);
-          const ids = liveIds(data, relation, state);
+          // Rollups of rollups compute; their original values are not listed.
+          if (targetProp.type === "rollup" && (fn === "show_original" || fn === "unique_values" || fn === "latest_value" || fn === "earliest_value")) throw columnError(p);
+          let ids = liveIds(data, relation, state);
+          if (p.config.rollupFilter) ids = filterRows(p, t, ids, next, state);
+          if (fn === "latest_value" || fn === "earliest_value") {
+            // The related row with the latest (earliest) date, the first one in relation order on a tie.
+            const dateProp = t.properties.find(x => x.id === p.config.rollupDateProperty && ["date", "created_time", "last_edited_time", "formula", "rollup"].includes(x.type));
+            if (!dateProp) throw columnError(p);
+            let best: { id: string; at: string } | null = null;
+            for (const id of ids) {
+              const at = dayValue(readCell({ row: targetRow(t, id)!, properties: t.properties }, dateProp, next, state));
+              if (at !== null && (!best || (fn === "latest_value" ? at > best.at : at < best.at))) best = { id, at };
+            }
+            const value = best ? readCell({ row: targetRow(t, best.id)!, properties: t.properties }, targetProp, next, state) : null;
+            result = value === null || (Array.isArray(value) && !value.length) ? null : { kind: "list", values: [value] };
+            state.done.set(cacheKey, result);
+            return result;
+          }
           const values = ids.map(id => readCell({ row: targetRow(t, id)!, properties: t.properties }, targetProp, next, state));
-          if (fn === "show_original") {
-            const shown = values.filter(v => v !== null && !(Array.isArray(v) && v.length === 0));
+          if (fn === "show_original" || fn === "unique_values") {
+            let shown = values.filter(v => v !== null && !(Array.isArray(v) && v.length === 0));
+            if (fn === "unique_values") {
+              const seen = new Set<string>();
+              shown = shown.filter(v => {
+                const key = JSON.stringify(v);
+                return seen.has(key) ? false : (seen.add(key), true);
+              });
+            }
             result = shown.length ? { kind: "list", values: shown } : null;
+          } else if (targetProp.type === "rollup") {
+            const input = rollupCalcInput(values, leafTarget(t.properties, targetProp));
+            if (numericRollups.has(fn) && input.values.some(v => v !== null && (typeof v !== "number" || !Number.isFinite(v)))) throw columnError(p);
+            result = computeCalc(fn, input.values, input.type);
           } else if (targetProp.type === "formula") {
             const input = formulaCalcInput(values);
             if (numericRollups.has(fn) && input.values.some(v => v !== null && (typeof v !== "number" || !Number.isFinite(v)))) throw columnError(p);
@@ -665,7 +758,8 @@ export function enrichRows(db: DbLike, properties: DatabaseProperty[], rows: Dat
       // Only properties and configuration are needed for the target metadata.
       const relation = properties.find(p => p.id === prop.config.relationPropertyId && p.type === "relation");
       const t = relation ? relationTarget(relation) : null;
-      rollupTargets[prop.id] = t?.properties.find(p => p.id === prop.config.targetPropertyId && p.type !== "rollup" && p.type !== "relation") ?? null;
+      const direct = t?.properties.find(p => p.id === prop.config.targetPropertyId && p.type !== "relation") ?? null;
+      rollupTargets[prop.id] = direct?.type === "rollup" ? leafTarget(t!.properties, direct) : direct;
     }
   }
   for (const row of rows) {
