@@ -439,6 +439,23 @@ export const databaseViews = sqliteTable(
   (t) => [index("database_views_db_idx").on(t.databaseId), index("database_views_owner_idx").on(t.ownerPageId, t.ownerBlockId)],
 );
 
+/** Values that must not repeat across the rows of a database (see unique-constraints.ts). */
+export const databaseUniqueConstraints = sqliteTable(
+  "database_unique_constraints",
+  {
+    id: text("id").primaryKey(),
+    databaseId: text("database_id")
+      .notNull()
+      .references(() => pages.id, { onDelete: "cascade" }),
+    position: integer("position").notNull().default(0),
+    propertyIds: text("property_ids", { mode: "json" }).$type<string[]>().notNull(),
+    caseInsensitive: integer("case_insensitive", { mode: "boolean" }).notNull().default(true),
+    trim: integer("trim", { mode: "boolean" }).notNull().default(true),
+    createdAt: createdAt(),
+  },
+  (t) => [index("database_unique_constraints_db_idx").on(t.databaseId)],
+);
+
 /**
  * What a column held before a type conversion (convert_database_property), so that it can be restored:
  * the previous cell values, config and the view settings the conversion rewrote. The last five are kept per column.
