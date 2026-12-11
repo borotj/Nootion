@@ -16,3 +16,15 @@ describe("formula number formats", () => {
     expect(formatNumber(0.25, numberFormatOf(formula()))).toBe("0.25");
   });
 });
+
+describe("calculation rounding", () => {
+  const plain = { id: "n", name: "Score", type: "number", config: {} } as unknown as DatabaseProperty;
+  const fixed = { id: "m", name: "Score", type: "number", config: { decimals: 4 } } as unknown as DatabaseProperty;
+  it("rounds an average on a column without a set precision", () => {
+    expect(formatCalc({ kind: "number", value: 200 / 3 }, plain)).toBe("66.67");
+    expect(formatCalc({ kind: "number", value: 49.8 }, plain)).toBe("49.8");
+  });
+  it("keeps the precision a column sets itself", () => {
+    expect(formatCalc({ kind: "number", value: 200 / 3 }, fixed)).toBe("66.6667");
+  });
+});
