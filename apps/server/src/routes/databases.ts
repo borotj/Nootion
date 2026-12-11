@@ -62,7 +62,7 @@ import { nextPosition } from "../pages.js";
 import { copyTree } from "../templates.js";
 import { readContent, writeContent } from "../collab.js";
 import { pageBlocks } from "../dashboard-blocks.js";
-import { validateBodyPreview, validateRowLimit, validatePreviewSelection } from "../view-settings.js";
+import { validateBodyPreview, validateRowLimit, validatePreviewSelection, withOptionIds } from "../view-settings.js";
 import { findSessionUser, SESSION_COOKIE } from "../auth/sessions.js";
 import { guestsAllowed, isGuest } from "../guests.js";
 import { fileGallery, galleryPreviewManifest, selectGalleryPreview } from "../gallery-previews.js";
@@ -1209,7 +1209,8 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
       if (matches.length !== 1 || matches[0]!.node.attrs?.pageId !== req.params.id) throw notFound();
     }
     const properties = listProperties(db, req.params.id);
-    const config = input.configPatch === undefined ? input.config : mergeViewConfig(view.config, input.configPatch);
+    const named = (c: typeof input.config) => (c ? withOptionIds(properties, c) : c);
+    const config = input.configPatch === undefined ? named(input.config) : mergeViewConfig(view.config, named(input.configPatch)!);
     if (input.configPatch !== undefined) validatePreviewSelection(properties, input.type ?? view.type, input.configPatch.previewPropertyId);
     else if (input.config?.previewPropertyId !== view.config.previewPropertyId) validatePreviewSelection(properties, input.type ?? view.type, input.config?.previewPropertyId);
     if (input.configPatch !== undefined) validateBodyPreview(input.type ?? view.type, input.configPatch.bodyPreview);

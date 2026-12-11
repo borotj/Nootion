@@ -63,6 +63,20 @@ describe("conditional formatting", () => {
     expect(reordered.get("late-open")?.row?.background).toBe("yellow");
   });
 
+  it("reads option names like ids, ignoring case and accents, and leaves ambiguous or unknown names unmatched", () => {
+    const formatted = (value: string, operator: "is" | "is_not" = "is") =>
+      [...evaluateFormatRules(rows, [rule("r", { propertyId: "status", operator, value }, { background: "green" })], ctx, now).keys()];
+    expect(formatted("Done")).toEqual(["late-done", "high"]);
+    expect(formatted(" done ")).toEqual(["late-done", "high"]);
+    expect(formatted("DONE")).toEqual(formatted("done"));
+    expect(formatted("Done", "is_not")).toEqual(["late-open", "future-open", "no-date"]);
+    expect(formatted("Archived")).toEqual([]);
+    const twins: DatabaseProperty = { id: "status", name: "Status", type: "select", config: { options: [{ id: "a", name: "Done", color: "gray" }, { id: "b", name: "done", color: "green" }] }, position: 2 };
+    const twinCtx = { ...ctx, properties: [props[0]!, twins], rows: [row("x", { status: "a" })] };
+    expect(evaluateFormatRules(twinCtx.rows, [rule("r", { propertyId: "status", operator: "is", value: "Done" }, { background: "green" })], twinCtx, now).size).toBe(1);
+    expect(evaluateFormatRules(twinCtx.rows, [rule("r", { propertyId: "status", operator: "is", value: "DONE" }, { background: "green" })], twinCtx, now).size).toBe(0);
+  });
+
   it("lets a cell rule win over the row rule for that cell", () => {
     const formats = evaluateFormatRules(rows, [
       rule("row", { propertyId: "status", operator: "is", value: "done" }, { background: "green" }),

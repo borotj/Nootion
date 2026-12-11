@@ -12,7 +12,7 @@ import { assertUnlocked } from "../locks.js";
 import { notFound, parseBody, requireUser } from "../http.js";
 import { recordAgentVersion } from "../history.js";
 import { linkedCreate, linkedAdd, linkedUpdate } from "../linked-view-contract.js";
-import { viewSettings, viewSettingsError, validateBodyPreview, validateRowLimit, validatePreviewSelection } from "../view-settings.js";
+import { viewSettings, viewSettingsError, validateBodyPreview, validateRowLimit, validatePreviewSelection, withOptionIds } from "../view-settings.js";
 import { pageBlocks, placementTarget, checkNestedRetry, contentRevision, conflict, invalid, type BlockAddress } from "../dashboard-blocks.js";
 
 import { visibleLayoutBlock } from "../dashboard-layout-access.js";
@@ -145,7 +145,7 @@ export const linkedDatabaseViewRoutes: FastifyPluginAsync = async (app) => {
       const access = source(user.id, databaseId);
       const data = loadDatabase(db, access.page, access.role, canReadAs(db, user.id));
       const first = listViews(db, databaseId)[0];
-      const config = { ...first?.config, ...input.config };
+      const config = { ...first?.config, ...(input.config ? withOptionIds(data.properties, input.config) : {}) };
       checkIdentityConfig(user.id, data, config);
       validatePreviewSelection(data.properties, input.type ?? first?.type ?? "table", input.config?.previewPropertyId);
       validateBodyPreview(input.type ?? first?.type ?? "table", input.config?.bodyPreview);
@@ -205,9 +205,10 @@ export const linkedDatabaseViewRoutes: FastifyPluginAsync = async (app) => {
   app.post<{ Params: { id: string } }>("/:id/linked-database-views/tabs", async (req) => {
     const user = requireUser(req);
     const input = parseBody(linkedAdd, req.body);
-    const { databaseId, linkId, requestId, name, type, config = {} } = input;
+    const { databaseId, linkId, requestId, name, type } = input;
     const owner = { pageId: req.params.id, blockId: linkId };
     const { data } = context(user.id, databaseId, owner);
+    const config = withOptionIds(data.properties, input.config ?? {});
     checkOwner(databaseId, owner);
     checkIdentityConfig(user.id, data, config);
     validatePreviewSelection(data.properties, type, config.previewPropertyId);
@@ -228,9 +229,10 @@ export const linkedDatabaseViewRoutes: FastifyPluginAsync = async (app) => {
   app.patch<{ Params: { id: string } }>("/:id/linked-database-views/tabs", async (req) => {
     const user = requireUser(req);
     const input = parseBody(linkedUpdate, req.body);
-    const { databaseId, linkId, viewId: id, name, type, config } = input;
+    const { databaseId, linkId, viewId: id, name, type } = input;
     const owner = { pageId: req.params.id, blockId: linkId };
     const { data } = context(user.id, databaseId, owner);
+    const config = input.config ? withOptionIds(data.properties, input.config) : undefined;
     checkOwner(databaseId, owner);
     const views = owned(databaseId, owner);
     const view = views.find(v => v.id === id);

@@ -234,7 +234,7 @@ POST /api/databases/:id/query
 }
 ```
 
-All fields are optional. `viewId` uses a view's filters and sorts instead. Columns are named by id or name.
+All fields are optional. `viewId` uses a view's filters and sorts instead. Columns are named by id or name. A view's saved filters and format rules may also name select, status and multi-select options by name; the server stores their ids.
 The answer is `{ "rows", "total", "nextCursor", "properties", "people", "related" }`: pass `nextCursor` (opaque; it
 resumes after the last row returned) as `cursor` for the next rows, until it is `null`. Numeric offsets are still accepted.
 `calc` (`{ "propertyId": id or name, "fn": "sum" }`; `propertyId` null with `count_all` counts rows) answers `{ "total", "calc" }` instead of rows: one calculation, as a table's column calculation, over all the filtered rows (`calc` is null when there is no row, 400 `bad_calculation` when the column cannot compute it); `limit`, `cursor`, `sorts` and `columns` are then ignored. `columns` (ids or names) limits the properties and values returned. With `groupBy` (a property id or name) the answer is

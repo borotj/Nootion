@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { HttpError } from "./http.js";
-import { viewConfigSchema, allViewFilters, filterGroupLeaves, formatRuleGroup, formatRuleProperties, BODY_PREVIEW_VIEWS, ROW_LIMIT_VIEWS, type ViewConfig, type ViewType, isActiveFilter, isRelationIdentityOperator, type DatabaseProperty, type DatabaseRow } from "@nootion/shared";
+import { findOption } from "./property-conversion.js";
+import { viewConfigSchema, allViewFilters, mapFilterGroup, isFilterGroup, VALUELESS_OPERATORS, t, type ViewFilter, type FilterGroup, type FormatRule, filterGroupLeaves, formatRuleGroup, formatRuleProperties, BODY_PREVIEW_VIEWS, ROW_LIMIT_VIEWS, type ViewConfig, type ViewType, isActiveFilter, isRelationIdentityOperator, type DatabaseProperty, type DatabaseRow } from "@nootion/shared";
 
 export const viewSettings = viewConfigSchema.pick({
   columns: true, calculations: true, groupHeaderCalcs: true, filters: true, filterMode: true, filterGroup: true, simpleFilters: true, sorts: true,
@@ -54,4 +55,29 @@ export function validateBodyPreview(type: string, mode: ViewConfig["bodyPreview"
 export function validateRowLimit(type: string, limit: ViewConfig["rowLimit"]) {
   if (limit === undefined || limit === null) return;
   if (!ROW_LIMIT_VIEWS.includes(type as ViewType)) throw new HttpError(400, "invalid_input", "Row limits need a table, list, gallery, board or timeline view.");
+}
+
+/**
+ * Option names in filters and format rules, turned into option ids: the query API takes names, and stored conditions compare ids.
+ * Ids and unknown values stay as written (a removed option's id is stale, not an error); a name shared by several options is refused.
+ */
+export function withOptionIds<T extends { filters?: ViewFilter[]; simpleFilters?: ViewFilter[]; filterGroup?: FilterGroup | null; formatRules?: FormatRule[] }>(
+  properties: DatabaseProperty[],
+  config: T,
+): T {
+  const leaf = (f: ViewFilter): ViewFilter => {
+    const prop = properties.find(p => p.id === f.propertyId);
+    if (!prop || typeof f.value !== "string" || f.value === "" || !["select", "status", "multi_select"].includes(prop.type) || VALUELESS_OPERATORS.includes(f.operator)) return f;
+    const { option, ambiguous } = findOption(prop.config.options ?? [], f.value);
+    if (ambiguous) throw new HttpError(400, "ambiguous_option", t("error.rollupFilterOptionAmbiguous", { property: prop.name, value: f.value }));
+    return option ? { ...f, value: option.id } : f;
+  };
+  const node = (n: ViewFilter | FilterGroup) => (isFilterGroup(n) ? mapFilterGroup(n, leaf) : leaf(n));
+  return {
+    ...config,
+    ...(config.filters ? { filters: config.filters.map(leaf) } : {}),
+    ...(config.simpleFilters ? { simpleFilters: config.simpleFilters.map(leaf) } : {}),
+    ...(config.filterGroup ? { filterGroup: mapFilterGroup(config.filterGroup, leaf) } : {}),
+    ...(config.formatRules ? { formatRules: config.formatRules.map(r => ({ ...r, condition: node(r.condition) })) } : {}),
+  };
 }
