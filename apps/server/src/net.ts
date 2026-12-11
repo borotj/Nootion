@@ -66,6 +66,13 @@ export class PrivateAddressError extends Error {
   }
 }
 
+/** Thrown when an address is refused by the caller's own list of allowed addresses (see OutboundOptions.acceptUrl). */
+export class AddressNotAllowedError extends Error {
+  constructor() {
+    super("address not allowed");
+  }
+}
+
 export interface OutboundOptions {
   method?: "GET" | "POST";
   headers?: Record<string, string>;
@@ -83,6 +90,8 @@ export interface OutboundOptions {
    */
   stream?: boolean;
   idleMs?: number;
+  /** Checked on the first address and on each redirection: false refuses it (AddressNotAllowedError). */
+  acceptUrl?: (url: URL) => boolean;
 }
 
 export interface OutboundResponse {
@@ -168,6 +177,7 @@ export async function outboundRequest(target: string | URL, opts: OutboundOption
   const deadline = Date.now() + (opts.timeoutMs ?? 10_000);
   for (let hop = 0; ; hop++) {
     if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("http or https only");
+    if (opts.acceptUrl && !opts.acceptUrl(url)) throw new AddressNotAllowedError();
     const res = await requestOnce(url, opts, deadline);
     const location = res.headers.location;
     if (res.status < 300 || res.status >= 400 || !location || hop >= (opts.maxRedirects ?? 0)) return res;

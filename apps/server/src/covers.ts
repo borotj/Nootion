@@ -18,7 +18,7 @@ import { attachments, coverSearchSettings } from "./db/schema.js";
 import { fileStore } from "./files.js";
 import { HttpError } from "./http.js";
 import { IMAGE_MIME, imageExtension } from "./images.js";
-import { outboundRequest, PrivateAddressError } from "./net.js";
+import { AddressNotAllowedError, outboundRequest, PrivateAddressError } from "./net.js";
 import { decryptSecret, encryptSecret, secretKey } from "./secrets.js";
 
 /**
@@ -305,17 +305,24 @@ export function createCoverSearch(opts: { db: Db; appSecret: string; endpoints?:
 }
 
 /** Downloads an image (PNG, JPEG, WebP or GIF, read from its content) of at most `maxBytes`. */
-export async function downloadImage(url: string, maxBytes: number, allowPrivate = false): Promise<{ data: Buffer; ext: string; mime: string }> {
+export async function downloadImage(
+  url: string,
+  maxBytes: number,
+  allowPrivate = false,
+  opts: { timeoutMs?: number; acceptUrl?: (url: URL) => boolean } = {},
+): Promise<{ data: Buffer; ext: string; mime: string }> {
   let res;
   try {
     res = await outboundRequest(url, {
       headers: { "user-agent": USER_AGENT, accept: "image/*" },
-      timeoutMs: 30_000,
+      timeoutMs: opts.timeoutMs ?? 30_000,
       maxBytes: maxBytes + 1,
       maxRedirects: 5,
       allowPrivate,
+      ...(opts.acceptUrl ? { acceptUrl: opts.acceptUrl } : {}),
     });
   } catch (err) {
+    if (err instanceof AddressNotAllowedError) throw new HttpError(400, "host_not_allowed", t("cover.downloadFailed"));
     if (err instanceof PrivateAddressError) throw new HttpError(400, "cover_private", t("cover.downloadFailed"));
     throw new HttpError(502, "cover_download_failed", t("cover.downloadFailed"));
   }
@@ -330,9 +337,9 @@ export async function downloadImage(url: string, maxBytes: number, allowPrivate 
 export async function attachImage(
   db: Db,
   dataDir: string,
-  input: { pageId: string; userId: string; filename: string; data: Buffer; mime: string },
+  input: { pageId: string; userId: string; filename: string; data: Buffer; mime: string; id?: string },
 ): Promise<string> {
-  const id = randomUUID();
+  const id = input.id ?? randomUUID();
   await fileStore(dataDir).putBuffer(id, input.data, input.mime);
   db.insert(attachments)
     .values({ id, pageId: input.pageId, filename: input.filename, mimeType: input.mime, size: input.data.length, createdBy: input.userId })
