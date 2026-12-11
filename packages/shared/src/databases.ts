@@ -229,6 +229,8 @@ export interface ViewConfig {
   columns?: ViewColumn[];
   /** Calculation shown under each column, by property id. */
   calculations?: Record<string, CalcFunction>;
+  /** Grouped table: also show each group's calculations in its header, next to its row count (default false). */
+  groupHeaderCalcs?: boolean;
   filters?: ViewFilter[];
   /** "and" (default): rows match every filter. "or": rows match at least one. */
   filterMode?: "and" | "or";
@@ -344,6 +346,8 @@ export const viewConfigSchema = z
       .max(500)
       .optional(),
     calculations: z.record(z.string(), z.enum(CALC_FUNCTIONS)).optional(),
+    groupHeaderCalcs: z.boolean().optional()
+      .describe("Grouped table: also show each group's column calculations in its header, next to its row count (default false)."),
     filters: z.array(viewFilterSchema).max(50).optional(),
     filterMode: z.enum(["and", "or"]).optional(),
     filterGroup: filterGroupSchema.nullable().optional(),

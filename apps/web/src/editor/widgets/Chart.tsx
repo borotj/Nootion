@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import type { NodeViewProps } from "@tiptap/react";
 import { NodeViewWrapper } from "@tiptap/react";
 import { BarChart3 } from "lucide-react";
-import { aggregateVisualGroups, chartDisplayDefaults, chartScale, chartColors, chartHeights, chartSorts, chartValueLabels, CHART_TEXT_AUTO, CHART_TEXT_MAX, CHART_TEXT_MIN, CHART_TITLE_MAX, hostRelationProperty, intlLocale, isComputedVisualProperty, nativeChartGroupTypes, orderedOptions, rowsLinkedToHost, t, visualGroupProperty, visualGroupIdentity, visualGroupValue, visualNumericProperty, visualRollupKind, type DatabaseProperty, type DatabaseRow, type DateValue, type ChartColor, type ChartHeight, type ChartSort, type ChartValueLabels, type VisualGroupKey } from "@nootion/shared";
+import { chartGroups, chartDisplayDefaults, chartEmptyValues, CHART_OTHERS_DEFAULT, CHART_OTHERS_LABEL_MAX, CHART_OTHERS_MAX, CHART_OTHERS_MIN, chartScale, chartColors, chartHeights, chartSorts, chartValueLabels, CHART_TEXT_AUTO, CHART_TEXT_MAX, CHART_TEXT_MIN, CHART_TITLE_MAX, hostRelationProperty, intlLocale, isComputedVisualProperty, nativeChartGroupTypes, orderedOptions, rowsLinkedToHost, t, visualGroupProperty, visualGroupIdentity, visualGroupValue, visualNumericProperty, visualRollupKind, type DatabaseProperty, type DatabaseRow, type DateValue, type ChartColor, type ChartEmptyValues, type ChartHeight, type ChartSort, type ChartValueLabels, type RelatedRow, type VisualRowKeys } from "@nootion/shared";
 import { useUserDirectory } from "../../lib/queries";
 import { pageTitle } from "../../lib/tree";
 import { pageIcon } from "../../lib/icons";
@@ -25,11 +25,14 @@ const textSizeOf = (v: unknown): number | null => {
   return typeof n === "number" && Number.isInteger(n) && n >= CHART_TEXT_MIN && n <= CHART_TEXT_MAX ? n : null;
 };
 
-interface Display { chartTitle: string; sort: ChartSort; valueLabels: ChartValueLabels; valueAxis: boolean; fromZero: boolean; textSize: number | null; chartHeight: ChartHeight; color: ChartColor; grid: boolean }
+interface Display { chartTitle: string; sort: ChartSort; valueLabels: ChartValueLabels; valueAxis: boolean; fromZero: boolean; textSize: number | null; chartHeight: ChartHeight; color: ChartColor; grid: boolean; emptyValues: ChartEmptyValues; others: boolean; othersMaxGroups: number; othersLabel: string }
+/** Narrowest step between columns or points before the plot scrolls sideways rather than squeezing them. */
+const MIN_STEP_PX = 22;
 const CHART_PLOT_PX: Record<ChartHeight, number> = { compact: 120, normal: 170, tall: 260 };
 const LINE_HEX = "#2383e2";
 
-const GROUPABLE = (nativeChartGroupTypes as readonly string[]).filter(type => type !== "title");
+// The grouping a chart without one falls back to: relations were not groupable before, so they never become that default.
+const GROUPABLE = (nativeChartGroupTypes as readonly string[]).filter(type => type !== "title" && type !== "relation");
 type RollupTargets = Record<string, DatabaseProperty | null>;
 function visualFormat(n: number, prop: DatabaseProperty, targets: RollupTargets) {
   const kind = visualRollupKind(prop);
@@ -44,10 +47,12 @@ function keysOf(
   prop: DatabaseProperty | undefined,
   people: Record<string, string>,
   targets: RollupTargets,
-): VisualGroupKey[] | null {
+  related: Record<string, RelatedRow>,
+): VisualRowKeys {
   if (!prop) return [{ key: "all", label: t("widget.chartAll") }];
   const v = prop.type === "title" ? row.title : row.values[prop.id];
   const none = { key: "", label: t("widget.chartNone"), order: 1e9 };
+  if (isComputedVisualProperty(prop) && v == null) return { empty: true, computed: true };
   if (isComputedVisualProperty(prop) || (prop.type === "number" && v != null)) {
     const scalar = visualGroupValue(prop, v);
     if (!scalar) return null;
@@ -58,7 +63,7 @@ function keysOf(
     return [{ key: visualGroupIdentity(scalar), label, ...(typeLabel ? { typeLabel } : {}), ...(scalar.kind === "boolean" ? { order: scalar.value ? 0 : 1 } : scalar.kind === "number" ? { sortKey: scalar.value } : {}) }];
   }
   if (v === null || v === undefined || v === "" || (Array.isArray(v) && !v.length))
-    return prop.type === "checkbox" ? [{ key: "no", label: t("common.no"), order: 1 }] : [none];
+    return prop.type === "checkbox" ? [{ key: "no", label: t("common.no"), order: 1 }] : { empty: true, computed: false };
   switch (prop.type) {
     case "select":
     case "status":
@@ -71,6 +76,9 @@ function keysOf(
         return o ? { key: id, label: o.name, color: OPTION_HEX[o.color], order: i } : none;
       });
     }
+    case "relation":
+      // One group per linked row, named by its title; a row linked to several counts in each.
+      return [...new Set(v as string[])].map((id) => ({ key: `row:${id}`, label: related[id]?.title || t("common.untitled") }));
     case "checkbox":
       return v ? [{ key: "yes", label: t("common.yes"), order: 0 }] : [{ key: "no", label: t("common.no"), order: 1 }];
     case "person":
@@ -91,9 +99,13 @@ function keysOf(
   }
 }
 
-function groups(rows: DatabaseRow[], group: DatabaseProperty | undefined, measure: DatabaseProperty | undefined, people: Record<string, string>, targets: RollupTargets, kind: Kind, sort: ChartSort): Group[] | null {
-  const list = aggregateVisualGroups(rows, measure, row => keysOf(row, group, people, targets), kind === "donut", t("widget.chartOther"), sort);
-  return list?.map((g, i) => ({ ...g, color: g.color ?? PALETTE[i % PALETTE.length]! })) ?? null;
+function groups(rows: DatabaseRow[], group: DatabaseProperty | undefined, measure: DatabaseProperty | undefined, people: Record<string, string>, targets: RollupTargets, related: Record<string, RelatedRow>, kind: Kind, display: Display): { list: Group[]; leftOut: number } | null {
+  const result = chartGroups(rows, measure, row => keysOf(row, group, people, targets, related), kind === "donut", display.sort, {
+    emptyValues: display.emptyValues,
+    emptyKey: { key: "", label: t("widget.chartNone"), order: 1e9 },
+    others: { enabled: display.others, maxGroups: display.othersMaxGroups, label: display.othersLabel.trim() || t("widget.chartOther") },
+  });
+  return result && { list: result.groups.map((g, i) => ({ ...g, color: g.color ?? PALETTE[i % PALETTE.length]! })), leftOut: result.leftOut };
 }
 
 export function ChartView({ node, updateAttributes, editor, extension }: NodeViewProps) {
@@ -101,7 +113,10 @@ export function ChartView({ node, updateAttributes, editor, extension }: NodeVie
   const display: Display = { chartTitle: attrs.chartTitle, sort: chartSorts.includes(attrs.sort) ? attrs.sort : "auto",
     valueLabels: chartValueLabels.includes(attrs.valueLabels) ? attrs.valueLabels : "auto", valueAxis: attrs.valueAxis !== false, fromZero: attrs.fromZero !== false,
     textSize: textSizeOf(attrs.textSize), chartHeight: chartHeights.includes(attrs.chartHeight) ? attrs.chartHeight : "normal",
-    color: chartColors.includes(attrs.color) ? attrs.color : "auto", grid: attrs.grid !== false };
+    color: chartColors.includes(attrs.color) ? attrs.color : "auto", grid: attrs.grid !== false,
+    emptyValues: chartEmptyValues.includes(attrs.emptyValues) ? attrs.emptyValues : "unavailable", others: attrs.others !== false,
+    othersMaxGroups: Number.isInteger(attrs.othersMaxGroups) && attrs.othersMaxGroups >= CHART_OTHERS_MIN && attrs.othersMaxGroups <= CHART_OTHERS_MAX ? attrs.othersMaxGroups : CHART_OTHERS_DEFAULT,
+    othersLabel: typeof attrs.othersLabel === "string" ? attrs.othersLabel.slice(0, CHART_OTHERS_LABEL_MAX) : "" };
   // The page this chart is shown in, for "only rows linked to this page".
   const hostPageId = (extension.options as { pageId?: string | null }).pageId ?? null;
   const editable = editor.isEditable && !isPublic(extension);
@@ -120,12 +135,15 @@ export function ChartView({ node, updateAttributes, editor, extension }: NodeVie
   const computed = hasComputedFilters || !!(groupProp && isComputedVisualProperty(groupProp)) || !!(numberProp && isComputedVisualProperty(numberProp));
   const grouped = useMemo(
     () => data && !invalidConfig && !computedFilterUnavailable && (!computed || calculationReady)
-      ? groups(rows, groupProp, numberProp, people, data.rollupTargets, attrs.kind, display.sort) : null,
-    [data, rows, groupProp, numberProp, people, attrs.kind, display.sort, invalidConfig, computedFilterUnavailable, computed, calculationReady],
+      ? groups(rows, groupProp, numberProp, people, data.rollupTargets, data.related, attrs.kind, display) : null,
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the display settings that change grouping are listed one by one
+    [data, rows, groupProp, numberProp, people, attrs.kind, display.sort, display.emptyValues, display.others, display.othersMaxGroups, display.othersLabel, invalidConfig, computedFilterUnavailable, computed, calculationReady],
   );
   // One chosen color replaces the option/palette colors (a donut keeps one color per slice).
   const single = display.color !== "auto" && attrs.kind !== "donut" ? OPTION_HEX[display.color] : undefined;
-  const list = useMemo(() => (single && grouped ? grouped.map((g) => ({ ...g, color: single })) : grouped), [grouped, single]);
+  const list = useMemo(() => (single && grouped ? grouped.list.map((g) => ({ ...g, color: single })) : grouped?.list ?? null), [grouped, single]);
+  // Rows left out for an empty value are said under the chart, once the chart is set to leave them out.
+  const leftOut = display.emptyValues !== "unavailable" ? grouped?.leftOut ?? 0 : 0;
   // Keeps the chart's height while it waits for a fresh calculation, so the page does not jump.
   const body = useRef<HTMLDivElement>(null);
   const lastHeight = useRef<number | undefined>(undefined);
@@ -164,13 +182,14 @@ export function ChartView({ node, updateAttributes, editor, extension }: NodeVie
         <p role="alert" data-widget-invalid-view className={empty}>{identityUnavailable ? t("filter.identityUnavailable") : `${t("widget.view")}: ${t("error.notFound")}`}</p>
       ) : !data || (computed && !calculationReady && db.isFetching) ? (
         <p className={empty} style={{ minHeight: lastHeight.current }}>{t("common.loading")}</p>
-      ) : list === null || (!list.length && rows.length > 0) ? (
+      ) : list === null || (!list.length && rows.length > (grouped?.leftOut ?? 0)) ? (
         <p role="alert" data-widget-value-unavailable className={empty}>{t("widget.valueUnavailable")}</p>
       ) : !list.length ? (
         <p className={empty}>{t("widget.rowsEmpty")}</p>
       ) : (
         <div ref={body}>
           <ChartBody kind={attrs.kind} list={list} fmt={fmt} display={display} integer={!numberProp} fmtTick={fmtTick} />
+          {leftOut > 0 && <p data-chart-left-out={leftOut} className="mt-1 text-xs text-neutral-400">{t("widget.chartLeftOut", { count: leftOut })}</p>}
         </div>
       )}
       {settings.panel(
@@ -236,6 +255,36 @@ export function ChartView({ node, updateAttributes, editor, extension }: NodeVie
               <Field label={t("widget.chartTitle")}>
                 <input className={field} value={attrs.chartTitle} maxLength={CHART_TITLE_MAX} placeholder={pageTitle(data.title)} onChange={(e) => updateAttributes({ chartTitle: e.target.value })} />
               </Field>
+              <Field label={t("widget.chartEmptyValues")}>
+                <select className={field} value={display.emptyValues} onChange={(e) => updateAttributes({ emptyValues: e.target.value })}>
+                  {chartEmptyValues.map((v) => <option key={v} value={v}>{t(`widget.chartEmptyValues_${v}`)}</option>)}
+                </select>
+              </Field>
+              <label className="flex items-center gap-2 text-xs">
+                <input type="checkbox" checked={display.others} onChange={(e) => updateAttributes({ others: e.target.checked })} />
+                {t("widget.chartOthers")}
+              </label>
+              {display.others && (
+                <div className="flex gap-2">
+                  <Field label={t("widget.chartOthersMax")}>
+                    <input
+                      type="number"
+                      className={field}
+                      min={CHART_OTHERS_MIN}
+                      max={CHART_OTHERS_MAX}
+                      step={1}
+                      defaultValue={display.othersMaxGroups}
+                      onChange={(e) => {
+                        const n = Number(e.target.value);
+                        if (Number.isInteger(n) && n >= CHART_OTHERS_MIN && n <= CHART_OTHERS_MAX) updateAttributes({ othersMaxGroups: n });
+                      }}
+                    />
+                  </Field>
+                  <Field label={t("widget.chartOthersLabel")}>
+                    <input className={field} value={display.othersLabel} maxLength={CHART_OTHERS_LABEL_MAX} placeholder={t("widget.chartOther")} onChange={(e) => updateAttributes({ othersLabel: e.target.value })} />
+                  </Field>
+                </div>
+              )}
               <Field label={t("widget.chartSort")}>
                 <select className={field} value={display.sort} onChange={(e) => updateAttributes({ sort: e.target.value })}>
                   {chartSorts.map((s) => <option key={s} value={s}>{t(`widget.chartSort_${s}`)}</option>)}
@@ -439,12 +488,13 @@ function ChartBody({ kind, list, fmt, fmtTick, display, integer }: { kind: Kind;
   }
 
   // Columns and line share a plot: values up, groups along. Laid out in CSS pixels at the box's real width.
-  const W = Math.max(width, 120);
   const scale = chartScale(list.map((g) => g.value), kind === "column" || display.fromZero, integer);
   const tickDecimals = Math.max(0, ...scale.ticks.map((tick) => (String(tick).split(".")[1] ?? "").length));
   const tickLabels = scale.ticks.map((tick) => fmtTick(tick, tickDecimals));
   const axisW = display.valueAxis ? Math.max(...tickLabels.map(measure)) + 8 : 0;
   const pad = { l: axisW + 4, r: 6 };
+  // More groups than the default fold (with "Others" off or further) widen the plot, which then scrolls sideways.
+  const W = Math.max(width, 120, list.length > CHART_OTHERS_DEFAULT ? pad.l + pad.r + list.length * MIN_STEP_PX : 0);
   const step = (W - pad.l - pad.r) / list.length;
   const valueTexts = list.map((g) => fmt(g.value));
   const valueW = Math.max(...valueTexts.map(measure));
@@ -466,8 +516,8 @@ function ChartBody({ kind, list, fmt, fmtTick, display, integer }: { kind: Kind;
   const barW = Math.max(Math.min(step * 0.7, 56), 2);
   return (
     <div className={box} data-chart={kind} data-chart-labels={showValues ? (vertical ? "vertical" : "horizontal") : "hover"} onPointerDown={keepFocus}>
-      <div ref={ref}>
-      <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} className="block max-w-full overflow-visible" style={{ fontSize: FONT_PX }}>
+      <div ref={ref} className={W > width ? "thin-scroll overflow-x-auto" : undefined} data-chart-scroll={W > width ? "" : undefined}>
+      <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} className={`block overflow-visible ${W > width ? "" : "max-w-full"}`} style={{ fontSize: FONT_PX }}>
         {scale.ticks.map((tick, i) => (
           <g key={tick} data-chart-tick={display.valueAxis ? tickLabels[i] : undefined}>
             {display.grid && <line x1={pad.l} x2={W - pad.r} y1={y(tick)} y2={y(tick)} className="stroke-neutral-200 dark:stroke-neutral-800" strokeDasharray="2 3" />}

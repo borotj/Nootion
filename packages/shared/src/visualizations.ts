@@ -4,7 +4,7 @@ type VisualProperty = Pick<DatabaseProperty, "type" | "config">;
 type NumericKind = "number" | "count" | "percent" | "days";
 
 const numericTypes = ["number", "currency", "percent"];
-export const nativeChartGroupTypes = ["title", "status", "select", "multi_select", "checkbox", "person", "created_by", "last_edited_by", "date", "created_time", "last_edited_time", "text", "url", "email", "number"] as const;
+export const nativeChartGroupTypes = ["title", "status", "select", "multi_select", "checkbox", "person", "created_by", "last_edited_by", "date", "created_time", "last_edited_time", "text", "url", "email", "number", "relation"] as const;
 export const isComputedVisualProperty = (prop: VisualProperty) => prop.type === "formula" || prop.type === "rollup";
 
 /** A rollup's configured function fixes its scalar kind; formulas are typed at evaluation time. */
@@ -91,7 +91,23 @@ export type ChartHeight = (typeof chartHeights)[number];
 export const chartColors = ["auto", ...OPTION_COLORS] as const;
 export type ChartColor = (typeof chartColors)[number];
 export const CHART_TITLE_MAX = 200;
-export const chartDisplayDefaults = { chartTitle: "", sort: "auto" as ChartSort, valueLabels: "auto" as ChartValueLabels, valueAxis: true, fromZero: true, textSize: null as number | null, chartHeight: "normal" as ChartHeight, color: "auto" as ChartColor, grid: true };
+/**
+ * Rows whose grouping or measured value is empty: `unavailable` (the default) keeps the chart unavailable when a computed
+ * value is empty, as before; `exclude` leaves those rows out; `group` puts rows without a group in the empty group.
+ * Formula errors and non-finite values keep the chart unavailable in every mode.
+ */
+export const chartEmptyValues = ["unavailable", "exclude", "group"] as const;
+export type ChartEmptyValues = (typeof chartEmptyValues)[number];
+/** Groups shown before the rest is folded into "Others". */
+export const CHART_OTHERS_MIN = 2;
+export const CHART_OTHERS_MAX = 50;
+export const CHART_OTHERS_DEFAULT = 12;
+export const CHART_OTHERS_LABEL_MAX = 100;
+export const chartDisplayDefaults = {
+  chartTitle: "", sort: "auto" as ChartSort, valueLabels: "auto" as ChartValueLabels, valueAxis: true, fromZero: true, textSize: null as number | null,
+  chartHeight: "normal" as ChartHeight, color: "auto" as ChartColor, grid: true,
+  emptyValues: "unavailable" as ChartEmptyValues, others: true, othersMaxGroups: CHART_OTHERS_DEFAULT, othersLabel: "",
+};
 
 const NONE_GROUP = "group:";
 function compareAxis(a: VisualGroup, b: VisualGroup): number {
@@ -143,25 +159,53 @@ export function chartScale(values: readonly number[], fromZero: boolean, integer
 }
 export interface VisualGroup extends VisualGroupKey { value: number }
 
-/** Group the already authorized, filtered native rows. Null means the entire result is unavailable. */
-export function aggregateVisualGroups(
+/** What a row is grouped under: its keys, an empty value (`computed`: a formula or rollup gave no result), or null when unavailable. */
+export type VisualRowKeys = VisualGroupKey[] | { empty: true; computed: boolean } | null;
+
+export interface ChartGroupOptions {
+  emptyValues?: ChartEmptyValues;
+  /** The group of rows without a value, when they are grouped. */
+  emptyKey?: VisualGroupKey;
+  /** Fold the smallest groups beyond `maxGroups` into one group named `label`. */
+  others?: { enabled: boolean; maxGroups: number; label: string };
+}
+
+/**
+ * Group the already authorized, filtered native rows. Null means the entire result is unavailable; `leftOut` counts the
+ * rows left out because their value or group was empty.
+ */
+export function chartGroups(
   rows: readonly DatabaseRow[],
   measure: DatabaseProperty | undefined,
-  keysOf: (row: DatabaseRow) => VisualGroupKey[] | null,
+  keysOf: (row: DatabaseRow) => VisualRowKeys,
   donut: boolean,
-  otherLabel: string,
   sort: ChartSort = "auto",
-): VisualGroup[] | null {
+  options: ChartGroupOptions = {},
+): { groups: VisualGroup[]; leftOut: number } | null {
+  const mode = options.emptyValues ?? "unavailable";
+  const emptyKey = options.emptyKey ?? { key: "", label: "", order: 1e9 };
+  const others = options.others ?? { enabled: true, maxGroups: CHART_OTHERS_DEFAULT, label: "Others" };
   const map = new Map<string, VisualGroup>();
+  let leftOut = 0;
   for (const row of rows) {
-    const keys = keysOf(row);
+    let keys = keysOf(row);
     if (!keys) return null;
+    if (!Array.isArray(keys)) {
+      if (mode === "exclude") {
+        leftOut++;
+        continue;
+      }
+      if (mode === "unavailable" && keys.computed) return null;
+      keys = [emptyKey];
+    }
     const raw = measure ? row.values[measure.id] : undefined;
     const n = measure ? visualNumber(measure, raw) : 1;
     if (n === null) {
-      // Only a genuinely empty stored numeric cell can be omitted from a sum.
-      if (measure && !isComputedVisualProperty(measure) && raw == null) continue;
-      return null;
+      if (raw != null) return null;
+      // A genuinely empty stored numeric cell is left out of a sum; an empty computed one only when asked.
+      if (measure && isComputedVisualProperty(measure) && mode === "unavailable") return null;
+      leftOut++;
+      continue;
     }
     for (const key of keys) {
       const id = "group:" + key.key;
@@ -182,14 +226,26 @@ export function aggregateVisualGroups(
     if (list.some(group => group.value < 0) || !Number.isFinite(total) || total <= 0) return null;
   }
   list = sortGroups(list, sort);
-  const maxGroups = 12;
-  if (list.length > maxGroups) {
+  const maxGroups = Math.min(Math.max(Math.trunc(others.maxGroups) || CHART_OTHERS_DEFAULT, CHART_OTHERS_MIN), CHART_OTHERS_MAX);
+  if (others.enabled && list.length > maxGroups) {
     const rest = list.slice(maxGroups - 1);
     const value = rest.reduce((sum, group) => sum + group.value, 0);
     if (!Number.isFinite(value)) return null;
-    list = [...list.slice(0, maxGroups - 1), { key: "other", label: otherLabel, value }];
+    list = [...list.slice(0, maxGroups - 1), { key: "other", label: others.label, value }];
   }
-  return list;
+  return { groups: list, leftOut };
+}
+
+/** `chartGroups` with the default settings (computed empties unavailable, "Others" beyond 12 groups). */
+export function aggregateVisualGroups(
+  rows: readonly DatabaseRow[],
+  measure: DatabaseProperty | undefined,
+  keysOf: (row: DatabaseRow) => VisualGroupKey[] | null,
+  donut: boolean,
+  otherLabel: string,
+  sort: ChartSort = "auto",
+): VisualGroup[] | null {
+  return chartGroups(rows, measure, keysOf, donut, sort, { others: { enabled: true, maxGroups: CHART_OTHERS_DEFAULT, label: otherLabel } })?.groups ?? null;
 }
 
 /** Whether a property can restrict a chart to the rows linked to the page that shows it. */

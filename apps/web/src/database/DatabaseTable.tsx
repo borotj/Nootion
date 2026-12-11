@@ -22,7 +22,6 @@ import {
   type ViewContext,
   calcLabel,
   t,
-  type MessageKey,
   calcFunctionsFor,
   computeCalc,
   formulaCalcInput,
@@ -45,11 +44,12 @@ import { PropertyMenu } from "./PropertyMenu";
 import { PropertyIcon } from "./icons";
 import { Popover } from "./Popover";
 import { newOption } from "./OptionPicker";
-import { formatCalc, numberFormatOf, typeLabel } from "./format";
+import { calcFormatProp, calcShort, formatCalc, typeLabel } from "./format";
 import { useActiveView, useDatabase, useDatabaseActions, useDatabaseList, useViewSlice } from "./hooks";
 import { ViewBar } from "./ViewBar";
 import { BoardView } from "./BoardView";
 import { RowCards } from "./RowCards";
+import { CalcSummary } from "./CalcSummary";
 import { GalleryView, ListView } from "./MoreViews";
 import { CalendarView } from "./Calendar";
 import { TimelineView } from "./TimelineView";
@@ -638,6 +638,7 @@ export function TableView({
                       {g.option ? <OptionChip option={g.option} status={groupProp?.type === "status"} /> : <span className="font-medium">{g.label}</span>}
                       <span className="text-xs text-neutral-400">{sizeOf(g)}</span>
                     </button>
+                    {view?.config.groupHeaderCalcs && <CalcSummary data={data} view={view} rows={g.rows} groupKey={g.key} columns={visible} className="ml-2" />}
                   </div>
                   {open && shownRows.map((r) => renderRow(r))}
                   {open && cut && !paging && <ShowMoreRows shown={limit} total={openRows(groups)} onMore={more} className="sticky left-0" />}
@@ -848,7 +849,6 @@ function uniqueName(data: DatabaseData, base: string) {
 }
 
 /** Short labels shown before the result under a column. */
-const calcShort = (fn: CalcFunction) => t(`calc.short.${fn}` as MessageKey);
 
 function columnValues(data: DatabaseData, prop: DatabaseProperty, rows = data.rows): { values: CellValue[]; type: PropertyType } {
   const values = rows.map((r) => (prop.type === "title" ? r.title : (r.values[prop.id] ?? null)));
@@ -876,12 +876,6 @@ function calcColumn(data: DatabaseData, prop: DatabaseProperty, fn: CalcFunction
   const result = calcFunctionsFor(type).includes(fn) ? computeCalc(fn, values, type) : null;
   byFn.set(fn, result);
   return result;
-}
-
-/** Property whose number format applies to a column's result (a rollup's target for rollups). */
-function calcFormatProp(data: DatabaseData, prop: DatabaseProperty) {
-  const p = prop.type === "rollup" ? (data.rollupTargets[prop.id] ?? null) : prop;
-  return p && numberFormatOf(p);
 }
 
 function RelationSetup({ data, onCreate }: { data: DatabaseData; onCreate: (databaseId: string, name: string, twoWay: boolean) => void }) {
