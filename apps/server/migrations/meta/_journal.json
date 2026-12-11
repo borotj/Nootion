@@ -400,6 +400,13 @@
       "when": 1796558152597,
       "tag": "0058_cover_search",
       "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "6",
+      "when": 1796951360796,
+      "tag": "0059_property_snapshots",
+      "breakpoints": true
     }
   ]
 }

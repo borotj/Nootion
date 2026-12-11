@@ -69,6 +69,9 @@ describe("MCP server", () => {
       "create_database_property",
       "update_database_property",
       "delete_database_property",
+      "convert_database_property",
+      "restore_database_property_snapshot",
+      "merge_select_options",
       "create_database_view",
       "update_database_view",
       "delete_database_view",
@@ -299,7 +302,7 @@ describe("MCP server", () => {
       const client = await connect(await token([personal], readOnly));
       try {
         const { tools } = await client.listTools();
-        expect(tools).toHaveLength(readOnly ? 18 : 50);
+        expect(tools).toHaveLength(readOnly ? 18 : 53);
         for (const tool of tools) checkPatterns(tool.inputSchema, tool.name);
         for (const name of ["read_page", "query_database"]) {
           const schema = tools.find(t => t.name === name)!.inputSchema;
@@ -532,6 +535,36 @@ describe("MCP server", () => {
     expect(loop.error).toBe(true);
     expect(loop.text).toContain("Total score");
     expect(loop.text).toContain("Project totals");
+  });
+
+  it("converts a property with a mapping, restores it and merges select options", async () => {
+    const client = await connect(await token([personal], false));
+    const invoke = async (name: string, args: Record<string, unknown>) => {
+      const result = await call(client, name, args);
+      expect(result.error, result.text).toBe(false);
+      return result.json();
+    };
+    const db = await invoke("create_database", { spaceId: personal, title: "Synthetic converts", columns: [{ name: "Kind", type: "text" }] });
+    const kind = (await invoke("get_database_schema", { databaseId: db.id })).properties.find((p: { name: string }) => p.name === "Kind");
+    for (const value of ["red", "Red ", "RED", "blue", "other"]) await invoke("add_database_row", { databaseId: db.id, values: { Kind: value } });
+    const mapping = { red: "Red", blue: "Blue" };
+    const preview = await invoke("convert_database_property", { databaseId: db.id, propertyId: kind.id, type: "select", mapping, dryRun: true });
+    expect(preview).toMatchObject({ dryRun: true, resultingOptions: 3, unmatched: [{ value: "other", rows: 1 }] });
+    expect((await invoke("get_database_schema", { databaseId: db.id })).properties.find((p: { id: string }) => p.id === kind.id).type).toBe("text");
+    const done = await invoke("convert_database_property", { databaseId: db.id, propertyId: kind.id, type: "select", mapping });
+    expect(done.snapshotId).toBeTruthy();
+    const schema = (await invoke("get_database_schema", { databaseId: db.id })).properties.find((p: { id: string }) => p.id === kind.id);
+    expect(schema.type).toBe("select");
+    const red = schema.config.options.find((o: { name: string }) => o.name === "Red").id;
+    const other = schema.config.options.find((o: { name: string }) => o.name === "other").id;
+    const merged = await invoke("merge_select_options", { databaseId: db.id, propertyId: kind.id, from: [other], into: red });
+    expect(merged).toMatchObject({ rows: 1, merged: [other], into: red });
+    const rows = (await invoke("query_database", { databaseId: db.id })).rows.map((r: { values: Record<string, unknown> }) => r.values.Kind);
+    expect(rows.filter((v: unknown) => v === "Red")).toHaveLength(4);
+    // The merge changed the options, so the conversion's snapshot no longer applies.
+    const stale = await call(client, "restore_database_property_snapshot", { databaseId: db.id, propertyId: kind.id });
+    expect(stale.error).toBe(true);
+    expect(stale.text).toContain("no longer");
   });
 
   it("reads nested calculations through MCP without crossing token space boundaries", async () => {
