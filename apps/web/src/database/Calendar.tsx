@@ -15,6 +15,7 @@ import {
   type OptionColor,
 } from "@nootion/shared";
 import { RowTitle, useAddRow, type MoreViewProps } from "./MoreViews";
+import { formatAttrs, useRowFormats } from "./formatting";
 import { OPTION_CLASSES } from "./format";
 
 /** First day of the week in the user's language (1 = Monday, as getDay() counts, 0 = Sunday). */
@@ -107,6 +108,7 @@ export function CalendarGrid({
   tools?: ReactNode;
 }) {
   const navigate = useNavigate();
+  const formats = useRowFormats();
   const today = localDay(new Date());
   const [anchor, setAnchor] = useState(today);
   const [over, setOver] = useState<string | null>(null);
@@ -222,6 +224,7 @@ export function CalendarGrid({
                     }}
                     onClick={() => navigate(entry.href)}
                     title={[entry.row.title || t("common.untitled"), entry.hint].filter(Boolean).join(" · ")}
+                    {...formatAttrs(formats.get(entry.row.id)?.row)}
                     data-row={entry.row.id}
                     className={`cursor-pointer ${goesOn ? "truncate" : "sm:truncate"} rounded px-1 py-0.5 text-[11px] leading-tight shadow-sm hover:brightness-95 sm:text-xs ${isFirst ? "" : "-ml-1 rounded-l-none border-l-0 sm:-ml-1.5"} ${isLast ? "" : "-mr-1 rounded-r-none border-r-0 sm:-mr-1.5"} ${
                       entry.color
@@ -237,7 +240,7 @@ export function CalendarGrid({
                         </span>
                       )}
                       {!isFirst && <span className="mr-0.5 opacity-50">↳</span>}
-                      <RowTitle row={entry.row} />
+                      <RowTitle row={entry.row} badgesFirst />
                       {goesOn && isLast && entry.endTime && <span className="ml-1 tabular-nums opacity-70">→ {entry.endTime}</span>}
                     </span>
                   </div>

@@ -24,6 +24,7 @@ import { pageTitle } from "../lib/tree";
 import { pageIcon } from "../lib/icons";
 import { ROWS_BATCH, ShowMoreRows, useShownRows } from "./progressive";
 import { RowBody, hasBody, useRowBodies } from "./RowBodies";
+import { FormatBadge, formatAttrs, useRowFormat, useRowFormats } from "./formatting";
 
 export interface MoreViewProps {
   data: DatabaseData;
@@ -49,11 +50,13 @@ function RowValues({
   fileUrl,
   className,
 }: Omit<MoreViewProps, "ctx" | "rows" | "editable"> & { row: DatabaseRow; className: string }) {
+  const { format } = useRowFormat(row.id);
   return (
     <>
       {shownProps(data, view, row).map((c) => (
         <div
           key={c.prop.id}
+          {...formatAttrs(format?.cells[c.prop.id])}
           className={`flex items-start text-xs [&_[role=gridcell]]:min-h-0 [&_[role=gridcell]]:py-0.5 [&_[role=gridcell]]:hover:bg-transparent ${className}`}
           title={c.prop.name}
         >
@@ -75,18 +78,25 @@ function RowValues({
               onCreateOption={() => Promise.reject(new Error("read-only"))}
             />
           </div>
+          {format?.cells[c.prop.id]?.badge && <FormatBadge badge={format.cells[c.prop.id]!.badge!} className="px-1 py-0.5" />}
         </div>
       ))}
     </>
   );
 }
 
-export const RowTitle = ({ row }: { row: DatabaseRow }) => (
-  <>
-    {row.icon && <span className="mr-1">{pageIcon(row.icon)}</span>}
-    {row.title ? row.title : <span className="text-neutral-400">{pageTitle("")}</span>}
-  </>
-);
+/** A row's icon and title, with its formatting badges after it (before it where the title gets cut, as in a calendar). */
+export function RowTitle({ row, badgesFirst }: { row: DatabaseRow; badgesFirst?: boolean }) {
+  const { titleBadges } = useRowFormat(row.id);
+  return (
+    <>
+      {badgesFirst && titleBadges.map((b, i) => <FormatBadge key={i} badge={b} className="mr-1" />)}
+      {row.icon && <span className="mr-1">{pageIcon(row.icon)}</span>}
+      {row.title ? row.title : <span className="text-neutral-400">{pageTitle("")}</span>}
+      {!badgesFirst && titleBadges.map((b, i) => <FormatBadge key={i} badge={b} className="ml-1.5" />)}
+    </>
+  );
+}
 
 /** Adds a row with the view's values (and any given ones), then opens it. */
 export function useAddRow({ actions, ctx, view, rowHref }: Pick<MoreViewProps, "actions" | "ctx" | "view" | "rowHref">) {
@@ -115,12 +125,14 @@ function LineView(props: MoreViewProps) {
   const shown = rows.slice(0, limit);
   const excerpt = bodyPreviewOf(props.view) === "excerpt";
   const body = useRowBodies(props.data.id, props.view, shown, excerpt && !props.fileUrl);
+  const formats = useRowFormats();
   return (
     <div className="text-sm">
       <ul className="divide-y divide-neutral-100 dark:divide-neutral-800">
         {shown.map((row) => (
           <li
             key={row.id}
+            {...formatAttrs(formats.get(row.id)?.row)}
             onClick={(e) => !(e.target as HTMLElement).closest("a") && navigate(rowHref(row))}
             aria-label={row.title || t("common.untitled")}
             className="flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-0.5 rounded px-2 py-1.5 hover:bg-neutral-50 dark:hover:bg-neutral-800/60"
@@ -158,10 +170,11 @@ function ReadingView(props: MoreViewProps) {
   const { limit, more, paging } = useShownRows(`${props.data.id}|${props.view.id}|full`, 5, rowLimitOf(props.view));
   const shown = rows.slice(0, limit);
   const body = useRowBodies(props.data.id, props.view, shown, !props.fileUrl);
+  const formats = useRowFormats();
   return (
     <div className="text-sm" data-reading-view>
       {shown.map((row) => (
-        <article key={row.id} aria-label={row.title || t("common.untitled")} className="border-b border-neutral-100 py-4 first:pt-1 last:border-0 dark:border-neutral-800">
+        <article key={row.id} {...formatAttrs(formats.get(row.id)?.row)} aria-label={row.title || t("common.untitled")} className="border-b border-neutral-100 py-4 first:pt-1 last:border-0 dark:border-neutral-800">
           <header className="mb-2 flex flex-wrap items-baseline gap-x-3 gap-y-1">
             <Link to={rowHref(row)} className="row-body-title min-w-0 max-w-full text-lg leading-snug font-semibold break-words hover:underline">
               <RowTitle row={row} />
@@ -261,6 +274,7 @@ export function GalleryView(props: MoreViewProps) {
   const aspect = autoFrame ? frame : view.config.previewAspect!;
   const coverBox = aspect === "portrait" ? "aspect-[5/7]" : "aspect-[16/9]";
   const fit = { imageFit: view.config.imageFit, previewAspect: aspect };
+  const formats = useRowFormats();
   return (
     <div
       className="grid gap-3 text-sm"
@@ -271,6 +285,7 @@ export function GalleryView(props: MoreViewProps) {
       {rows.slice(0, limit).map((row) => (
         <article
           key={`${view.id}:${row.id}`} // a new view measures its own images
+          {...formatAttrs(formats.get(row.id)?.row)}
           onClick={(e) => !(e.target as HTMLElement).closest("a") && navigate(rowHref(row))}
           aria-label={row.title || t("common.untitled")}
           className={`${card} flex cursor-pointer flex-col hover:bg-neutral-50 dark:hover:bg-neutral-700/60`}

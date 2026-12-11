@@ -6,6 +6,7 @@ import type { DatabaseSlice } from "./viewSlices.js";
 import { VIEW_TYPES, filterGroupSchema, viewFilterSchema, viewSortSchema, type FilterGroup, type ViewFilter, type ViewSort, type ViewType } from "./views.js";
 import { t } from "./i18n/index.js";
 import { buttonConfigSchema } from "./buttons.js";
+import { formatRulesSchema, type FormatRule } from "./formatRules.js";
 
 export const PROPERTY_TYPES = [
   "title",
@@ -278,6 +279,8 @@ export interface ViewConfig {
    * filters and sorts. Omitted or null: every row, a batch at a time as the reader scrolls.
    */
   rowLimit?: number | null;
+  /** Conditional formatting, in order: the first matching rule wins for a target (see formatRules.ts). */
+  formatRules?: FormatRule[];
 }
 
 /** The view types that can limit their rows; others keep a saved limit dormant. */
@@ -369,6 +372,7 @@ export const viewConfigSchema = z
     bodyPreviewBlocks: z.number().int().min(1).max(BODY_PREVIEW_MAX_BLOCKS).optional(),
     rowLimit: z.number().int().min(1).max(ROW_LIMIT_MAX).nullable().optional()
       .describe("Rows the app shows before Show more (1-500), after filters and sorts; per column on a board; null shows every row. Not for calendar views."),
+    formatRules: formatRulesSchema.optional(),
   })
   .passthrough();
 

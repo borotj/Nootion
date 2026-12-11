@@ -4,7 +4,7 @@ import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
-import { allViewFilters, COVER_GRADIENTS, hostRelationProperty, visualNumericProperty, visualGroupProperty, OPTION_COLORS, SEARCH_KINDS, VIEW_TYPES, ROW_LIMIT_VIEWS, isRelationIdentityOperator, isRelationIdentityValue, propertyConfigSchema, type DatabaseRow, type DatabaseViewInfo, uniqueIdText, type PropertyConfig, type PropertyType, type CellValue, type DatabaseProperty, type RelatedRow, type WorkspaceSummary } from "@nootion/shared";
+import { allViewFilters, describeFormatRules, COVER_GRADIENTS, hostRelationProperty, visualNumericProperty, visualGroupProperty, OPTION_COLORS, SEARCH_KINDS, VIEW_TYPES, ROW_LIMIT_VIEWS, isRelationIdentityOperator, isRelationIdentityValue, propertyConfigSchema, type DatabaseRow, type DatabaseViewInfo, uniqueIdText, type PropertyConfig, type PropertyType, type CellValue, type DatabaseProperty, type RelatedRow, type WorkspaceSummary } from "@nootion/shared";
 import { findTokenUser, type TokenScope } from "./api-tokens.js";
 import { englishErrorsHeader } from "./i18n.js";
 import type { FilePropertyReadback } from "./databases.js";
@@ -181,6 +181,12 @@ function validateSchemaConfig(type: PropertyType, config: PropertyConfig, existi
     if (ids.size !== config.options.length) throw new ApiError("Option IDs must be unique.");
   }
   return merged;
+}
+
+/** Views as agents read them: format rules naming a missing property are flagged `invalid: true`. */
+function describeViews<T extends { config: DatabaseViewInfo["config"] }>(views: T[], properties: Pick<DatabaseProperty, "id">[]): T[] {
+  return views.map(view => view.config.formatRules === undefined ? view
+    : { ...view, config: { ...view.config, formatRules: describeFormatRules(view.config.formatRules, properties) } });
 }
 
 async function readSchema(call: Call, databaseId: string) {
@@ -404,7 +410,8 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
         id: database.id,
         title: database.title,
         columns: columns(database.properties),
-        views: database.views.map((v) => ({ id: v.id, name: v.name, type: v.type })),
+        views: database.views.map((v) => ({ id: v.id, name: v.name, type: v.type,
+          ...(v.config.formatRules?.length ? { formatRules: describeFormatRules(v.config.formatRules, database.properties) } : {}) })),
         rowCount: database.rows.length,
       });
     },
@@ -510,7 +517,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     },
     async ({ databaseId }) => {
       const { database } = await call<DatabaseAnswer>("GET", "/databases/" + encodeURIComponent(databaseId) + "?importDiagnostics=1");
-      return json(database.views);
+      return json(describeViews(database.views, database.properties));
     },
   );
 
@@ -549,7 +556,16 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
       inputSchema: { pageId: id("host page") },
       annotations: read,
     },
-    async ({ pageId }) => json(await call("GET", "/pages/" + encodeURIComponent(pageId) + "/linked-database-views?importDiagnostics=1")),
+    async ({ pageId }) => {
+      const answer = await call<{ blocks: { databaseId: string; views: DatabaseViewInfo[] }[] }>("GET", "/pages/" + encodeURIComponent(pageId) + "/linked-database-views?importDiagnostics=1");
+      const blocks = [];
+      for (const block of answer.blocks) {
+        if (!block.views.some(v => v.config.formatRules?.length)) { blocks.push(block); continue; }
+        const { properties } = await readSchema(call, block.databaseId);
+        blocks.push({ ...block, views: describeViews(block.views, properties) });
+      }
+      return json({ ...answer, blocks });
+    },
   );
 
   tool(

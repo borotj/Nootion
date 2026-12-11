@@ -11,6 +11,7 @@ import {
   ListFilter,
   Lock,
   MoreHorizontal,
+  Palette,
   Plus,
   Rows3,
   SquareKanban,
@@ -53,6 +54,7 @@ import { TemplatesMenu } from "./TemplatesMenu";
 import { AutomationsDialog } from "./Automations";
 import { PropertyIcon } from "./icons";
 import { AddFilterMenu, FilterBar, newFilter, type FilterFocus } from "./Filters";
+import { FormatRulesEditor } from "./FormatRules";
 import { appendNode, editableTree, treePatch } from "./filterTree";
 import { orderedColumns } from "./DatabaseTable";
 import { boardGroupProp } from "./BoardView";
@@ -93,7 +95,7 @@ export function ViewBar({
   /** The rows can be changed (still true when the database is locked). */
   rowsEditable?: boolean;
 }) {
-  const [menu, setMenu] = useState<{ kind: "view" | "add" | "filter" | "sort" | "group" | "date" | "props" | "more" | "templates"; anchor: HTMLElement } | null>(null);
+  const [menu, setMenu] = useState<{ kind: "view" | "add" | "filter" | "sort" | "group" | "date" | "props" | "more" | "templates" | "format"; anchor: HTMLElement } | null>(null);
   const close = () => setMenu(null);
   const [automations, setAutomations] = useState(false);
   const config = view.config;
@@ -172,6 +174,11 @@ export function ViewBar({
               {(view.type === "calendar" || view.type === "timeline") && (
                 <button className={tool(false)} onClick={(e) => setMenu({ kind: "date", anchor: e.currentTarget })}>
                   <CalendarDays size={14} /> {dateProp?.name ?? t("view.dateProperty")}
+                </button>
+              )}
+              {view.type !== "timeline" && (
+                <button className={tool(!!config.formatRules?.length)} onClick={(e) => setMenu({ kind: "format", anchor: e.currentTarget })} data-format-button>
+                  <Palette size={14} /> {t("format.button")}{config.formatRules?.length ? ` (${config.formatRules.length})` : ""}
                 </button>
               )}
               <button className={tool(false)} onClick={(e) => setMenu({ kind: "props", anchor: e.currentTarget })}>
@@ -266,6 +273,11 @@ export function ViewBar({
       )}
       {actions && (simpleFilters.length > 0 || advancedFilters.length > 0) && (
         <FilterBar data={data} config={config} editable={editable} onChange={save} focus={filterFocus} setFocus={setFilterFocus} />
+      )}
+      {menu?.kind === "format" && (
+        <Popover anchor={menu.anchor} onClose={close} width={560}>
+          <FormatRulesEditor data={data} config={config} onChange={save} />
+        </Popover>
       )}
       {menu?.kind === "sort" && (
         <Popover anchor={menu.anchor} onClose={close} width={380}>

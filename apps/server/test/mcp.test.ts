@@ -1784,6 +1784,51 @@ describe("MCP server", () => {
     expect((await invoke("update_database_view", { databaseId: tasks.id, viewId: view.id, config: { groupHeaderCalcs: false } })).config.groupHeaderCalcs).toBe(false);
   });
 
+  it("reads and writes conditional formatting rules on views", async () => {
+    const client = await connect(await token([personal], false));
+    const invoke = async (name: string, args: Record<string, unknown>) => {
+      const result = await call(client, name, args);
+      expect(result.error, result.text).toBe(false);
+      return result.json();
+    };
+    const refused = async (name: string, args: Record<string, unknown>) => {
+      const result = await call(client, name, args);
+      expect(result.error).toBe(true);
+      return result.text;
+    };
+    const tasks = await invoke("create_database", { spaceId: personal, title: "Synthetic scores", columns: [{ name: "Score", type: "number" }, { name: "Due", type: "date" }, { name: "Note", type: "text" }] });
+    const id = (name: string) => tasks.columns.find((p: { name: string }) => p.name === name)!.id;
+    const rules = [
+      { id: "low", condition: { propertyId: id("Score"), operator: "lt", value: 40 }, target: "row", style: { background: "red", badge: { icon: "alert", label: "Low" } } },
+      { id: "late", condition: { mode: "and", children: [{ propertyId: id("Due"), operator: "before", value: "today" }, { propertyId: id("Note"), operator: "is_empty" }] }, target: { cell: id("Due") }, style: { text: "orange" } },
+    ];
+    const view = await invoke("create_database_view", { databaseId: tasks.id, name: "Scores", type: "table", config: { formatRules: rules } });
+    expect(view.config.formatRules).toEqual(rules);
+    const listed = await invoke("list_database_views", { databaseId: tasks.id });
+    expect(listed.find((v: { id: string }) => v.id === view.id).config.formatRules).toEqual(rules);
+    expect((await invoke("get_database", { databaseId: tasks.id })).views.find((v: { id: string }) => v.id === view.id).formatRules).toEqual(rules);
+
+    // Unknown properties, incomplete conditions, exact relation conditions and empty styles are refused.
+    const update = (formatRules: unknown) => refused("update_database_view", { databaseId: tasks.id, viewId: view.id, config: { formatRules } });
+    expect(await update([{ ...rules[0], target: { cell: "missing" } }])).toContain("unknown property");
+    await update([{ ...rules[0], condition: { propertyId: id("Score"), operator: "lt" } }]);
+    await update([{ ...rules[0], condition: { propertyId: id("Score"), operator: "contains_id", value: "x" } }]);
+    await update([{ ...rules[0], style: {} }]);
+    await update([rules[0], rules[0]]);
+
+    // A rule naming a deleted property is kept, flagged and no longer applied.
+    await invoke("delete_database_property", { databaseId: tasks.id, propertyId: id("Note"), confirm: true });
+    const after = (await invoke("list_database_views", { databaseId: tasks.id })).find((v: { id: string }) => v.id === view.id).config.formatRules;
+    expect(after.map((r: { invalid?: boolean }) => r.invalid ?? false)).toEqual([false, true]);
+    expect((await invoke("update_database_view", { databaseId: tasks.id, viewId: view.id, config: { formatRules: [rules[0]] } })).config.formatRules).toEqual([rules[0]]);
+
+    // Linked views take and return the same rules.
+    const page = await invoke("create_page", { spaceId: personal, title: "Synthetic linked scores", markdown: "Intro." });
+    await invoke("create_linked_database_view", { pageId: page.id, databaseId: tasks.id, linkId: "scores", name: "Linked", type: "table", config: { formatRules: [rules[0]] } });
+    const linked = await invoke("list_linked_database_views", { pageId: page.id });
+    expect(linked.blocks[0].views[0].config.formatRules).toEqual([rules[0]]);
+  });
+
   it("reports API errors to the agent", async () => {
     const client = await connect(await token([personal], false));
     const res = await call(client, "read_page", { pageId: "nope" });
