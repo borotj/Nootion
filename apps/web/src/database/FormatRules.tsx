@@ -29,9 +29,13 @@ const iconButton = "rounded p-1 text-neutral-400 hover:bg-neutral-100 hover:text
 const colorName = (c: OptionColor) => t(`color.${c}` as MessageKey);
 const newId = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 
+const NO_RULES: FormatRule[] = [];
+/** The rules a view stores. The same array every time when there are none: the editor compares them by identity. */
+export const storedFormatRules = (config: ViewConfig) => config.formatRules ?? NO_RULES;
+
 /** The view's conditional formatting: rules in order, each a condition, a target and a style. */
 export function FormatRulesEditor({ data, config, onChange }: { data: DatabaseData; config: ViewConfig; onChange: (patch: Partial<ViewConfig>) => void }) {
-  const stored = config.formatRules ?? [];
+  const stored = storedFormatRules(config);
   // A local copy, so quick edits build on each other; the stored rules come back once nothing is in flight.
   const [rules, setRules] = useState(stored);
   const [adopted, setAdopted] = useState(stored);
