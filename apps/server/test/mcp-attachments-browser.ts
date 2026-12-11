@@ -484,6 +484,11 @@ try {
   }
   await linkedTab("By category");
   await linkedHas('section article[aria-label="Recent article"]');
+  // On a phone, the board and its view tools scroll inside their own strips; the page itself never scrolls sideways.
+  await cdp("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  await visible("(() => { const m = document.querySelector('main'); return !!m && innerWidth === 390 && !!(" + firstLinked + ").querySelector('section article') && document.documentElement.scrollWidth <= innerWidth && m.scrollWidth <= m.clientWidth; })()");
+  await cdp("Emulation.clearDeviceMetricsOverride");
+  console.log("Chromium verified that a page with a linked board view does not scroll horizontally on a phone.");
   await linkedTab("Publication list");
   await linkedHas('ul li[aria-label="Recent article"]');
   await linkedTab("Publication gallery");

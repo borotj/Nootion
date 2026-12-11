@@ -109,7 +109,7 @@ export function ViewBar({
   const groupProp = view.type === "board" ? boardGroupProp(data, view) : data.properties.find((p) => p.id === config.groupBy);
   const dateProp = view.type === "calendar" || view.type === "timeline" ? calendarDateProp(data.properties, config.dateProperty) : undefined;
   const tool = (on: boolean) =>
-    `flex items-center gap-1 rounded px-1.5 py-1 hover:bg-neutral-100 dark:hover:bg-neutral-800 ${on ? "text-blue-600 dark:text-blue-400" : "text-neutral-500"}`;
+    `flex shrink-0 items-center gap-1 rounded px-1.5 py-1 whitespace-nowrap hover:bg-neutral-100 dark:hover:bg-neutral-800 ${on ? "text-blue-600 dark:text-blue-400" : "text-neutral-500"}`;
 
   // Only one tab row when there is a single view and nothing to configure.
   if (!actions && data.views.length < 2) return null;
@@ -149,7 +149,8 @@ export function ViewBar({
         </span>
       )}
       {actions && (
-        <div className="ml-auto flex items-center gap-0.5" data-print-hide>
+        // Scrolls on its own when narrower than its tools, so a small screen never pans the whole page.
+        <div className="ml-auto flex max-w-full min-w-0 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]" data-view-tools data-print-hide>
           {!editable && rowsEditable && (
             <button className={tool(false)} onClick={() => setAutomations(true)} data-automations-button>
               <Zap size={14} /> {t("automation.button")}
