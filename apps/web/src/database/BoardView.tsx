@@ -18,9 +18,9 @@ import { Cell } from "./Cell";
 import { OptionChip } from "./OptionPicker";
 import { orderedColumns } from "./DatabaseTable";
 import type { useDatabaseActions } from "./hooks";
-import { pageTitle } from "../lib/tree";
 import { t } from "@nootion/shared";
-import { pageIcon } from "../lib/icons";
+import { RowTitle } from "./MoreViews";
+import { FormatBadge, formatAttrs, useRowFormats } from "./formatting";
 import { ShowMoreRows, type RowPaging } from "./progressive";
 import { usePrinting } from "../lib/print";
 import { cardLabelClass, isEmpty, labelledOnCard, shownOnCard } from "./cardValues";
@@ -58,6 +58,7 @@ export function BoardView({
   editable: boolean;
 }) {
   const navigate = useNavigate();
+  const formats = useRowFormats();
   const prop = boardGroupProp(data, view);
   const groups = useMemo(() => (prop ? groupRows(prop, rows, ctx) : []), [prop, rows, ctx]);
   const [dragging, setDragging] = useState<{ rowId: string; from: string } | null>(null);
@@ -133,17 +134,18 @@ export function BoardView({
                 if (!(e.target as HTMLElement).closest("a")) navigate(rowHref(row));
               }}
               aria-label={row.title || t("common.untitled")}
+              {...formatAttrs(formats.get(row.id)?.row)}
               className={`cursor-pointer rounded-md border border-neutral-200 bg-white p-2 shadow-sm hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-800 dark:hover:bg-neutral-700/70 ${dragging?.rowId === row.id ? "opacity-50" : ""}`}
             >
               <div className="font-medium">
-                {row.icon && <span className="mr-1">{pageIcon(row.icon)}</span>}
-                {row.title ? row.title : <span className="text-neutral-400">{pageTitle("")}</span>}
+                <RowTitle row={row} />
               </div>
               {cardProps
                 .filter((c) => shownOnCard(c.prop, row.values[c.prop.id]))
                 .map((c) => (
                   <div
                     key={c.prop.id}
+                    {...formatAttrs(formats.get(row.id)?.cells[c.prop.id])}
                     className="-mx-2 flex items-start text-xs [&_[role=gridcell]]:min-h-0 [&_[role=gridcell]]:py-0.5 [&_[role=gridcell]]:hover:bg-transparent"
                     title={c.prop.name}
                   >
@@ -165,6 +167,7 @@ export function BoardView({
                         onCreateOption={() => Promise.reject(new Error("read-only"))}
                       />
                     </div>
+                    {formats.get(row.id)?.cells[c.prop.id]?.badge && <FormatBadge badge={formats.get(row.id)!.cells[c.prop.id]!.badge!} className="px-1 py-0.5" />}
                   </div>
                 ))}
             </article>

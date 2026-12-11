@@ -1,12 +1,12 @@
 import { z } from "zod";
 import { HttpError } from "./http.js";
-import { viewConfigSchema, allViewFilters, BODY_PREVIEW_VIEWS, ROW_LIMIT_VIEWS, type ViewConfig, type ViewType, isActiveFilter, isRelationIdentityOperator, type DatabaseProperty, type DatabaseRow } from "@nootion/shared";
+import { viewConfigSchema, allViewFilters, filterGroupLeaves, formatRuleGroup, formatRuleProperties, BODY_PREVIEW_VIEWS, ROW_LIMIT_VIEWS, type ViewConfig, type ViewType, isActiveFilter, isRelationIdentityOperator, type DatabaseProperty, type DatabaseRow } from "@nootion/shared";
 
 export const viewSettings = viewConfigSchema.pick({
   columns: true, calculations: true, groupHeaderCalcs: true, filters: true, filterMode: true, filterGroup: true, simpleFilters: true, sorts: true,
   groupBy: true, dateProperty: true, calendarMode: true, timelineScale: true, showPreview: true, cardSize: true, previewPropertyId: true,
   imageFit: true, previewAspect: true,
-  bodyPreview: true, bodyPreviewBlocks: true, rowLimit: true,
+  bodyPreview: true, bodyPreviewBlocks: true, rowLimit: true, formatRules: true,
 }).strict();
 
 export function viewSettingsError(database: { properties: DatabaseProperty[]; rows: DatabaseRow[] }, settings: z.infer<typeof viewSettings>) {
@@ -18,9 +18,11 @@ export function viewSettingsError(database: { properties: DatabaseProperty[]; ro
     ...(settings.sorts ?? []).map(s => s.propertyId),
     ...(settings.groupBy ? [settings.groupBy] : []),
     ...(settings.dateProperty ? [settings.dateProperty] : []),
+    ...(settings.formatRules ?? []).flatMap(rule => formatRuleProperties(rule)),
   ];
   if (referenced.some(id => !ids.has(id))) return "A view setting refers to an unknown property.";
-  for (const filter of allViewFilters(settings)) {
+  const ruleConditions = (settings.formatRules ?? []).flatMap(rule => filterGroupLeaves(formatRuleGroup(rule)));
+  for (const filter of [...allViewFilters(settings), ...ruleConditions]) {
     const prop = database.properties.find(p => p.id === filter.propertyId)!;
     // A computed column without a value has no inferred filter kind yet.
     if (!isRelationIdentityOperator(filter.operator) && (prop.type === "formula" || prop.type === "rollup") && !database.rows.length) continue;

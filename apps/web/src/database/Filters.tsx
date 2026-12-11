@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, ListFilter, MoreHorizontal, Plus, Trash2, X } from "lucide-react";
 import {
   t,
@@ -52,8 +52,10 @@ const control =
 const menuItem = "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-neutral-100 dark:hover:bg-neutral-800";
 
 const operatorLabel = (op: FilterOperator) => t(`filter.op.${op}` as MessageKey);
-const operatorsFor = (prop: DatabaseProperty | undefined, kind: FilterKind): FilterOperator[] =>
-  prop?.type === "relation" && prop.config.databaseId
+/** False where exact relation row conditions are not offered (conditional formatting rules). */
+export const IdentityOperatorsContext = createContext(true);
+const operatorsFor = (prop: DatabaseProperty | undefined, kind: FilterKind, identity = true): FilterOperator[] =>
+  identity && prop?.type === "relation" && prop.config.databaseId
     ? [...FILTER_OPERATORS_BY_KIND[kind], "contains_id", "not_contains_id"]
     : FILTER_OPERATORS_BY_KIND[kind];
 const relativeDateLabel = (key: string) => t(`filter.relative.${key}` as MessageKey);
@@ -537,11 +539,11 @@ function AdvancedFilterEditor({
   );
 }
 
-type SaveTree = (edit: (tree: FilterGroup) => FilterGroup) => void;
+export type SaveTree = (edit: (tree: FilterGroup) => FilterGroup) => void;
 
 /** "Add a rule" and, while the depth allows it, "Add a filter group" (which starts with one rule). */
-function AddRuleButtons({ tree, path, save, fresh }: {
-  tree: FilterGroup; path: FilterPath; save: SaveTree; fresh: () => ViewFilter | null;
+export function AddRuleButtons({ tree, path, save, fresh, ruleLabel = t("filter.addRule") }: {
+  tree: FilterGroup; path: FilterPath; save: SaveTree; fresh: () => ViewFilter | null; ruleLabel?: string;
 }) {
   const button = "flex items-center gap-1 rounded px-2 py-1 text-neutral-500 hover:bg-neutral-100 disabled:opacity-50 dark:hover:bg-neutral-800";
   const full = !canAddRule(tree);
@@ -551,7 +553,7 @@ function AddRuleButtons({ tree, path, save, fresh }: {
   };
   return <>
     <button className={button} disabled={full} onClick={() => add((rule) => rule)}>
-      <Plus size={14} /> {t("filter.addRule")}
+      <Plus size={14} /> {ruleLabel}
     </button>
     {canNestAt(path) && (
       <button className={button} disabled={full} onClick={() => add((rule) => ({ mode: "and", children: [rule] }))}>
@@ -562,7 +564,7 @@ function AddRuleButtons({ tree, path, save, fresh }: {
 }
 
 /** The rules and nested groups of one group, each led by "Where" or the group's "And"/"Or". */
-function FilterGroupRows({ data, tree, group, path, save, fresh }: {
+export function FilterGroupRows({ data, tree, group, path, save, fresh }: {
   data: DatabaseData;
   tree: FilterGroup;
   group: FilterGroup;
@@ -655,7 +657,7 @@ function AdvancedFilterCondition({ prop, kind, filter, onChange }: {
     setDraft(null);
   }
   const editing = draft ? { ...filter, operator: draft, value: null } : filter;
-  const operators = operatorsFor(prop, kind);
+  const operators = operatorsFor(prop, kind, useContext(IdentityOperatorsContext));
   return <>
     <select aria-label={t("filter.condition")} value={editing.operator} className={`${control} w-40`}
       onChange={e => {

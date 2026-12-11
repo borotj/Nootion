@@ -65,6 +65,7 @@ import { RowMenu } from "./RowMenu";
 import type { MenuAnchor } from "../components/PageMenu";
 import { countLine, limitGroups, RowSliceContext, ROWS_BATCH, ShowMoreRows, useShownRows } from "./progressive";
 import { useFoldedRows } from "./subItems";
+import { formatAttrs, RowFormatProvider, titleBadges, useRowFormats, WithBadges } from "./formatting";
 
 const DEFAULT_WIDTH = 180;
 const TITLE_WIDTH = 260;
@@ -159,7 +160,7 @@ export function DatabaseViews(props: ViewProps) {
     </div>
   );
   // Always the same tree, so that the rows shown are kept when the answer stops being a slice ("Show all").
-  return <RowSliceContext.Provider value={remote}>{content}</RowSliceContext.Provider>;
+  return <RowSliceContext.Provider value={remote}><RowFormatProvider rows={rows} view={view} ctx={ctx}>{content}</RowFormatProvider></RowSliceContext.Provider>;
 }
 
 /** Orders the properties by the view settings; properties missing from the view come last. */
@@ -194,6 +195,7 @@ export function TableView({
   // Empty groups are left out of tables (boards show them, to drop cards in).
   const groups = useMemo(() => (groupProp ? groupRows(groupProp, rows, ctx).filter((g) => g.rows.length) : null), [groupProp, rows, ctx]);
   const collapsed = new Set(view?.config.collapsedGroups ?? []);
+  const formats = useRowFormats();
   // Rows in a group: all of them, or as counted by the server when it sent only the first ones.
   const sizeOf = (g: RowGroup) => data.slice?.groups?.[g.key]?.count ?? g.rows.length;
   const openRows = (all: RowGroup[]) => all.reduce((n, g) => n + (collapsed.has(g.key) ? 0 : sizeOf(g)), 0);
@@ -348,11 +350,12 @@ export function TableView({
     );
   };
 
-  const renderRow = (row: DatabaseRow, node?: TreeRow) => (
+  const renderRow = (row: DatabaseRow, node?: TreeRow, fmt = formats.get(row.id)) => (
             <div
               key={row.id}
               role="row"
               data-row-id={row.id}
+              {...formatAttrs(fmt?.row)}
               onContextMenu={(e) => openRowMenu(e, row.id)}
               onDragOver={(e) => {
                 if (!rowDrag.current) return;
@@ -429,7 +432,8 @@ export function TableView({
                 )}
               </div>
               {visible.map((c) => (
-                <div key={c.prop.id} style={{ width: widthOf(c) }} className="relative shrink-0 border-r border-neutral-200 dark:border-neutral-800">
+                <div key={c.prop.id} style={{ width: widthOf(c) }} className="relative shrink-0 border-r border-neutral-200 dark:border-neutral-800" {...formatAttrs(fmt?.cells[c.prop.id])}>
+                  <WithBadges badges={c.prop.type === "title" ? titleBadges(fmt, c.prop.id) : [fmt?.cells[c.prop.id]?.badge]}>
                   {c.prop.type === "title" && (row.icon || node) ? (
                     // The row's page icon, before its title, as in Notion (after the indent of a sub-item).
                     <div className="flex items-start">
@@ -472,6 +476,7 @@ export function TableView({
                       onCreateOption={structure ? createOption(c.prop) : undefined}
                     />
                   )}
+                  </WithBadges>
                   {c.prop.type === "title" && (
                     <Link
                       to={rowHref(row)}

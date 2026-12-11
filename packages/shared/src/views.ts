@@ -651,11 +651,11 @@ export function applyViewOrUnavailable(ctx: ViewContext, config: Parameters<type
 }
 
 /** The active part of a tree: inactive conditions are ignored, and a group left without any is ignored too. */
-function activeGroup(group: FilterGroup, ctx: Pick<ViewContext, "properties" | "rows">): FilterGroup | null {
+export function activeGroup(group: FilterGroup, ctx: Pick<ViewContext, "properties" | "rows">): FilterGroup | null {
   return pruneFilterGroup(group, f => isActiveFilter(f, ctx));
 }
 
-function matchesNode(row: DatabaseRow, node: FilterNode, ctx: ViewContext, now: Date): boolean {
+export function matchesNode(row: DatabaseRow, node: FilterNode, ctx: ViewContext, now: Date): boolean {
   if (!isFilterGroup(node)) return matchesFilter(row, node, ctx, now);
   return node.mode === "or" ? node.children.some(c => matchesNode(row, c, ctx, now)) : node.children.every(c => matchesNode(row, c, ctx, now));
 }

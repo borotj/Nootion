@@ -5,8 +5,8 @@ import { Cell } from "./Cell";
 import { OptionChip } from "./OptionPicker";
 import { shownOnCard } from "./cardValues";
 import type { useDatabaseActions } from "./hooks";
-import { pageTitle } from "../lib/tree";
-import { pageIcon } from "../lib/icons";
+import { RowTitle } from "./MoreViews";
+import { FormatBadge, formatAttrs, useRowFormats } from "./formatting";
 import { countLine, limitGroups, ShowMoreRows, useShownRows } from "./progressive";
 import { CalcSummary } from "./CalcSummary";
 
@@ -40,6 +40,7 @@ export function RowCards({
   fileUrl?: (id: string) => string;
 }) {
   const navigate = useNavigate();
+  const formats = useRowFormats();
   // Cards come a batch at a time, so that a phone stays smooth with thousands of rows.
   const { limit, more, paging } = useShownRows(`${data.id}|${view?.id}|${groupProp?.id}`, 50, rowLimitOf(view));
   const shown = columns.filter((c) => c.prop.type !== "title" && c.prop.id !== groupProp?.id);
@@ -64,16 +65,16 @@ export function RowCards({
           if (!(e.target as HTMLElement).closest("a")) navigate(rowHref(row));
         }}
         aria-label={row.title || t("common.untitled")}
+        {...formatAttrs(formats.get(row.id)?.row)}
         className="cursor-pointer rounded-lg border border-neutral-200 bg-white px-3 py-2 active:bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-900 dark:active:bg-neutral-800"
       >
         <div className="font-medium">
-          {row.icon && <span className="mr-1">{pageIcon(row.icon)}</span>}
-          {row.title ? row.title : <span className="text-neutral-400">{pageTitle("")}</span>}
+          <RowTitle row={row} />
         </div>
         {shown
           .filter((c) => shownOnCard(c.prop, row.values[c.prop.id]))
           .map((c) => (
-            <div key={c.prop.id} className="-mx-2 flex items-start gap-2 text-xs [&_[role=gridcell]]:min-h-0 [&_[role=gridcell]]:py-0.5 [&_[role=gridcell]]:hover:bg-transparent">
+            <div key={c.prop.id} {...formatAttrs(formats.get(row.id)?.cells[c.prop.id])} className="-mx-2 flex items-start gap-2 text-xs [&_[role=gridcell]]:min-h-0 [&_[role=gridcell]]:py-0.5 [&_[role=gridcell]]:hover:bg-transparent">
               <span className="w-24 shrink-0 truncate px-2 py-0.5 text-neutral-400" title={c.prop.name}>
                 {c.prop.name}
               </span>
@@ -94,6 +95,7 @@ export function RowCards({
                   onCreateOption={() => Promise.reject(new Error("read-only"))}
                 />
               </div>
+              {formats.get(row.id)?.cells[c.prop.id]?.badge && <FormatBadge badge={formats.get(row.id)!.cells[c.prop.id]!.badge!} className="px-1 py-0.5" />}
             </div>
           ))}
       </article>
