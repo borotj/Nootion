@@ -653,6 +653,17 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     },
   );
 
+  tool(
+    "create_database_export",
+    {
+      title: "Create a database export URL",
+      description: "Returns a short-lived, single-use URL to download one database as a zip (format nootion-database/v1): its properties with ids, types and settings, views, unique constraints and rows with their stored values, relations by row id, and files by reference (id, name, size, SHA-256; no bytes). Computed columns (formulas, rollups, times) are definitions only. Rows and relation targets you cannot read are left out. Download it from where the file is needed: curl -o export.zip URL. Needs read access to the database.",
+      inputSchema: { databaseId: id("database"), expiresInSeconds: z.number().int().min(30).max(900).optional().describe("Default 300.") },
+      annotations: read,
+    },
+    async ({ databaseId, expiresInSeconds }) => json(await call("POST", `/databases/${encodeURIComponent(databaseId)}/export-urls`, expiresInSeconds ? { expiresInSeconds } : {})),
+  );
+
   if (scope.readOnly) return server;
 
   tool(
@@ -1135,6 +1146,24 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
       annotations: { ...write, idempotentHint: true },
     },
     async ({ databaseId, constraints }) => json(await call("PUT", `/databases/${encodeURIComponent(databaseId)}/unique-constraints`, { constraints })),
+  );
+
+  tool(
+    "import_database",
+    {
+      title: "Import a database export",
+      description: "Imports an export made by create_database_export as a NEW database (it never merges into an existing one). First send the zip to a page you can read with create_upload_url (curl -F file=@export.zip URL) and pass the attachment id it returns. Everything gets new ids; relations inside the file follow the new rows. Relations to other databases that still exist stay, one-way (their twin column is not touched); cells pointing at rows that no longer exist, or that you cannot read, are left out and reported, never invented. Files are not restored (only their references were exported), and people who no longer exist are dropped. With dryRun the answer is the report only and nothing is created: counts, relations kept and missing, values dropped, and anything that blocks the import.",
+      inputSchema: {
+        attachmentId: id("uploaded export file attachment"),
+        spaceId: id("space"),
+        parentId: z.string().nullable().optional().describe("The parent page's id; none for the root of the space."),
+        title: z.string().min(1).max(500).optional().describe("Default: the exported title."),
+        dryRun: z.boolean().optional().describe("Report only; create nothing. Default false."),
+      },
+      annotations: write,
+    },
+    async ({ attachmentId, spaceId, parentId, title, dryRun }) =>
+      json(await call("POST", `/databases/import${dryRun ? "?dryRun=true" : ""}`, { attachmentId, workspaceId: spaceId, parentId: parentId ?? null, ...(title ? { title } : {}) })),
   );
 
   tool(

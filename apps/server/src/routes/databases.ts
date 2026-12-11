@@ -106,12 +106,12 @@ import { applyConversion, dryRunConversion, mergeOptions, restoreSnapshot } from
 import { assertNotConstrained, assertUnique, listUniqueConstraints, setUniqueConstraints } from "../unique-constraints.js";
 import { receiptContract } from "../bulk-lifecycle.js";
 import { bulkOperation, bulkValues, itemLimitError, issuanceRequest, operationId as operationIdentity, normalizeOperationId, type BulkOperation, type BulkResult } from "../bulk-row-contract.js";
+import { sendDatabaseExport } from "../database-transfer.js";
+import { audit } from "../audit.js";
 import { completeReceipt, digest, findReceipt, markConflict, markCore, priorResult, reserveReceipt, rowRevision, type ReceiptKey } from "../bulk-row-receipts.js";
 
-/** Content-Disposition header of a download, with a non-ASCII-safe file name. */
-export function attachmentHeader(filename: string) {
-  return `attachment; filename="${filename.replace(/[^\x20-\x7e]|"/g, "_")}"; filename*=UTF-8''${encodeURIComponent(filename)}`;
-}
+export { attachmentHeader } from "../http.js";
+import { attachmentHeader } from "../http.js";
 
 function requireDatabase(db: Db, userId: string, id: string, min: PageRole, opts: { structure?: boolean } = {}) {
   const access = requirePageRole(db, userId, id, min);
@@ -1259,6 +1259,11 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
   app.get<{ Params: { id: string }; Querystring: { viewId?: string; format?: string; sep?: string } }>("/:id/export", async (req, reply) => {
     const user = requireUser(req);
     const { page, role } = requireDatabase(db, user.id, req.params.id, "viewer");
+    // `format=nootion`: the whole database as a zip that can be imported again (database-transfer.ts).
+    if (req.query.format === "nootion") {
+      audit(db, req, { action: "export.database", target: { type: "page", id: page.id, label: page.title } });
+      return sendDatabaseExport(app, reply, user.id, page.id);
+    }
     const canRead = canReadAs(db, user.id);
     // A linked view's view is exported as well, with the same identity authorization.
     const selected = req.query.viewId ? findView(db, page.id, req.query.viewId) : undefined;

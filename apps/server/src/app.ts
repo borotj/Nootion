@@ -1,4 +1,5 @@
 import { redactRequestUrl, uploadRoutes } from "./upload-urls.js";
+import { databaseTransferRoutes, redactDownloadUrl } from "./database-transfer.js";
 import { BulkLifecycle } from "./bulk-lifecycle.js";
 import { bulkReceiptAdminRoutes } from "./routes/bulk-receipts.js";
 import { createSearchIndexer } from "./search-index.js";
@@ -172,7 +173,7 @@ export async function buildApp(opts: {
 }): Promise<FastifyInstance> {
   const app = Fastify({
     logger: opts.logger
-      ? { serializers: { req: (req) => ({ method: req.method, url: redactRequestUrl(req.url), host: req.host, remoteAddress: req.ip, remotePort: req.socket?.remotePort }) } }
+      ? { serializers: { req: (req) => ({ method: req.method, url: redactDownloadUrl(redactRequestUrl(req.url)), host: req.host, remoteAddress: req.ip, remotePort: req.socket?.remotePort }) } }
       : false,
     trustProxy: opts.config.trustProxy ?? DEFAULT_TRUST_PROXY,
     bodyLimit: 5 * 1024 * 1024,
@@ -467,6 +468,7 @@ export async function buildApp(opts: {
   await app.register(publicRoutes, { prefix: "/api/public" });
   await app.register(attachmentRoutes, { prefix: "/api" });
   await app.register(uploadRoutes, { prefix: "/api" });
+  await app.register(databaseTransferRoutes, { prefix: "/api" });
   await app.register(coverRoutes, { prefix: "/api" });
   await app.register(databaseRoutes, { prefix: "/api/databases" });
   await app.register(bulkReceiptStatusRoutes, { prefix: "/api/databases" });

@@ -291,7 +291,8 @@ on a phone, offline use and imports.
   See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 - Export a page or a space as Markdown (.zip: subpages, attached files, databases as CSV and JSON),
   export a database as CSV (or CSV for Excel) and JSON with computed formulas, import a CSV into a database
-  (columns and options created as needed), full backup downloadable by the admin, and automatic backups every
+  (columns and options created as needed), a lossless export of one database (schema, views, rows and relations by
+  id) that imports again as a new database, with a dry run and a report, full backup downloadable by the admin, and automatic backups every
   day or week to a folder of the server or a WebDAV folder (Nextcloud), keeping the last copies.
   See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
