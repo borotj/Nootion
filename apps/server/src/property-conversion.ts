@@ -6,6 +6,7 @@ import type { Db } from "./db/index.js";
 import { HttpError } from "./http.js";
 import { listProperties, listRowPages, parseNumber, valueToText } from "./databases.js";
 import { propertyDependents, type PropertyDependent } from "./property-guard.js";
+import { assertNotConstrained, assertStillUnique } from "./unique-constraints.js";
 
 /** The conversions an agent may ask for, by source type (the ones that keep what a person would expect). */
 export const CONVERSIONS: Partial<Record<PropertyType, PropertyType[]>> = {
@@ -276,7 +277,15 @@ function prepare(db: Db, databaseId: string, propertyId: string, to: PropertyTyp
   const views = viewReferences(db, databaseId, prop.id);
   const withValue = rows.filter((r) => r.value !== null && r.value !== undefined && r.value !== "").length;
   let blocked: string | null = null;
-  if (dependents.length) blocked = `Property is used by: ${dependents.map((d) => `${d.type} "${d.name}"`).join("; ")}. Update or remove them first.`;
+  let uniqueIssue: string | null = null;
+  try {
+    assertStillUnique(db, databaseId, prop, to, plan.values, true);
+  } catch (error) {
+    if (!(error instanceof HttpError)) throw error;
+    uniqueIssue = error.message;
+  }
+  if (uniqueIssue) blocked = uniqueIssue;
+  else if (dependents.length) blocked = `Property is used by: ${dependents.map((d) => `${d.type} "${d.name}"`).join("; ")}. Update or remove them first.`;
   else if (plan.unmatchedRows && plan.policy === "refuse") blocked = `${plan.unmatched.length} value(s) have no match (${plan.unmatched.slice(0, 5).map((u) => `"${u.value}"`).join(", ")}). Add them to the mapping, or choose unmatched: keep_as_option or clear.`;
   else if (plan.unmatchedRows && plan.policy === "clear" && !confirm) blocked = `${plan.unmatchedRows} cell(s) would be cleared. Repeat with confirm: true.`;
   else if (plan.lossy && !confirm) blocked = `${plan.lossy} row(s) hold several options and would keep only the first. Repeat with confirm: true.`;
@@ -357,6 +366,7 @@ export interface RestoreReport {
 export function restoreSnapshot(db: Db, databaseId: string, propertyId: string, confirm: boolean): RestoreReport {
   const prop = listProperties(db, databaseId).find((p) => p.id === propertyId);
   if (!prop) throw new HttpError(404, "not_found", t("error.notFound"));
+  assertNotConstrained(db, databaseId, prop, "restoring a snapshot");
   const snap = db.select().from(propertySnapshots)
     .where(and(eq(propertySnapshots.propertyId, propertyId), eq(propertySnapshots.databaseId, databaseId)))
     .orderBy(desc(propertySnapshots.createdAt), desc(propertySnapshots.id)).limit(1).get();
@@ -424,6 +434,11 @@ export function mergeOptions(db: Db, databaseId: string, propertyId: string, fro
     return prop.type === "select" ? typeof v === "string" && gone.has(v) : Array.isArray(v) && v.some((x) => gone.has(x as string));
   });
   if (touched.length) {
+    const moved = new Map<string, CellValue>(touched.map((r) => {
+      const v = r.props![prop.id];
+      return [r.id, (prop.type === "select" ? into : [...new Set((v as string[]).map((x) => (gone.has(x) ? into : x)))]) as CellValue];
+    }));
+    assertStillUnique(db, databaseId, prop, prop.type, moved, false);
     const dependents = propertyDependents(db, databaseId, prop);
     if (dependents.length) throw new HttpError(409, "property_in_use", `Property is used by: ${dependents.map((d) => `${d.type} "${d.name}"`).join("; ")}. Update or remove them first.`);
   }
