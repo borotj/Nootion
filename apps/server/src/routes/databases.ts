@@ -111,6 +111,7 @@ import { assertNotConstrained, assertUnique, listUniqueConstraints, setUniqueCon
 import { receiptContract } from "../bulk-lifecycle.js";
 import { bulkOperation, bulkValues, itemLimitError, issuanceRequest, operationId as operationIdentity, normalizeOperationId, type BulkOperation, type BulkResult } from "../bulk-row-contract.js";
 import { sendDatabaseExport } from "../database-transfer.js";
+import { imageImportInput, importImages } from "../image-import.js";
 import { audit } from "../audit.js";
 import { completeReceipt, digest, findReceipt, markConflict, markCore, priorResult, reserveReceipt, rowRevision, type ReceiptKey } from "../bulk-row-receipts.js";
 
@@ -888,6 +889,20 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
       if (r.position !== i) tx.update(pages).set({ position: i }).where(eq(pages.id, r.id)).run();
     });
   }
+
+  // Images copied from addresses into rows (one call for up to 100), each item with the caller's own rights on its row.
+  app.post<{ Params: { id: string } }>("/:id/image-imports", { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (req) => {
+    const user = requireUser(req);
+    requireDatabase(db, user.id, req.params.id, "editor");
+    const { items } = parseBody(imageImportInput, req.body);
+    const seen = new Set<string>();
+    for (const item of items) {
+      const key = `${item.rowId}\0${item.operationKey}`;
+      if (seen.has(key)) throw new HttpError(400, "duplicate_operation_key", "Use each operationKey once per row in a call.");
+      seen.add(key);
+    }
+    return importImages(app, req, user.id, req.params.id, items);
+  });
 
   app.post<{ Params: { id: string } }>("/:id/rows", async (req) => {
     const user = requireUser(req);

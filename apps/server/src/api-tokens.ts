@@ -180,6 +180,7 @@ const ACTIONS: Record<string, AgentAction> = {
   "POST /api/databases": "database.create",
   "POST /api/databases/import": "database.create",
   "POST /api/databases/:id/rows": "row.create",
+  "POST /api/databases/:id/image-imports": "file.upload",
   "PATCH /api/databases/:id/rows/:rowId": "row.update",
   "POST /api/databases/:id/rows/delete": "row.trash",
 };

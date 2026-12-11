@@ -876,6 +876,34 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
   );
 
   tool(
+    "import_images_from_urls",
+    {
+      title: "Import images from URLs into rows",
+      description:
+        "Downloads up to 100 images from public https/http addresses on the server and attaches each to an existing row of one database, optionally adding it to a file property (id or name). Rows must exist first. Same rules as a cover import: public addresses only, PNG/JPEG/GIF/WebP read from the bytes, size cap, at most 5 redirects, plain GET; an administrator may restrict the hosts. Each item is independent: the report lists attached, replayed, rejected and failed items with a code and whether to retry. operationKey names the intent for a row: repeating a key whose image was already attached returns it again without downloading. Time-boxed: items not started in time come back as not_attempted (retryable).",
+      inputSchema: {
+        databaseId: bulkId,
+        items: z
+          .array(
+            z
+              .object({
+                rowId: id("row"),
+                url: z.string().min(1).max(2048).describe("http or https address of the image."),
+                name: z.string().max(100).optional().describe("File name without extension; default: from the address."),
+                propertyId: z.string().min(1).max(200).optional().describe("A file property (id or name) to add the image to."),
+                operationKey: z.string().min(1).max(64).describe("Stable key for this image on this row (for example a source key); reuse it to retry."),
+              })
+              .strict(),
+          )
+          .min(1)
+          .max(100),
+      },
+      annotations: { ...write, openWorldHint: true },
+    },
+    async ({ databaseId, items }) => json(await call("POST", `/databases/${encodeURIComponent(databaseId)}/image-imports`, { items })),
+  );
+
+  tool(
     "delete_attachment",
     {
       title: "Delete an attachment",
