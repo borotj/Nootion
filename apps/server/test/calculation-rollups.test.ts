@@ -63,6 +63,42 @@ describe("rollups", () => {
     expect(list.res.statusCode).toBe(400);
   });
 
+  it("reads option names in a rollup filter as the options they name, and refuses unknown ones", async () => {
+    const { c, database, ok, property, row, values } = await setup();
+    const [projects, tasks] = [await database("Projects"), await database("Tasks")];
+    const status = await ok(tasks.id, "Status", "select", { options: [{ id: "o1", name: "Open", color: "gray" }, { id: "o2", name: "Ready", color: "green" }, { id: "o3", name: "Prêt", color: "blue" }] });
+    const tags = await ok(tasks.id, "Tags", "multi_select", { options: [{ id: "t1", name: "Urgent", color: "red" }, { id: "t2", name: "Later", color: "gray" }] });
+    const hours = await ok(tasks.id, "Hours", "number");
+    const rel = await ok(projects.id, "Tasks", "relation", { databaseId: tasks.id });
+    const sum = (filter: unknown) => ({ relationPropertyId: rel.id, targetPropertyId: hours.id, rollupFunction: "sum", rollupFilter: filter });
+    const byName = await ok(projects.id, "By name", "rollup", sum({ propertyId: status.id, operator: "is", value: "ready" }));
+    // The filter keeps the id of the option it names, in a group too.
+    expect(byName.config.rollupFilter).toEqual({ propertyId: status.id, operator: "is", value: "o2" });
+    await ok(projects.id, "By id", "rollup", sum({ propertyId: status.id, operator: "is", value: "o2" }));
+    await ok(projects.id, "Accent", "rollup", sum({ propertyId: status.id, operator: "is", value: "PRET" }));
+    const grouped = await ok(projects.id, "Grouped", "rollup", sum({ mode: "or", children: [{ propertyId: status.id, operator: "is", value: "Open" }, { propertyId: tags.id, operator: "contains", value: "urgent" }] }));
+    expect(grouped.config.rollupFilter.children.map((f: { value: string }) => f.value)).toEqual(["o1", "t1"]);
+    // An unknown name is refused (on creation and on update), naming the property and the value.
+    const unknown = await property(projects.id, "Unknown", "rollup", sum({ propertyId: status.id, operator: "is", value: "Finished" }));
+    expect(unknown.res.statusCode).toBe(400);
+    expect(unknown.res.json().message).toContain("Finished");
+    expect(unknown.res.json().message).toContain("Status");
+    const update = await c.patch(`/api/databases/${projects.id}/properties/${byName.id}`, { config: sum({ propertyId: status.id, operator: "is", value: "Finished" }) });
+    expect(update.statusCode).toBe(400);
+    // Conditions without a value stay as they are.
+    await ok(projects.id, "Empty", "rollup", sum({ propertyId: status.id, operator: "is_empty" }));
+    const t = [];
+    for (const [i, [s, tag, h]] of ([["o2", ["t1"], 5], ["o1", ["t2"], 3], ["o3", [], 7], ["o2", [], 2]] as const).entries()) {
+      t.push(await row(tasks.id, { [titleOf(tasks)]: `T${i}`, Status: s, Tags: [...tag], Hours: h }));
+    }
+    await row(projects.id, { [titleOf(projects)]: "P", Tasks: t });
+    const p = (await values(projects.id)).P!;
+    expect(p["By name"]).toEqual({ kind: "number", value: 7 });
+    expect(p["By id"]).toEqual(p["By name"]);
+    expect(p.Accent).toEqual({ kind: "number", value: 7 });
+    expect(p.Grouped).toEqual({ kind: "number", value: 8 });
+  });
+
   it("filters the related rows, takes the latest or earliest value and lists distinct values", async () => {
     const { c, database, ok, property, row, values } = await setup();
     const [projects, tasks] = [await database("Projects"), await database("Tasks")];

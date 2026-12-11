@@ -572,6 +572,50 @@ describe("MCP server", () => {
     expect(stale.text).toContain("no longer");
   });
 
+  it("names the options a rollup lists and takes options by name in rollup filters and merges", async () => {
+    const client = await connect(await token([personal], false));
+    const invoke = async (name: string, args: Record<string, unknown>) => {
+      const result = await call(client, name, args);
+      expect(result.error, result.text).toBe(false);
+      return result.json();
+    };
+    const tasks = await invoke("create_database", { spaceId: personal, title: "Synthetic tasks", columns: [{ name: "Stage", type: "select", options: ["Open", "Done", "Closed"] }, { name: "Hours", type: "number" }] });
+    const projects = await invoke("create_database", { spaceId: personal, title: "Synthetic projects" });
+    const schema = async (databaseId: string) => (await invoke("get_database_schema", { databaseId })).properties;
+    const stage = (await schema(tasks.id)).find((p: { name: string }) => p.name === "Stage");
+    const hours = (await schema(tasks.id)).find((p: { name: string }) => p.name === "Hours");
+    const link = await invoke("create_database_property", { databaseId: projects.id, name: "Tasks", type: "relation", config: { databaseId: tasks.id } });
+    const doneHours = await invoke("create_database_property", { databaseId: projects.id, name: "Done hours", type: "rollup", config: { relationPropertyId: link.id, targetPropertyId: hours.id, rollupFunction: "sum", rollupFilter: { propertyId: stage.id, operator: "is", value: "done" } } });
+    expect(doneHours.config.rollupFilter.value).toBe(stage.config.options.find((o: { name: string }) => o.name === "Done").id);
+    await invoke("create_database_property", { databaseId: projects.id, name: "Stages", type: "rollup", config: { relationPropertyId: link.id, targetPropertyId: stage.id, rollupFunction: "unique_values" } });
+    const refused = await call(client, "create_database_property", { databaseId: projects.id, name: "Bad", type: "rollup", config: { relationPropertyId: link.id, targetPropertyId: hours.id, rollupFunction: "sum", rollupFilter: { propertyId: stage.id, operator: "is", value: "Finished" } } });
+    expect(refused.error).toBe(true);
+    expect(refused.text).toContain("Finished");
+
+    const rows = [];
+    for (const [stageName, h] of [["Done", 4], ["Open", 1], ["Closed", 2], ["Done", 3]] as const) rows.push((await invoke("add_database_row", { databaseId: tasks.id, values: { Stage: stageName, Hours: h } })).id);
+    const project = await invoke("add_database_row", { databaseId: projects.id, values: { Tasks: rows } });
+    const read = async () => (await invoke("query_database", { databaseId: projects.id })).rows.find((r: { id: string }) => r.id === project.id).values;
+    expect((await read())["Done hours"]).toEqual({ kind: "number", value: 7 });
+    expect((await read()).Stages).toEqual({ kind: "list", values: ["Done", "Open", "Closed"] });
+    const page = await invoke("read_page", { pageId: project.id });
+    expect(page.values.Stages).toEqual({ kind: "list", values: ["Done", "Open", "Closed"] });
+
+    // Rollups that read the property hold the merge back, whether the options are named by id or by name.
+    const held = await call(client, "merge_select_options", { databaseId: tasks.id, propertyId: stage.id, from: ["closed"], into: "Done" });
+    expect(held.error).toBe(true);
+    expect(held.text).toContain("Stages");
+    for (const name of ["Done hours", "Stages"]) {
+      const rollup = (await schema(projects.id)).find((p: { name: string }) => p.name === name);
+      await invoke("delete_database_property", { databaseId: projects.id, propertyId: rollup.id });
+    }
+    const merged = await invoke("merge_select_options", { databaseId: tasks.id, propertyId: stage.id, from: ["closed"], into: "Done" });
+    expect(merged).toMatchObject({ rows: 1 });
+    const missing = await call(client, "merge_select_options", { databaseId: tasks.id, propertyId: stage.id, from: ["Archived"], into: "Done" });
+    expect(missing.error).toBe(true);
+    expect(missing.text).toContain('"Archived"');
+  });
+
   it("reads nested calculations through MCP without crossing token space boundaries", async () => {
     const post = async (url: string, payload: Record<string, unknown>) => {
       const res = await boris.post(url, payload);

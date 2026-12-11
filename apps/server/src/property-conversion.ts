@@ -414,19 +414,35 @@ export interface MergeReport {
   views: number;
 }
 
+const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").trim().toLowerCase();
+
+/** An option named by its id or, failing that, by its name (ignoring case and accents); several matches by name are ambiguous. */
+export function findOption(options: SelectOption[], key: string): { option?: SelectOption; ambiguous?: SelectOption[] } {
+  const byId = options.find((o) => o.id === key);
+  if (byId) return { option: byId };
+  const named = options.filter((o) => o.name === key);
+  const matches = named.length ? named : options.filter((o) => fold(o.name) === fold(key));
+  return matches.length > 1 ? { ambiguous: matches } : { option: matches[0] };
+}
+
 export function mergeOptions(db: Db, databaseId: string, propertyId: string, from: string[], into: string): MergeReport {
   const properties = listProperties(db, databaseId);
   const prop = properties.find((p) => p.id === propertyId);
   if (!prop) throw new HttpError(404, "not_found", t("error.notFound"));
   if (prop.type !== "select" && prop.type !== "multi_select") throw new HttpError(400, "merge_unsupported", "Options can be merged in select and multi-select properties.");
   const options = prop.config.options ?? [];
-  const ids = new Set(options.map((o) => o.id));
-  const sources = [...new Set(from)];
-  if (!sources.length) throw new HttpError(400, "merge_empty", "Name at least one option to merge.");
-  if (!ids.has(into)) throw new HttpError(400, "unknown_option", `Option ${into} does not exist.`);
-  const missing = sources.filter((id) => !ids.has(id));
-  if (missing.length) throw new HttpError(400, "unknown_option", `Unknown option(s): ${missing.join(", ")}.`);
-  if (sources.includes(into)) throw new HttpError(400, "merge_into_itself", "The target option cannot be one of the options merged into it.");
+  // Options come by id or by name; the rest of the merge works on ids.
+  const resolve = (key: string): string => {
+    const { option, ambiguous } = findOption(options, key);
+    if (ambiguous) throw new HttpError(400, "ambiguous_option", `Several options are named "${key}": use their ids (${ambiguous.map((o) => o.id).join(", ")}).`);
+    if (!option) throw new HttpError(400, "unknown_option", `Option "${key}" does not exist in "${prop.name}". Available: ${options.map((o) => `"${o.name}" (${o.id})`).join(", ") || "none"}.`);
+    return option.id;
+  };
+  if (!from.length) throw new HttpError(400, "merge_empty", "Name at least one option to merge.");
+  const target = resolve(into);
+  const sources = [...new Set(from.map(resolve))];
+  if (sources.includes(target)) throw new HttpError(400, "merge_into_itself", "The target option cannot be one of the options merged into it.");
+  into = target;
   const gone = new Set(sources);
   const rows = listRowPages(db, databaseId);
   const touched = rows.filter((r) => {

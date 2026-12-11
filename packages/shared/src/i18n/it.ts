@@ -958,6 +958,8 @@ export const it: Catalogue = {
   "error.rollupTooDeep": "Troppi rollup si leggono a vicenda (al massimo otto livelli).",
   "error.rollupDateProperty": "Scegli una proprietà data del database collegato per ordinare le righe.",
   "error.rollupFilter": "Il filtro del rollup deve usare proprietà del database collegato (le condizioni su una riga precisa non sono supportate).",
+  "error.rollupFilterOption": "Il filtro del rollup nomina un'opzione «{value}» che «{property}» non ha.",
+  "error.rollupFilterOptionAmbiguous": "Più opzioni di «{property}» si chiamano «{value}»: usa l'id dell'opzione nel filtro del rollup.",
   "error.rollupRelation": "Un rollup deve seguire una relazione di questo database.",
   "error.rowMove": "Una riga di database non può essere spostata.",
   "error.rowNotInDatabase": "Questa riga non è in questo database.",

@@ -958,6 +958,8 @@ export const es: Catalogue = {
   "error.rollupTooDeep": "Demasiados resúmenes se leen entre sí (ocho niveles como máximo).",
   "error.rollupDateProperty": "Elige una propiedad de fecha de la base relacionada para ordenar las filas.",
   "error.rollupFilter": "El filtro del resumen debe usar propiedades de la base relacionada (no se admiten condiciones sobre una fila concreta).",
+  "error.rollupFilterOption": "El filtro del resumen nombra una opción «{value}» que «{property}» no tiene.",
+  "error.rollupFilterOptionAmbiguous": "Varias opciones de «{property}» se llaman «{value}»: usa el identificador de la opción en el filtro del resumen.",
   "error.rollupRelation": "Un resumen debe seguir una relación de esta base de datos.",
   "error.rowMove": "Una fila de base de datos no se puede mover.",
   "error.rowNotInDatabase": "Esta fila no está en esta base de datos.",
