@@ -1355,7 +1355,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
           const answer = await call<{ bulkReceipt?: BulkResult }>(
             kind === "create" ? "POST" : "PATCH",
             "rowId" in item ? path + "/" + encodeURIComponent(item.rowId) : path,
-            { values: item.values, bulkOperation: operation, ...("markdown" in item && item.markdown !== undefined ? { markdown: item.markdown } : {}) },
+            { values: item.values, bulkOperation: operation, ...(item.icon !== undefined ? { icon: item.icon } : {}), ...("markdown" in item && item.markdown !== undefined ? { markdown: item.markdown } : {}) },
           );
           result = answer.bulkReceipt ?? { status: "indeterminate", code: "missing_receipt" };
           if (result.status === "indeterminate") stop = "previous_indeterminate";
@@ -1393,14 +1393,14 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
 
   tool("add_database_rows", {
     title: "Add database rows (bounded bulk)",
-    description: "Create 1–100 rows in one database. Obtain V2 operationIds from issue_bulk_operation_ids and retain them across retries; legacy UUIDs are replay-only. Sequential partial success; never blindly repeat indeterminate items. Values use native property IDs or names. Optional Markdown; bounded payload.",
+    description: "Create 1–100 rows in one database. Obtain V2 operationIds from issue_bulk_operation_ids and retain them across retries; legacy UUIDs are replay-only. Sequential partial success; never blindly repeat indeterminate items. Values use native property IDs or names. Optional icon (emoji; null for none) and Markdown; bounded payload.",
     inputSchema: { databaseId: bulkId, items: z.array(bulkCreateItem).min(1).max(MAX_BULK_ROWS) },
     annotations: write,
   }, async (args, signal) => bulkRows(args, "create", signal), true);
 
   tool("update_database_rows", {
     title: "Update database rows (bounded bulk)",
-    description: "Patch 1–100 existing rows in one database. Default requires each expectedRevision from query_database(includeRowRevision=true); use unconditional_patch explicitly only when intended. Use server-issued V2 identities for new intents and reuse exact identities for retries; legacy UUIDs are replay-only.",
+    description: "Patch 1–100 existing rows in one database. Default requires each expectedRevision from query_database(includeRowRevision=true); use unconditional_patch explicitly only when intended. Optional icon (emoji; omitted keeps it, null clears it). Use server-issued V2 identities for new intents and reuse exact identities for retries; legacy UUIDs are replay-only.",
     inputSchema: { databaseId: bulkId, items: z.array(bulkUpdateItem).min(1).max(MAX_BULK_ROWS), conflictPolicy: conflictPolicy.optional() },
     annotations: write,
   }, async (args, signal) => bulkRows(args, "update", signal), true);

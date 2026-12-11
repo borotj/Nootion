@@ -98,6 +98,39 @@ describe("bounded bulk row safety", () => {
     expect((await f.admin.post("/api/admin/bulk-receipts/compact", { confirm: true })).statusCode).toBe(409);
   });
 
+  it("sets, keeps and clears row icons in bulk, with receipts and replay", async () => {
+    const f = await fixture();
+    const client = await connect(f.base, f.bearer);
+    const icons = () => new Map((f.app.db.$client.prepare("SELECT id, icon FROM pages WHERE parent_id = ? AND kind = 'row'").all(f.databaseId) as { id: string; icon: string | null }[]).map((r) => [r.id, r.icon]));
+    const marks = ["🔹", "🔸", "⭐", "🌿"];
+    const items = Array.from({ length: 100 }, (_, i) => ({ ...f.item({ [f.score]: i }), icon: marks[i % marks.length]! }));
+    const created = await invoke(client, "add_database_rows", { databaseId: f.databaseId, items });
+    expect(created.summary).toEqual({ committed: 100 });
+    const rowIds = created.results.map((r: { rowId: string }) => r.rowId) as string[];
+    expect(rowIds.map((id, i) => icons().get(id) === marks[i % marks.length])).not.toContain(false);
+    // Replay returns the receipts; the same identity with another icon is a conflict, not a second write.
+    expect((await invoke(client, "add_database_rows", { databaseId: f.databaseId, items: items.slice(0, 2) })).summary).toEqual({ replayed: 2 });
+    const changed = await invoke(client, "add_database_rows", { databaseId: f.databaseId, items: [{ ...items[0]!, icon: "🚩" }] });
+    expect(changed.results[0]).toMatchObject({ status: "conflict", code: "operation_key_conflict" });
+    expect(icons().get(rowIds[0]!)).toBe("🔹");
+    expect(icons().size).toBe(100);
+    // Rows without an icon, and an explicit null, stay without one.
+    const plain = await invoke(client, "add_database_rows", { databaseId: f.databaseId, items: [f.item({ [f.score]: 1 }), { ...f.item({ [f.score]: 2 }), icon: null }] });
+    expect(plain.results.map((r: { rowId: string }) => icons().get(r.rowId))).toEqual([null, null]);
+    // Update: omitted keeps, a value replaces, null clears.
+    const update = (list: { rowId: string; icon?: string | null }[]) =>
+      invoke(client, "update_database_rows", { databaseId: f.databaseId, conflictPolicy: "unconditional_patch", items: list.map((u) => ({ operationId: f.issue(u.rowId), rowId: u.rowId, values: {}, ...("icon" in u ? { icon: u.icon } : {}) })) });
+    const [a, b, c] = rowIds as [string, string, string];
+    expect((await update([{ rowId: a }, { rowId: b, icon: "🚩" }, { rowId: c, icon: null }])).summary).toEqual({ committed: 3 });
+    expect([icons().get(a), icons().get(b), icons().get(c)]).toEqual(["🔹", "🚩", null]);
+    // A locked row keeps its icon; a long value is refused before anything runs.
+    await f.admin.patch(`/api/pages/${a}`, { locked: true });
+    expect((await update([{ rowId: a, icon: "🚩" }])).results[0].status).toBe("rejected");
+    expect(icons().get(a)).toBe("🔹");
+    const refused = await client.callTool({ name: "add_database_rows", arguments: { databaseId: f.databaseId, items: [{ ...f.item({ [f.score]: 3 }), icon: "x".repeat(17) }] } }) as { isError?: boolean };
+    expect(refused.isError).toBe(true);
+  });
+
   it("fails closed before core and after core, stops the batch, and never redispatches a pending key", async () => {
     const f = await fixture();
     const client = await connect(f.base, f.bearer);
