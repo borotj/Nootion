@@ -5,6 +5,7 @@ import { purgeOldAuditEvents } from "./audit.js";
 import { cleanOrphanFiles } from "./attachments.js";
 import { fileStore } from "./files.js";
 import { purgeUploadTickets } from "./upload-urls.js";
+import { purgeDownloadTickets } from "./database-transfer.js";
 import { purgeOrphanViews } from "./databases.js";
 import { loadConfig } from "./config.js";
 import { openDb } from "./db/index.js";
@@ -31,12 +32,17 @@ void cleanOrphanFiles(db, config.dataDir).catch((err) => app.log.warn({ err }, "
 purgeOrphanViews(db);
 purgeOldAuditEvents(db);
 purgeUploadTickets(db);
-setInterval(() => {
-  purgeExpiredSessions(db);
-  purgeOrphanViews(db);
-  purgeOldAuditEvents(db);
-  purgeUploadTickets(db);
-}, 60 * 60 * 1000).unref();
+purgeDownloadTickets(db);
+setInterval(
+  () => {
+    purgeExpiredSessions(db);
+    purgeOrphanViews(db);
+    purgeOldAuditEvents(db);
+    purgeUploadTickets(db);
+    purgeDownloadTickets(db);
+  },
+  60 * 60 * 1000,
+).unref();
 
 let stopping = false;
 const shutdown = async () => {

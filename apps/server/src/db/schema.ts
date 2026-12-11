@@ -395,6 +395,25 @@ export const uploadTickets = sqliteTable(
   (t) => [index("upload_tickets_user_idx").on(t.userId), index("upload_tickets_page_idx").on(t.pageId)],
 );
 
+/** Single-use addresses for downloading one database export without a session (see database-transfer.ts). Only a hash of the secret is kept. */
+export const downloadTickets = sqliteTable(
+  "download_tickets",
+  {
+    id: text("id").primaryKey(),
+    secretHash: text("secret_hash").notNull().unique(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    databaseId: text("database_id")
+      .notNull()
+      .references(() => pages.id, { onDelete: "cascade" }),
+    expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+    consumedAt: integer("consumed_at", { mode: "timestamp_ms" }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("download_tickets_user_idx").on(t.userId), index("download_tickets_db_idx").on(t.databaseId)],
+);
+
 export const databaseProperties = sqliteTable(
   "database_properties",
   {

@@ -166,8 +166,28 @@ A database is a page of kind `database`; its rows are pages of kind `row`, with 
 | `GET /api/databases/:id/views/:viewId/rows/:rowId/preview?revision=…` | Streams the current selected original raster using fresh private session-scoped database evidence. Not available to API tokens or public pages. |
 | `GET /api/databases/:id/views/:viewId/bodies?rows=a,b` | Bodies of 1 to 10 rows for a list or gallery view whose `bodyPreview` is set: `{ "rows": { "<id>": { "content", "truncated" } \| null } }`, editor JSON read live, cut to `bodyPreviewBlocks` for excerpts, synced blocks inlined only when readable. Missing, trashed, unreadable and other databases' rows answer `null`. |
 | `DELETE /api/databases/:id/views/:viewId` | Removes a native view (REST only). |
-| `GET /api/databases/:id/export` | Exports authorized database/view rows. |
+| `GET /api/databases/:id/export` | Exports authorized database/view rows (CSV, or JSON with `format=json`). With `format=nootion`, a lossless zip that can be imported again (below). |
+| `POST /api/databases/:id/export-urls` | A short-lived, single-use download address for the lossless zip (below). |
+| `POST /api/databases/import` | Imports a lossless zip as a new database (below); `?dryRun=true` only reports. |
 | `POST /api/databases/:id/import` | Imports CSV under native editor/structure validation. |
+
+### Lossless export and import
+
+`GET /api/databases/:id/export?format=nootion` (viewer role) returns a zip in the format `nootion-database/v1`, for keeping a database before a risky change. It holds two entries:
+
+- `database.json`: `format`, `exportedAt`, the database (`id`, `title`, `icon`, `description`), `properties` (id, name, type and settings, in order; formulas and rollups as definitions only), `views` (the database's own, with their settings; a view that names a particular row through a relation identity filter is left out), `uniqueConstraints`, `files` (references to files in file cells: row, property, attachment id, name, size and SHA-256, never the bytes) and `counts.rows`.
+- `rows.jsonl`: one row per line, `{ "id", "title", "icon", "position", "values" }`, with the stored cell values by property id. Relations name rows by id. Computed cells (formulas, rollups, creation and edit times and authors) are not stored: they are computed again. The text of a row's page and its cover are not part of this version.
+
+Rows and relation targets the caller cannot read are left out. Each export is audited as `export.database`.
+
+`POST /api/databases/:id/export-urls` (viewer role; `{ "expiresInSeconds"?: 30 to 900, default 300 }`) answers `{ "url", "method": "GET", "filename", "expiresAt" }`. The address is single-use, expires, needs no session (the secret in it is the only credential, stored hashed and hidden from logs), and serves the export with the issuer's rights at that moment. Read-only tokens may ask for one.
+
+`POST /api/databases/import` (`?dryRun=true` to only report) takes `{ "attachmentId", "workspaceId", "parentId"?, "title"? }`: the zip must first be attached to a page the caller can read (an upload address from `POST /api/pages/:id/upload-urls`, or the page's attachments), and the caller needs the right to create a database where it goes. It always creates a **new** database, never merges into an existing one, and gives new ids to its properties, views and rows; relations inside the file follow the new row ids. The answer is `{ "report" }` with `databaseId` (null on a dry run), `counts`, `relations` (`inside`, `outside`, `missing`, `oneWay`, `missingSamples`), `dropped` (`files`, `people`, `invalid`, `badLines`, `samples`) and `blocking`:
+
+- A relation to another database that still exists keeps its rows by id and becomes one-way in the new database (the twin column of the other database is untouched). A relation to a database that is gone, or that the caller cannot read, blocks the import (400 `import_blocked` with the report in `details`).
+- Relation cells that name rows which no longer exist, or that the caller cannot read, are left out and counted in `relations.missing`; they are never invented.
+- Files are not restored (only references were exported); people who no longer exist, and values that do not fit their column, are dropped and counted.
+- A file that is not an export is refused with 400 `bad_export_file`. Limits: 200,000 rows, 500 properties, 200 views.
 
 ### Cell values
 
