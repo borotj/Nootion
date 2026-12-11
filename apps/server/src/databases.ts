@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
   atLeast,
   VIEW_TYPES,
@@ -37,6 +37,7 @@ import {
   type CellValue,
   type DatabaseData,
   type DatabaseProperty,
+  type UniqueConstraint,
   type DatabaseRow,
   type RowTemplate,
   type DatabaseViewInfo,
@@ -57,7 +58,7 @@ import {
   mapFilterGroup,
 } from "@nootion/shared";
 import type { Db, DbLike } from "./db/index.js";
-import { attachments, databaseProperties, databaseViews, notionViewLinks, pages, users } from "./db/schema.js";
+import { attachments, databaseProperties, databaseUniqueConstraints, databaseViews, notionViewLinks, pages, users } from "./db/schema.js";
 import { importedViewState } from "./notion/view-diagnostics.js";
 import { HttpError } from "./http.js";
 import { getPageRole, readableChildren } from "./permissions.js";
@@ -65,6 +66,17 @@ import type { PageMeta } from "./pages.js";
 import { currentLocale, t } from "@nootion/shared";
 
 export type PropertyRow = typeof databaseProperties.$inferSelect;
+
+/** The values a database declares unique, in the order they were set. */
+export function listUniqueConstraints(db: DbLike, databaseId: string): UniqueConstraint[] {
+  return db
+    .select()
+    .from(databaseUniqueConstraints)
+    .where(eq(databaseUniqueConstraints.databaseId, databaseId))
+    .orderBy(asc(databaseUniqueConstraints.position), asc(databaseUniqueConstraints.createdAt))
+    .all()
+    .map((c) => ({ id: c.id, propertyIds: c.propertyIds, caseInsensitive: c.caseInsensitive, trim: c.trim }));
+}
 
 export function toProperty(p: PropertyRow): DatabaseProperty {
   return { id: p.id, name: p.name, type: p.type as PropertyType, config: p.config as PropertyConfig, position: p.position };
@@ -386,10 +398,11 @@ export function loadDatabase(db: Db, page: PageMeta, role: PageRole, canRead: Ca
   const people = collectPeople(db, properties, rows, rollupTargets);
   const templates = listRowTemplates(db, page.id);
   const defaultTemplateId = templates.some((t) => t.id === page.defaultTemplateId) ? page.defaultTemplateId : null;
+  const uniqueConstraints = listUniqueConstraints(db, page.id);
   return { id: page.id, title: page.title, icon: page.icon, role, locked: page.locked, properties,
     views: identity?.views ?? views, rows, people, related: identity ? { ...related, ...identity.identityRelated } : related,
     ...(identity ? { relationIdentityTargets: identity.relationIdentityTargets } : {}),
-    rollupTargets, templates, defaultTemplateId, ...(linked ? { linked } : {}) };
+    rollupTargets, templates, defaultTemplateId, ...(uniqueConstraints.length ? { uniqueConstraints } : {}), ...(linked ? { linked } : {}) };
 }
 
 /** Formulas that read the clock give another result as time passes. */
@@ -423,6 +436,7 @@ export function databaseVersion(db: DbLike, page: Pick<PageMeta, "id">, role: Pa
       // Rows (with row templates and rows in the trash): any change of a row moves its sync clock (SQLite trigger).
       db.get(sql`select count(*), total(sync_clock), max(sync_clock), max(updated_at) from pages where parent_id = ${databaseId}`),
       db.get(sql`select count(*), total(sync_clock), max(sync_clock) from database_views where database_id = ${databaseId}`),
+      db.all(sql`select id, property_ids, case_insensitive, trim from database_unique_constraints where database_id = ${databaseId} order by position`),
     );
     const props = listProperties(db, databaseId);
     parts.push(props);

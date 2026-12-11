@@ -32,6 +32,7 @@ import {
   assertRelationIdentityFilters,
   RelationIdentityFilterError,
   viewFilterSchema,
+  uniqueConstraintsInputSchema,
   viewSortSchema,
   hasOptions,
   isSingleOption,
@@ -98,6 +99,7 @@ import { recordActivity } from "../api-tokens.js";
 import { aggregateRows, cursorStart, encodeCursor, projectColumns } from "../query-extras.js";
 import { assertRemovable, removalGuard } from "../property-guard.js";
 import { applyConversion, dryRunConversion, mergeOptions, restoreSnapshot } from "../property-conversion.js";
+import { assertNotConstrained, assertUnique, listUniqueConstraints, setUniqueConstraints } from "../unique-constraints.js";
 import { receiptContract } from "../bulk-lifecycle.js";
 import { bulkOperation, bulkValues, itemLimitError, issuanceRequest, operationId as operationIdentity, normalizeOperationId, type BulkOperation, type BulkResult } from "../bulk-row-contract.js";
 import { completeReceipt, digest, findReceipt, markConflict, markCore, priorResult, reserveReceipt, rowRevision, type ReceiptKey } from "../bulk-row-receipts.js";
@@ -229,6 +231,8 @@ function afterRoleLinks(tx: DbLike, properties: DatabaseProperty[], rowId: strin
 
 export const databaseRoutes: FastifyPluginAsync = async (app) => {
   const db = app.db;
+  /** Whether a user can see a row (to name it when a write is refused for repeating its value). */
+  const visibleRow = (userId: string, databaseId: string) => (rowId: string) => canReadAs(db, userId).children?.(databaseId, [rowId])?.has(rowId) ?? false;
 
   // A proof is tied to the current native session, not a reusable credential or a storage URL.
   const previewSession = (req: FastifyRequest) => {
@@ -658,6 +662,7 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
     if (input.type && input.type !== prop.type && (STRUCTURAL_TYPES.includes(prop.type) || STRUCTURAL_TYPES.includes(input.type))) {
       throw new HttpError(400, "structural_type", t("error.structuralType"));
     }
+    if (input.type && input.type !== prop.type) assertNotConstrained(db, req.params.id, prop, "changing its type");
     if (input.config && prop.type === "relation") {
       // The related database and the twin column are fixed once created.
       input.config = {
@@ -746,6 +751,7 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
     const prop = properties.find((p) => p.id === req.params.propId);
     if (!prop) throw notFound();
     if (prop.type === "title") throw new HttpError(400, "title_delete", t("error.titleDelete"));
+    assertNotConstrained(db, req.params.id, prop, "deleting it");
     // The columns of sub-items and dependencies go in pairs: deleting one turns the option off.
     const pair = roleTwin(properties, prop);
     const guard = removalGuard(req.query);
@@ -773,6 +779,14 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
       }
     });
     return { ok: true };
+  });
+
+  // Values that must stay unique: replaces the database's constraints (refused while rows already share a value).
+  app.put<{ Params: { id: string } }>("/:id/unique-constraints", async (req) => {
+    const user = requireUser(req);
+    const input = parseBody(uniqueConstraintsInputSchema, req.body);
+    requireDatabase(db, user.id, req.params.id, "editor", { structure: true });
+    return { uniqueConstraints: setUniqueConstraints(db, req.params.id, input.constraints) };
   });
 
   // --- Type conversion with a mapping, restore and option merge ---
@@ -869,6 +883,15 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
     const templateId = input.templateId === undefined ? database.defaultTemplateId : input.templateId;
     const template = templateId ? listRowTemplates(db, database.id).find((tpl) => tpl.id === templateId) : undefined;
     if (input.templateId && !template) throw notFound();
+    {
+      // Values declared unique: refused before anything is reserved or written (the template's own cells count).
+      const base = template ? { ...(db.select({ props: pages.props }).from(pages).where(eq(pages.id, template.id)).get()?.props ?? {}) } as Record<string, unknown> : {};
+      for (const [k, v] of Object.entries(values)) {
+        if (v === null) delete base[k];
+        else base[k] = v;
+      }
+      assertUnique(db, database.id, null, base, null, visibleRow(user.id, database.id));
+    }
     let id: string = randomUUID();
     if (key) {
       const reservation = reserveReceipt(db, { ...key, kind: "create", rowId: id, digest: fingerprint! }, lifecycle());
@@ -886,6 +909,8 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
             if (v === null) delete props[k];
             else props[k] = v;
           }
+          // The copy was made before this check: a writer that got in meanwhile is refused here.
+          assertUnique(db, database.id, id, props, null, visibleRow(user.id, database.id));
           tx.update(pages)
             .set({ props, title: title ?? input.title ?? copy.title })
             .where(eq(pages.id, id))
@@ -934,6 +959,8 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
       }
       return rowResponse(user.id, database.id, id);
     } catch (error) {
+      // A refused copy of a template leaves nothing behind.
+      if (template && error instanceof HttpError && error.code === "unique_violation") db.delete(pages).where(eq(pages.id, id)).run();
       if (!key) throw error;
       req.log.error({ err: error }, "Bulk creation did not reach its completion boundary");
       return bulkResponse({ status: "indeterminate", code: "operation_incomplete" });
@@ -1004,6 +1031,16 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
     assertUnlocked(row);
     const { values, title } = validateValues(db, properties, req.params.rowId, input.values);
     checkRoleLinks(db, req.params.id, properties, req.params.rowId, values);
+    {
+      // Values declared unique: checked with the row as it will be, before a receipt is reserved. Nothing awaits between
+      // this check and the write, so no other writer can get in between.
+      const next = { ...(db.select({ props: pages.props }).from(pages).where(eq(pages.id, req.params.rowId)).get()?.props ?? {}) } as Record<string, unknown>;
+      for (const [k, v] of Object.entries(values)) {
+        if (v === null) delete next[k];
+        else next[k] = v;
+      }
+      assertUnique(db, req.params.id, req.params.rowId, next, Object.keys(values), visibleRow(user.id, req.params.id));
+    }
     const snapshot = rowSnapshot(db, req.params.id, req.params.rowId);
     if (key) {
       const reservation = reserveReceipt(db, { ...key, kind: "update", rowId: req.params.rowId, digest: fingerprint! }, lifecycle());
@@ -1080,7 +1117,9 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
       const props = (tx.select({ props: pages.props }).from(pages).where(eq(pages.id, id)).get()?.props ?? {}) as Record<string, CellValue>;
       // The copy gets a number of its own.
       // Sub-items stay with their parent: the copy has none.
-      const ids = properties.filter((p) => (p.type === "unique_id" || p.config.role === "children") && p.id in props);
+      // Values declared unique are left empty in the copy.
+      const constrained = new Set(listUniqueConstraints(tx, database.id).flatMap((c) => c.propertyIds));
+      const ids = properties.filter((p) => (p.type === "unique_id" || p.config.role === "children" || constrained.has(p.id)) && p.id in props);
       if (ids.length) {
         for (const p of ids) delete props[p.id];
         tx.update(pages).set({ props }).where(eq(pages.id, id)).run();

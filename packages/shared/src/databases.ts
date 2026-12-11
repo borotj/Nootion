@@ -414,6 +414,30 @@ export interface DatabaseRow {
   createdBy: string | null;
 }
 
+/** Most unique constraints a database may have, and the most columns one constraint may combine. */
+export const UNIQUE_CONSTRAINTS_MAX = 5;
+export const UNIQUE_CONSTRAINT_COLUMNS_MAX = 3;
+/** Column types whose values can be declared unique. */
+export const UNIQUE_CONSTRAINT_TYPES: readonly PropertyType[] = ["text", "number", "select", "url", "email", "phone"];
+
+/** Values that must not repeat across the rows of a database (alone or as a combination of columns). Empty values are never compared. */
+export interface UniqueConstraint {
+  id: string;
+  /** One to three columns; a combination is unique together. */
+  propertyIds: string[];
+  /** Ignore capital letters in text values (default true). */
+  caseInsensitive: boolean;
+  /** Ignore spaces around text values (default true). */
+  trim: boolean;
+}
+
+export const uniqueConstraintInputSchema = z.object({
+  propertyIds: z.array(z.string().min(1).max(64)).min(1).max(UNIQUE_CONSTRAINT_COLUMNS_MAX),
+  caseInsensitive: z.boolean().optional(),
+  trim: z.boolean().optional(),
+});
+export const uniqueConstraintsInputSchema = z.object({ constraints: z.array(uniqueConstraintInputSchema).max(UNIQUE_CONSTRAINTS_MAX) });
+
 export interface DatabaseData {
   id: string;
   title: string;
@@ -438,6 +462,8 @@ export interface DatabaseData {
   templates: RowTemplate[];
   /** Template new rows start from, unless another (or a blank row) is chosen. */
   defaultTemplateId: string | null;
+  /** Values that must stay unique, when the database declares any. */
+  uniqueConstraints?: UniqueConstraint[];
   /**
    * Shown in a linked view (another page): `views` are that block's own, and these say whether the reader may change
    * them (an editor of the page may, even if they can only read the database).

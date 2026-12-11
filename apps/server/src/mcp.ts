@@ -4,7 +4,7 @@ import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
-import { allViewFilters, describeFormatRules, COVER_GRADIENTS, hostRelationProperty, visualNumericProperty, visualGroupProperty, OPTION_COLORS, SEARCH_KINDS, VIEW_TYPES, ROW_LIMIT_VIEWS, isRelationIdentityOperator, isRelationIdentityValue, propertyConfigSchema, type DatabaseRow, type DatabaseViewInfo, uniqueIdText, type PropertyConfig, type PropertyType, type CellValue, type DatabaseProperty, type RelatedRow, type WorkspaceSummary } from "@nootion/shared";
+import { allViewFilters, describeFormatRules, COVER_GRADIENTS, hostRelationProperty, visualNumericProperty, visualGroupProperty, OPTION_COLORS, SEARCH_KINDS, VIEW_TYPES, ROW_LIMIT_VIEWS, isRelationIdentityOperator, isRelationIdentityValue, propertyConfigSchema, type DatabaseRow, type DatabaseViewInfo, uniqueIdText, type PropertyConfig, type PropertyType, type CellValue, type DatabaseProperty, type RelatedRow, type UniqueConstraint, type WorkspaceSummary } from "@nootion/shared";
 import { findTokenUser, type TokenScope } from "./api-tokens.js";
 import { englishErrorsHeader } from "./i18n.js";
 import type { FilePropertyReadback } from "./databases.js";
@@ -104,7 +104,7 @@ const columns = (properties: DatabaseProperty[]) =>
   properties.map((p) => ({ id: p.id, name: p.name, type: p.type, ...(p.config.options ? { options: p.config.options.map((o) => o.name) } : {}) }));
 
 interface DatabaseAnswer {
-  database: { id: string; title: string; properties: DatabaseProperty[]; views: DatabaseViewInfo[]; rows: DatabaseRow[] };
+  database: { id: string; title: string; properties: DatabaseProperty[]; views: DatabaseViewInfo[]; rows: DatabaseRow[]; uniqueConstraints?: UniqueConstraint[] };
 }
 interface QueryAnswer {
   properties: DatabaseProperty[];
@@ -421,13 +421,13 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     "get_database_schema",
     {
       title: "Get database schema",
-      description: "Returns property IDs, types, positions and native configuration, without row values.",
+      description: "Returns property IDs, types, positions and native configuration, without row values, and the database's unique constraints (values that must not repeat) when it has any.",
       inputSchema: { databaseId: id("database") },
       annotations: read,
     },
     async ({ databaseId }) => {
       const database = await readSchema(call, databaseId);
-      return json({ id: database.id, title: database.title, properties: database.properties });
+      return json({ id: database.id, title: database.title, properties: database.properties, ...(database.uniqueConstraints?.length ? { uniqueConstraints: database.uniqueConstraints } : {}) });
     },
   );
 
@@ -1091,6 +1091,24 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
   );
 
   tool(
+    "set_database_unique_constraints",
+    {
+      title: "Set a database's unique constraints",
+      description: "Declares which values must not repeat across the rows of a database. `constraints` replaces the whole list (an empty list removes them): at most 5, each of 1 to 3 properties of type text, number, select, url, email or phone, unique together; `caseInsensitive` and `trim` (both default true) apply to text-like values. Empty values are never compared. Refused while rows already share a value that a new constraint forbids: the answer lists the groups of rows (at most 100 groups) so they can be fixed first. Once set, any write (single, bulk, buttons, automations, type conversion) that would repeat a value is refused with unique_violation, naming the constraint and the row that already uses it; in bulk, that item is rejected and the others carry on. A duplicated row leaves the constrained cells empty. Properties a constraint reads cannot be deleted or retyped until it is removed. get_database_schema returns the constraints.",
+      inputSchema: {
+        databaseId: id("database"),
+        constraints: z.array(z.object({
+          propertyIds: z.array(id("property")).min(1).max(3).describe("Property IDs, unique together."),
+          caseInsensitive: z.boolean().optional(),
+          trim: z.boolean().optional(),
+        })).max(5),
+      },
+      annotations: { ...write, idempotentHint: true },
+    },
+    async ({ databaseId, constraints }) => json(await call("PUT", `/databases/${encodeURIComponent(databaseId)}/unique-constraints`, { constraints })),
+  );
+
+  tool(
     "convert_database_property",
     {
       title: "Convert a database property",
@@ -1213,7 +1231,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
               result = { status: "not_attempted", code: "rate_limited", retryable: true, ...(error.retryAfterSeconds ? { retryAfterSeconds: error.retryAfterSeconds } : {}) };
               stop = "rate_limited";
             } else {
-              result = { status: error.status === 409 ? "conflict" : "rejected", code };
+              result = { status: error.status === 409 && code !== "unique_violation" ? "conflict" : "rejected", code };
               if (error.status === 401) stop = "authentication_required";
               else if (identityStop(code)) { stop = identityStop(code); result.retryable = false; }
             }
