@@ -96,6 +96,7 @@ describe("MCP server", () => {
       "upload_attachment",
       "create_upload_url",
       "delete_attachment",
+      "import_images_from_urls",
     ];
     expect(names.sort()).toEqual([...readTools].sort());
     const full = await connect(await token([personal], false));
