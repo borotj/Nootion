@@ -11,7 +11,6 @@ import { buildApp } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
 import { openDb } from "../src/db/index.js";
 import { pages } from "../src/db/schema.js";
-import { refreshCellsText } from "../src/search-index.js";
 
 const ROWS = Number(process.argv.slice(2).filter((a) => !a.startsWith("--"))[0] ?? 100_000);
 
@@ -79,14 +78,10 @@ db.transaction((tx) => {
   }
 });
 console.log(`${ROWS} rows built`);
-// The search index catches up with new rows in the background (500 at a time); settle it so that it does not distort the timings.
-await time(
-  "search index of the source rows",
-  async () =>
-    void (() => {
-      while (refreshCellsText(db, 5000) > 0);
-    })(),
-);
+// Rows written straight to the database are queued for the search index, which then works through them in the
+// background (slowly on bulk writes, and not part of this feature) and would distort the timings: drop the queue.
+const dropIndexQueue = () => db.$client.exec("DELETE FROM search_stale");
+dropIndexQueue();
 
 const zip = await time("export", async () => (await call("GET", `/api/databases/${database}/export?format=nootion`)).rawPayload);
 console.log(`export size: ${(zip.length / 1024 / 1024).toFixed(1)} MiB`);
@@ -109,13 +104,7 @@ const attachmentId = sent.json().attachment.id as string;
 const input = { attachmentId, workspaceId, parentId: null };
 await time("dry run", () => call("POST", "/api/databases/import?dryRun=true", input));
 const report = (await time("import", () => call("POST", "/api/databases/import", input))).json().report;
-await time(
-  "search index of the imported rows",
-  async () =>
-    void (() => {
-      while (refreshCellsText(db, 5000) > 0);
-    })(),
-);
+dropIndexQueue();
 const count = (id: string) => (db.$client.prepare("select count(*) as n from pages where parent_id = ? and kind = 'row'").get(id) as { n: number }).n;
 console.log(`rows: ${count(database)} -> ${count(report.databaseId)}; relations inside: ${report.relations.inside}; missing: ${report.relations.missing}`);
 if (count(database) !== count(report.databaseId)) throw new Error("row counts differ");
