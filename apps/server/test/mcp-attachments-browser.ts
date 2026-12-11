@@ -26,6 +26,8 @@ async function eventually<T>(fn: () => Promise<T | undefined>, message: string):
   throw new Error(message);
 }
 
+// A long build version (release tag plus a full commit hash) must never widen the sidebar on a phone.
+process.env.NOOTION_VERSION = "1.2.3-example.0123456789abcdef0123456789abcdef01234567";
 const root = await fs.mkdtemp(path.join(os.tmpdir(), "nootion-mcp-browser-"));
 const dataDir = path.join(root, "data");
 const notion = fakeNotion();
@@ -487,6 +489,8 @@ try {
   // On a phone, the board and its view tools scroll inside their own strips; the page itself never scrolls sideways.
   await cdp("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
   await visible("(() => { const m = document.querySelector('main'); return !!m && innerWidth === 390 && !!(" + firstLinked + ").querySelector('section article') && document.documentElement.scrollWidth <= innerWidth && m.scrollWidth <= m.clientWidth; })()");
+  // The sidebar drawer does not scroll sideways either, whatever the length of the build version in its footer.
+  await visible("(() => { const a = document.querySelector('aside'); const v = a && a.querySelector('[data-version]'); return !!v && v.textContent.length > 40 && a.scrollWidth <= a.clientWidth && v.getBoundingClientRect().right <= a.getBoundingClientRect().right; })()");
   await cdp("Emulation.clearDeviceMetricsOverride");
   console.log("Chromium verified that a page with a linked board view does not scroll horizontally on a phone.");
   await linkedTab("Publication list");
