@@ -10,6 +10,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - View filters and conditional formatting rules that name a select, status or multi-select option by its label (e.g. "Done") now match like the option's id: the label is stored as the id on write, and saved labels are read the same way.
 - Conditional formatting: the "Format" panel no longer blanks the page when it re-renders on a view without rules (an unstable empty array made it update itself endlessly).
 
+### Added
+
+- Bulk row tools (`add_database_rows`, `update_database_rows`) accept an optional `icon` per item (emoji; `null` for none or to clear), and the row create and update API takes `icon`, so a catalog needs no `update_page` call per row.
+- `UPLOAD_URLS_MAX` and `UPLOAD_RATE_LIMIT` set how many single-use upload addresses a person can hold (default 20) and how many uploads a minute they accept (default 30).
+
 ### Changed
 
 - My account: the thirteen stacked sections are grouped into four tabs (Profile, Security, Access, Data), one shown at a
