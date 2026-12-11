@@ -21,12 +21,6 @@ import {
   Search,
   Star,
   X,
-  Home,
-  Bell,
-  Inbox,
-  Library,
-  ListChecks,
-  Waypoints,
   RefreshCw,
   FileUp,
 } from "lucide-react";
@@ -69,6 +63,7 @@ import {
   useCaptureShortcut,
 } from "./QuickCapture";
 import { MobileBar, SidebarLayout } from "./SidebarLayout";
+import { SidebarShortcuts } from "./SidebarShortcuts";
 import { useIsTouch } from "../lib/mobile";
 import { clearOfflineData } from "../lib/offline";
 import { SyncStatus } from "./SyncStatus";
@@ -171,60 +166,18 @@ export function AppShell() {
           </kbd>
         )}
       </button>
-      {!guest && <button
-        onClick={() => setCapturing(true)}
-        className="mx-2 mb-1 flex items-center gap-2 rounded-md px-2 py-1.5 text-sm text-neutral-600 hover:bg-neutral-200/50 dark:text-neutral-400 dark:hover:bg-neutral-800/60"
-        data-quick-capture-button
-      >
-        <Inbox size={16} /> {t("inbox.capture")}
-        {!touch && (
-          <kbd className="ml-auto rounded border border-neutral-300 px-1 font-sans text-[10px] text-neutral-400 dark:border-neutral-700">
-            {captureShortcutLabel()}
-          </kbd>
-        )}
-      </button>}
-      <NavLink
-        to="/"
-        end
-        className={({ isActive }) =>
-          `mx-2 mb-1 flex items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-neutral-200/50 dark:hover:bg-neutral-800/60 ${isActive ? "bg-neutral-200/70 font-medium text-neutral-900 dark:bg-neutral-800 dark:text-neutral-100" : "text-neutral-600 dark:text-neutral-400"}`
+      <SidebarShortcuts
+        guest={guest}
+        due={due}
+        onCapture={() => setCapturing(true)}
+        captureHint={
+          !touch && (
+            <kbd className="ml-auto rounded border border-neutral-300 px-1 font-sans text-[10px] text-neutral-400 dark:border-neutral-700">
+              {captureShortcutLabel()}
+            </kbd>
+          )
         }
-      >
-        {guest ? <Share2 size={16} /> : <Home size={16} />} {guest ? t("sidebar.shared") : t("home.title")}
-      </NavLink>
-      <NavLink
-        to="/reminders"
-        className={({ isActive }) =>
-          `mx-2 mb-1 flex items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-neutral-200/50 dark:hover:bg-neutral-800/60 ${isActive ? "bg-neutral-200/70 font-medium text-neutral-900 dark:bg-neutral-800 dark:text-neutral-100" : "text-neutral-600 dark:text-neutral-400"}`
-        }
-      >
-        <Bell size={16} /> {t("reminders.title")}
-        {due > 0 && (
-          <span
-            className="ml-auto rounded-full bg-red-600 px-1.5 text-[11px] font-semibold leading-[18px] text-white"
-            data-reminders-due
-          >
-            {due}
-          </span>
-        )}
-      </NavLink>
-      {!guest && (
-        [
-          ["/tasks", <ListChecks size={16} key="i" />, t("tasks.title")],
-          ["/pages", <Library size={16} key="i" />, t("library.title")],
-          ["/graph", <Waypoints size={16} key="i" />, t("graph.title")],
-        ] as const
-      ).map(([to, icon, label]) => (
-        <NavLink
-          key={to}
-          to={to}
-          className={({ isActive }) =>
-            `mx-2 mb-1 flex items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-neutral-200/50 dark:hover:bg-neutral-800/60 ${isActive ? "bg-neutral-200/70 font-medium text-neutral-900 dark:bg-neutral-800 dark:text-neutral-100" : "text-neutral-600 dark:text-neutral-400"}`
-          }
-        >
-          {icon} {label}
-        </NavLink>
-      ))}
+      />
       <nav className="flex-1 space-y-5 px-2 py-2 md:overflow-y-auto">
         <FavoritesSection />
         {workspaces.data?.map((ws) => (
