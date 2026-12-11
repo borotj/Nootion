@@ -1732,6 +1732,58 @@ describe("MCP server", () => {
     expect((await call(client, "list_database_charts", { pageId: page })).json()).toEqual([]);
   });
 
+  it("configures chart empty values, relation grouping, Others, stat tiles and group header calculations", async () => {
+    const client = await connect(await token([personal], false));
+    const invoke = async (name: string, args: Record<string, unknown>) => {
+      const result = await call(client, name, args);
+      expect(result.error, result.text).toBe(false);
+      return result.json();
+    };
+    const refused = async (name: string, args: Record<string, unknown>) => {
+      const result = await call(client, name, args);
+      expect(result.error).toBe(true);
+      return result.text;
+    };
+    const projects = await invoke("create_database", { spaceId: personal, title: "Synthetic projects", columns: [] });
+    const tasks = await invoke("create_database", { spaceId: personal, title: "Synthetic tasks", columns: [{ name: "Hours", type: "number" }, { name: "Status", type: "select", options: ["Open", "Done"] }] });
+    const id = (d: { columns: { name: string; id: string }[] }, name: string) => d.columns.find(p => p.name === name)!.id;
+    const project = await invoke("create_database_property", { databaseId: tasks.id, name: "Project", type: "relation", config: { databaseId: projects.id } });
+    const share = await invoke("create_database_property", { databaseId: tasks.id, name: "Share", type: "formula", config: { expression: 'if(prop("Hours") > 0, prop("Hours") / 10, "")' } });
+    const page = await invoke("create_page", { spaceId: personal, title: "Synthetic hub", markdown: "Intro." });
+    const list = () => invoke("list_dashboard_widgets", { pageId: page.id });
+
+    // Defaults keep existing charts as they were, and legacy charts read back with them.
+    const legacy = await invoke("append_database_chart", { pageId: page.id, databaseId: tasks.id, measure: id(tasks, "Hours") });
+    expect(legacy).toMatchObject({ emptyValues: "unavailable", others: true, othersMaxGroups: 12, othersLabel: "" });
+    const chart = { kind: "chart", databaseId: tasks.id, viewId: null, groupBy: project.id, measure: share.id, emptyValues: "group", others: false, othersMaxGroups: 6, othersLabel: "Rest" };
+    const chartId = randomUUID();
+    expect(await invoke("create_dashboard_widget", { pageId: page.id, blockId: chartId, expectedRevision: (await list()).revision, config: chart })).toMatchObject({ config: chart });
+    expect(await invoke("update_dashboard_widget", { pageId: page.id, blockId: chartId, expectedRevision: (await list()).revision, config: { kind: "chart", emptyValues: "exclude", others: true } }))
+      .toMatchObject({ config: { ...chart, emptyValues: "exclude", others: true } });
+    expect(await invoke("list_database_charts", { pageId: page.id })).toContainEqual(expect.objectContaining({ blockId: legacy.blockId, groupBy: null, emptyValues: "unavailable" }));
+    await refused("update_dashboard_widget", { pageId: page.id, blockId: chartId, expectedRevision: (await list()).revision, config: { kind: "chart", othersMaxGroups: 1 } });
+    await refused("update_dashboard_widget", { pageId: page.id, blockId: chartId, expectedRevision: (await list()).revision, config: { kind: "chart", emptyValues: "zero" } });
+
+    // Stat tiles: a calculation over a view, optionally divided by another one.
+    const stat = { kind: "stat", databaseId: tasks.id, viewId: null, calc: "sum", propertyId: id(tasks, "Hours"), ratio: { calc: "count_all", propertyId: null }, label: "Hours per task", format: "number" };
+    const statId = randomUUID();
+    expect(await invoke("create_dashboard_widget", { pageId: page.id, blockId: statId, expectedRevision: (await list()).revision, config: stat })).toMatchObject({ kind: "stat", config: stat });
+    expect(await invoke("update_dashboard_widget", { pageId: page.id, blockId: statId, expectedRevision: (await list()).revision, config: { kind: "stat", ratio: null, format: "auto" } }))
+      .toMatchObject({ config: { ...stat, ratio: null, format: "auto" } });
+    const minimal = await invoke("create_dashboard_widget", { pageId: page.id, blockId: randomUUID(), expectedRevision: (await list()).revision, config: { kind: "stat", databaseId: tasks.id } });
+    expect(minimal.config).toEqual({ kind: "stat", databaseId: tasks.id, viewId: null, calc: "count_all", propertyId: null, ratio: null, label: "", format: "auto" });
+    const revision = (await list()).revision;
+    expect(await refused("create_dashboard_widget", { pageId: page.id, blockId: randomUUID(), expectedRevision: revision, config: { kind: "stat", databaseId: tasks.id, calc: "sum" } })).toContain("count_all");
+    expect(await refused("create_dashboard_widget", { pageId: page.id, blockId: randomUUID(), expectedRevision: revision, config: { kind: "stat", databaseId: tasks.id, calc: "sum", propertyId: id(tasks, "Status") } })).toContain("does not apply");
+    await refused("create_dashboard_widget", { pageId: page.id, blockId: randomUUID(), expectedRevision: revision, config: { kind: "stat", databaseId: tasks.id, calc: "latest", propertyId: null } });
+    expect((await list()).blocks.map((b: { kind: string }) => b.kind)).toEqual(["chart", "chart", "stat", "stat"]);
+
+    // Group header calculations are a view setting, read back with the view.
+    const view = await invoke("create_database_view", { databaseId: tasks.id, name: "By status", type: "table", config: { groupBy: id(tasks, "Status"), calculations: { [id(tasks, "Hours")]: "sum" }, groupHeaderCalcs: true } });
+    expect(view.config).toMatchObject({ groupHeaderCalcs: true });
+    expect((await invoke("update_database_view", { databaseId: tasks.id, viewId: view.id, config: { groupHeaderCalcs: false } })).config.groupHeaderCalcs).toBe(false);
+  });
+
   it("reports API errors to the agent", async () => {
     const client = await connect(await token([personal], false));
     const res = await call(client, "read_page", { pageId: "nope" });

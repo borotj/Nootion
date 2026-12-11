@@ -16,6 +16,7 @@ import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { DatabaseRowsView, FavoritesListView, RecentPagesView, UpcomingEventsView } from "./HomeWidgets";
 import { TasksListView } from "../tasks/TasksWidget";
 import { ChartView } from "./widgets/Chart";
+import { StatView } from "./widgets/Stat";
 import { ClockView, CountdownView, PomodoroView, ProgressView } from "./widgets/Time";
 import { CarouselView, HabitView, QuoteView, WeatherView } from "./widgets/Extra";
 import { chartDisplayDefaults, DRAWING_DEFAULT_HEIGHT, drawingHeight, intlLocale, reminderTime, t, videoSource } from "@nootion/shared";
@@ -313,6 +314,7 @@ export type WidgetName =
   | "upcomingEvents"
   | "databaseRows"
   | "chart"
+  | "stat"
   | "progressBar"
   | "countdown"
   | "pomodoro"
@@ -337,15 +339,16 @@ function widget(name: WidgetName, view: Parameters<typeof ReactNodeViewRenderer>
       return Object.fromEntries(
         Object.entries(attrs).map(([key, value]) => [
           key,
-          key === "calculation"
+          // Settings held as an object, or null when unset.
+          key === "calculation" || key === "ratio"
             ? {
                 default: null,
                 parseHTML: (el: HTMLElement) => {
-                  const raw = el.getAttribute("data-calculation");
+                  const raw = el.getAttribute(`data-${key}`);
                   if (raw === null) return null;
                   try { return JSON.parse(raw) as unknown; } catch { return {}; }
                 },
-                renderHTML: (a: Record<string, unknown>) => a[key] == null ? {} : { "data-calculation": JSON.stringify(a[key]) },
+                renderHTML: (a: Record<string, unknown>) => a[key] == null ? {} : { [`data-${key}`]: JSON.stringify(a[key]) },
               }
             : Array.isArray(value)
             ? {
@@ -385,6 +388,7 @@ export const TasksList = widget("tasksList", TasksListView, { limit: 5 });
 export const UpcomingEvents = widget("upcomingEvents", UpcomingEventsView, { sources: [], days: 14 });
 export const DatabaseRows = widget("databaseRows", DatabaseRowsView, { databaseId: null, viewId: null, limit: 5 });
 export const Chart = widget("chart", ChartView, { databaseId: null, viewId: null, kind: "bar", groupBy: null, measure: "count", hostRelation: null, ...chartDisplayDefaults });
+export const Stat = widget("stat", StatView, { databaseId: null, viewId: null, calc: "count_all", propertyId: null, ratio: null, label: "", format: "auto" });
 export const ProgressBar = widget("progressBar", ProgressView, {
   mode: "year",
   label: "",
@@ -410,6 +414,7 @@ export const WIDGETS = [
   UpcomingEvents,
   DatabaseRows,
   Chart,
+  Stat,
   ProgressBar,
   Countdown,
   Pomodoro,

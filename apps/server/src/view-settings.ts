@@ -3,7 +3,7 @@ import { HttpError } from "./http.js";
 import { viewConfigSchema, allViewFilters, BODY_PREVIEW_VIEWS, ROW_LIMIT_VIEWS, type ViewConfig, type ViewType, isActiveFilter, isRelationIdentityOperator, type DatabaseProperty, type DatabaseRow } from "@nootion/shared";
 
 export const viewSettings = viewConfigSchema.pick({
-  columns: true, calculations: true, filters: true, filterMode: true, filterGroup: true, simpleFilters: true, sorts: true,
+  columns: true, calculations: true, groupHeaderCalcs: true, filters: true, filterMode: true, filterGroup: true, simpleFilters: true, sorts: true,
   groupBy: true, dateProperty: true, calendarMode: true, timelineScale: true, showPreview: true, cardSize: true, previewPropertyId: true,
   imageFit: true, previewAspect: true,
   bodyPreview: true, bodyPreviewBlocks: true, rowLimit: true,
