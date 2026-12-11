@@ -235,12 +235,13 @@ export function AppShell() {
         )}
         <button
           onClick={logout}
-          className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-neutral-200/50 dark:hover:bg-neutral-800/60"
+          className="flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-neutral-200/50 dark:hover:bg-neutral-800/60"
         >
-          <LogOut size={16} /> {t("auth.logout")}
+          <LogOut size={16} className="shrink-0" />
+          <span className="whitespace-nowrap">{t("auth.logout")}</span>
           {version && (
             <span
-              className="ml-auto text-xs text-neutral-400"
+              className="ml-auto min-w-0 truncate text-xs text-neutral-400"
               title={t("admin.version", { version })}
               data-version
             >
