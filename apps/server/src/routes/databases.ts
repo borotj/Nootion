@@ -45,6 +45,10 @@ import {
   type DatabaseData,
   type RowBodyPreview,
   type ViewOwner,
+  CALC_FUNCTIONS,
+  calcFunctionsFor,
+  columnCalc,
+  columnCalcInput,
 } from "@nootion/shared";
 import { and, eq, inArray, isNull, max } from "drizzle-orm";
 import { databaseProperties, databaseViews, pages } from "../db/schema.js";
@@ -219,6 +223,8 @@ const queryInput = z.object({
   includeFileProperties: z.boolean().optional(),
   columns: z.array(z.string().min(1).max(200)).min(1).max(100).optional(),
   groupBy: z.string().min(1).max(200).optional(),
+  /** One calculation over all the filtered rows, as a table's column calculation: answers `{ total, calc }`, no rows. */
+  calc: z.object({ propertyId: z.string().min(1).max(200).nullable().default(null), fn: z.enum(CALC_FUNCTIONS) }).optional(),
 });
 
 /** After a row's links were written: a row given as a sub-item leaves its previous parent. */
@@ -559,6 +565,16 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
       simpleFilters,
       sorts,
     });
+    if (input.calc) {
+      // Null when there is no row, or when the column cannot compute it (a refusal, below).
+      if (input.calc.propertyId === null) {
+        if (input.calc.fn !== "count_all") throw new HttpError(400, "bad_calculation", t("error.badCalculation"));
+        return { total: rows.length, calc: rows.length ? { kind: "count", value: rows.length } : null };
+      }
+      const prop = properties.find((p) => p.id === idOf(input.calc!.propertyId!))!;
+      if (!calcFunctionsFor(columnCalcInput({ rollupTargets }, prop, rows).type).includes(input.calc.fn)) throw new HttpError(400, "bad_calculation", t("error.badCalculation"));
+      return { total: rows.length, calc: rows.length ? columnCalc({ rollupTargets }, prop, input.calc.fn, rows) : null };
+    }
     if (input.groupBy) {
       const prop = properties.find((p) => p.id === idOf(input.groupBy!))!;
       // A rollup's values are labelled like the property it reads.

@@ -861,6 +861,9 @@ export const automationRuns = sqliteTable(
     // For dates reached: "<row>:<date>", so that each date sets it off once.
     key: text("key"),
     error: text("error"),
+    // How long the steps took, and ok / error / skipped; null for runs from before they were recorded.
+    durationMs: integer("duration_ms"),
+    status: text("status"),
     createdAt: createdAt(),
   },
   (t) => [index("automation_runs_idx").on(t.automationId, t.createdAt), uniqueIndex("automation_runs_key_unique").on(t.automationId, t.key)],
