@@ -44,7 +44,7 @@ describe("property type conversion", () => {
     expect(report).toMatchObject({ dryRun: true, from: "text", to: "select", resultingOptions: 6, blocked: null });
     expect(report.targets.map((t: { value: string }) => t.value).sort()).toEqual(["Blue", "Gold", "Green", "Red"]);
     expect(report.unmatched.map((u: { value: string }) => u.value.toLowerCase()).sort()).toEqual(["teal", "violet"]);
-    // Nothing changed.
+    // A merge no row uses is not held back.
     expect((await read(db.id)).properties.find((p) => p.id === color.id)!.type).toBe("text");
 
     const applied = await convert(db.id, color.id, { type: "select", mapping: MAPPING });
@@ -203,6 +203,47 @@ describe("merging select options", () => {
 
     expect((await c.post(`/api/databases/${db.id}/properties/${state.id}/merge-options`, { from: ["a"], into: "a" })).statusCode).toBe(400);
     expect((await c.post(`/api/databases/${db.id}/properties/${state.id}/merge-options`, { from: ["nope"], into: "a" })).statusCode).toBe(400);
+  });
+
+  it("takes options by id or by name, ignoring case and accents, and refuses unknown or ambiguous names", async () => {
+    const { c, database, property, row, read } = await setup();
+    const db = await database("Synthetic sizes");
+    const options = [{ id: "s", name: "S", color: "red" }, { id: "small", name: "Small", color: "blue" }, { id: "xl", name: "Très grand", color: "green" }, { id: "xl2", name: "Extra", color: "gray" }, { id: "x3", name: "extra", color: "gray" }];
+    const size = await property(db.id, "Size", "select", { options });
+    await row(db.id, { Size: "s" });
+    await row(db.id, { Size: "xl" });
+    const merge = (from: string[], into: string) => c.post(`/api/databases/${db.id}/properties/${size.id}/merge-options`, { from, into });
+
+    const unknown = await merge(["nope"], "Small");
+    expect(unknown.statusCode).toBe(400);
+    expect(unknown.json().message).toContain('"nope"');
+    expect(unknown.json().message).toContain('"Small" (small)');
+    const ambiguous = await merge(["EXTRA"], "Small");
+    expect(ambiguous.statusCode).toBe(400);
+    expect(ambiguous.json().message).toContain("xl2");
+
+    const byName = await merge(["s"], "SMALL");
+    expect(byName.statusCode, byName.body).toBe(200);
+    expect(byName.json()).toMatchObject({ merged: ["s"], into: "small", rows: 1 });
+    const mixed = await merge(["tres GRAND"], "small");
+    expect(mixed.statusCode, mixed.body).toBe(200);
+    const after = await read(db.id);
+    expect(after.rows.map((r) => r.values[size.id])).toEqual(["small", "small"]);
+    expect(after.properties.find((p) => p.id === size.id)!.config.options!.map((o) => o.id)).toEqual(["small", "xl2", "x3"]);
+  });
+
+  it("is refused by name too while a rollup reads the property and rows use a merged option", async () => {
+    const { c, database, property, row } = await setup();
+    const [tasks, projects] = [await database("Synthetic tasks"), await database("Synthetic projects")];
+    const flag = await property(tasks.id, "Flag", "select", { options: [{ id: "a", name: "Alpha", color: "red" }, { id: "b", name: "Beta", color: "blue" }] });
+    const link = await property(projects.id, "Tasks", "relation", { databaseId: tasks.id });
+    await property(projects.id, "Flags", "rollup", { relationPropertyId: link.id, targetPropertyId: flag.id, rollupFunction: "unique_values" });
+    await row(tasks.id, { Flag: "b" });
+    const res = await c.post(`/api/databases/${tasks.id}/properties/${flag.id}/merge-options`, { from: ["Beta"], into: "Alpha" });
+    expect(res.statusCode, res.body).toBe(409);
+    expect(res.json().message).toContain("Flags");
+    // A merge no row uses is not held back.
+    expect((await c.post(`/api/databases/${tasks.id}/properties/${flag.id}/merge-options`, { from: ["Alpha"], into: "Beta" })).statusCode).toBe(200);
   });
 
   it("is refused while a formula reads the property and rows use a merged option", async () => {

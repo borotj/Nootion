@@ -950,6 +950,8 @@ export const en = {
   "error.rollupTooDeep": "Too many rollups read one another (at most eight levels).",
   "error.rollupDateProperty": "Choose a date property of the related database to order the rows.",
   "error.rollupFilter": "The rollup filter must use properties of the related database (exact row conditions are not supported).",
+  "error.rollupFilterOption": "The rollup filter names an option \"{value}\" that \"{property}\" does not have.",
+  "error.rollupFilterOptionAmbiguous": "Several options of \"{property}\" are named \"{value}\": use the option id in the rollup filter.",
   "error.rollupRelation": "A rollup must follow a relation of this database.",
   "error.rowMove": "A database row can't be moved.",
   "error.rowNotInDatabase": "This row is not in this database.",

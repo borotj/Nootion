@@ -26,6 +26,10 @@ import {
   isRelationIdentityOperator,
   filterGroupLeaves,
   isFilterGroup,
+  mapFilterGroup,
+  VALUELESS_OPERATORS,
+  type FilterGroup,
+  type ViewFilter,
   LIST_ROLLUP_FUNCTIONS,
   type RollupFunction,
   hasRelationIdentityFilters,
@@ -102,7 +106,7 @@ import { checkRoleLinks, keepOneParent, roleTwin, setStructure, shiftDependents 
 import { recordActivity } from "../api-tokens.js";
 import { aggregateRows, cursorStart, encodeCursor, projectColumns } from "../query-extras.js";
 import { assertRemovable, removalGuard } from "../property-guard.js";
-import { applyConversion, dryRunConversion, mergeOptions, restoreSnapshot } from "../property-conversion.js";
+import { applyConversion, dryRunConversion, findOption, mergeOptions, restoreSnapshot } from "../property-conversion.js";
 import { assertNotConstrained, assertUnique, listUniqueConstraints, setUniqueConstraints } from "../unique-constraints.js";
 import { receiptContract } from "../bulk-lifecycle.js";
 import { bulkOperation, bulkValues, itemLimitError, issuanceRequest, operationId as operationIdentity, normalizeOperationId, type BulkOperation, type BulkResult } from "../bulk-row-contract.js";
@@ -184,10 +188,20 @@ function checkRollupConfig(db: Db, properties: DatabaseProperty[], config: Prope
     if (!date || !["date", "created_time", "last_edited_time", "formula", "rollup"].includes(date.type)) throw bad(t("error.rollupDateProperty"));
   }
   if (config.rollupFilter) {
-    const leaves = filterGroupLeaves(isFilterGroup(config.rollupFilter) ? config.rollupFilter : { mode: "and", children: [config.rollupFilter] });
-    for (const leaf of leaves) {
+    const group: FilterGroup = isFilterGroup(config.rollupFilter) ? config.rollupFilter : { mode: "and", children: [config.rollupFilter] };
+    for (const leaf of filterGroupLeaves(group)) {
       if (isRelationIdentityOperator(leaf.operator) || !related.some((p) => p.id === leaf.propertyId)) throw bad(t("error.rollupFilter"));
     }
+    // Options may be named like in the query API: the filter keeps their ids, and a name that matches nothing is refused.
+    const named = (leaf: ViewFilter): ViewFilter => {
+      const prop = related.find((p) => p.id === leaf.propertyId);
+      if (!prop || typeof leaf.value !== "string" || leaf.value === "" || !["select", "status", "multi_select"].includes(prop.type) || VALUELESS_OPERATORS.includes(leaf.operator)) return leaf;
+      const { option, ambiguous } = findOption(prop.config.options ?? [], leaf.value);
+      if (ambiguous) throw bad(t("error.rollupFilterOptionAmbiguous", { property: prop.name, value: leaf.value }));
+      if (!option) throw bad(t("error.rollupFilterOption", { property: prop.name, value: leaf.value }));
+      return { ...leaf, value: option.id };
+    };
+    config.rollupFilter = isFilterGroup(config.rollupFilter) ? mapFilterGroup(config.rollupFilter, named) : named(config.rollupFilter);
   }
 }
 
@@ -593,8 +607,10 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
         ...(input.includeFileProperties ? { fileProperties: visible ? readFileProperties(db, properties, row) : {} } : {}),
       };
     }) : slice;
-    if (input.columns) return { ...projectColumns(properties, responseRows, input.columns.map(idOf)), total: rows.length, nextCursor: next, people, related };
-    return { properties, rows: responseRows, total: rows.length, nextCursor: next, people, related };
+    // What a rollup reads (to name the options of a select it lists) comes along when there is a rollup.
+    const targets = properties.some((p) => p.type === "rollup") ? { rollupTargets } : {};
+    if (input.columns) return { ...projectColumns(properties, responseRows, input.columns.map(idOf)), total: rows.length, nextCursor: next, people, related, ...targets };
+    return { properties, rows: responseRows, total: rows.length, nextCursor: next, people, related, ...targets };
   });
 
   // --- Columns ---

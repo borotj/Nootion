@@ -61,7 +61,7 @@ const text = (value: string): CallToolResult => ({ content: [{ type: "text", tex
 const json = (value: unknown): CallToolResult => text(JSON.stringify(value, null, 1));
 
 /** Cell values keyed by column name, with option, people and row names instead of ids. */
-function readable(properties: DatabaseProperty[], values: Record<string, CellValue>, people: Record<string, string>, related: Record<string, RelatedRow>, fileProperties?: FilePropertyReadback) {
+function readable(properties: DatabaseProperty[], values: Record<string, CellValue>, people: Record<string, string>, related: Record<string, RelatedRow>, fileProperties?: FilePropertyReadback, rollupTargets: Record<string, DatabaseProperty | null> = {}) {
   const out: Record<string, unknown> = {};
   for (const p of properties) {
     const v = values[p.id];
@@ -75,6 +75,16 @@ function readable(properties: DatabaseProperty[], values: Record<string, CellVal
       case "multi_select":
         out[p.name] = (v as string[]).map(option);
         break;
+      case "rollup": {
+        // The options a rollup lists are named by the property it reads.
+        const options = rollupTargets[p.id]?.config.options;
+        const list = v as { kind?: string; values?: CellValue[] };
+        if (options?.length && list.kind === "list" && Array.isArray(list.values)) {
+          const name = (id: unknown) => (typeof id === "string" ? options.find((o) => o.id === id)?.name ?? id : id);
+          out[p.name] = { ...list, values: list.values.map((x) => (Array.isArray(x) ? (x as unknown[]).map(name) : name(x))) };
+        } else out[p.name] = v;
+        break;
+      }
       case "unique_id":
         out[p.name] = uniqueIdText(p, v);
         break;
@@ -113,6 +123,7 @@ interface QueryAnswer {
   nextCursor: string | null;
   people: Record<string, string>;
   related: Record<string, RelatedRow>;
+  rollupTargets?: Record<string, DatabaseProperty | null>;
 }
 
 interface ExactRowAnswer {
@@ -122,6 +133,7 @@ interface ExactRowAnswer {
   related: Record<string, RelatedRow>;
   fileProperties?: FilePropertyReadback;
   revision?: string;
+  rollupTargets?: Record<string, DatabaseProperty | null>;
 }
 
 const includeFileProperties = z.boolean().optional().describe("Return exact ordered file membership by native property ID, including empty cells; null means membership is not safe to reuse.");
@@ -397,7 +409,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
         if (!page.template) {
           const query = [files ? "includeFileProperties=true" : "", revision ? "includeRowRevision=true" : ""].filter(Boolean).join("&");
           const db = await call<ExactRowAnswer>("GET", `/databases/${encodeURIComponent(page.parentId)}/rows/${pid}${query ? "?" + query : ""}`);
-          head.values = readable(db.properties, db.row.values, db.people, db.related, files ? db.fileProperties ?? {} : undefined);
+          head.values = readable(db.properties, db.row.values, db.people, db.related, files ? db.fileProperties ?? {} : undefined, db.rollupTargets);
           if (files) head.fileProperties = db.fileProperties ?? {};
           if (revision && db.revision) head.revision = db.revision;
         }
@@ -483,7 +495,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
       return json({
         total: res.total,
         nextCursor: res.nextCursor,
-        rows: res.rows.map((r) => ({ id: r.id, title: r.title, values: readable(res.properties, r.values, res.people, res.related, includeFileProperties ? r.fileProperties ?? {} : undefined), updatedAt: r.updatedAt, ...(includeRowRevision && r.revision ? { revision: r.revision } : {}), ...(includeFileProperties ? { fileProperties: r.fileProperties ?? {} } : {}) })),
+        rows: res.rows.map((r) => ({ id: r.id, title: r.title, values: readable(res.properties, r.values, res.people, res.related, includeFileProperties ? r.fileProperties ?? {} : undefined, res.rollupTargets), updatedAt: r.updatedAt, ...(includeRowRevision && r.revision ? { revision: r.revision } : {}), ...(includeFileProperties ? { fileProperties: r.fileProperties ?? {} } : {}) })),
       });
     },
   );
@@ -1076,7 +1088,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     "create_database_property",
     {
       title: "Create database property",
-      description: "Creates a typed property. Use databaseId in relation config, relationPropertyId/targetPropertyId/rollupFunction for rollups (optional rollupFilter: a view-style filter on the related rows; rollupDateProperty for latest_value/earliest_value; a target may be another rollup, loops are refused), and expression for formulas (formulaFormat percent_ratio shows 0.25 as 25 %). Two-way relations create a reciprocal property. Do not blindly retry creation.",
+      description: "Creates a typed property. Use databaseId in relation config, relationPropertyId/targetPropertyId/rollupFunction for rollups (optional rollupFilter: a view-style filter on the related rows, naming select options by name or ID, an unknown option is refused; rollupDateProperty for latest_value/earliest_value; a target may be another rollup, loops are refused), and expression for formulas (formulaFormat percent_ratio shows 0.25 as 25 %). Two-way relations create a reciprocal property. Do not blindly retry creation.",
       inputSchema: { databaseId: id("database"), name: z.string().trim().min(1).max(100), type: z.enum(schemaPropertyTypes), config: schemaConfig.optional(), twoWay: z.boolean().optional() },
       annotations: write,
     },
@@ -1271,8 +1283,8 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     "merge_select_options",
     {
       title: "Merge select options",
-      description: "Moves every cell from the `from` options of a select or multi-select property to the `into` option, then removes the merged options, in one change. The target keeps its ID, name and color; a multi-select cell that held both ends up with the target once. Filters and formatting conditions of views that named a merged option now name the target. Refused while a formula or rollup reads the property and rows use a merged option. Use option IDs from get_database_schema.",
-      inputSchema: { databaseId: id("database"), propertyId: id("property"), from: z.array(z.string().min(1).max(64)).min(1).max(100).describe("IDs of the options to merge away."), into: z.string().min(1).max(64).describe("ID of the option to keep.") },
+      description: "Moves every cell from the `from` options of a select or multi-select property to the `into` option, then removes the merged options, in one change. The target keeps its ID, name and color; a multi-select cell that held both ends up with the target once. Filters and formatting conditions of views that named a merged option now name the target. Refused while a formula or rollup reads the property and rows use a merged option. Name each option by its ID or by its name (ignoring case and accents); several options with the same name must be given by ID.",
+      inputSchema: { databaseId: id("database"), propertyId: id("property"), from: z.array(z.string().min(1).max(64)).min(1).max(100).describe("The options to merge away, by ID or name."), into: z.string().min(1).max(64).describe("The option to keep, by ID or name.") },
       annotations: write,
     },
     async ({ databaseId, propertyId, from, into }) => json(await call("POST", `/databases/${encodeURIComponent(databaseId)}/properties/${encodeURIComponent(propertyId)}/merge-options`, { from, into })),

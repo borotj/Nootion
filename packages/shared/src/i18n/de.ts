@@ -960,6 +960,8 @@ export const de: Catalogue = {
   "error.rollupTooDeep": "Zu viele Rollups lesen einander (höchstens acht Ebenen).",
   "error.rollupDateProperty": "Wähle eine Datumseigenschaft der verknüpften Datenbank, um die Zeilen zu ordnen.",
   "error.rollupFilter": "Der Rollup-Filter muss Eigenschaften der verknüpften Datenbank verwenden (Bedingungen auf eine bestimmte Zeile werden nicht unterstützt).",
+  "error.rollupFilterOption": "Der Rollup-Filter nennt eine Option „{value}“, die „{property}“ nicht hat.",
+  "error.rollupFilterOptionAmbiguous": "Mehrere Optionen von „{property}“ heißen „{value}“: Verwende die Options-ID im Rollup-Filter.",
   "error.rollupRelation": "Ein Rollup muss einer Verknüpfung dieser Datenbank folgen.",
   "error.rowMove": "Eine Datenbankzeile kann nicht verschoben werden.",
   "error.rowNotInDatabase": "Diese Zeile gehört nicht zu dieser Datenbank.",
