@@ -5,6 +5,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Fixed
+
+- Conditional formatting: the "Format" panel no longer blanks the page when it re-renders on a view without rules (an unstable empty array made it update itself endlessly).
+
 ### Changed
 
 - My account: the thirteen stacked sections are grouped into four tabs (Profile, Security, Access, Data), one shown at a
