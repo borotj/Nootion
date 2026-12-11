@@ -7,6 +7,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- My account: the thirteen stacked sections are grouped into four tabs (Profile, Security, Access, Data), one shown at a
+  time, so a section near the end no longer takes a long scroll on phones. The tab lives in the address (`/account#security`),
+  and the old section links (`#email`, `#import`, `#api`…) still open the right tab and scroll to the section. Tabs follow the
+  WAI-ARIA pattern (arrow keys, Home, End). Guests get three tabs.
 - Sidebar: the shortcuts (Quick capture, Home, Notifications, Tasks, All pages, Graph) sit under a "Shortcuts" heading
   that folds them away, and can show as one row of icons instead of labelled rows. On phones the icons are the default
   (44 px targets, about a fifth of the height); elsewhere the rows stay. Both choices are remembered on the device.

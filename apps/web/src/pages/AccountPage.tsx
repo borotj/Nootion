@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Monitor, Moon, Settings, Sun } from "lucide-react";
+import { Database, Monitor, Moon, Plug, Settings, ShieldCheck, Sun, User } from "lucide-react";
 import {
   AVATAR_MAX_BYTES,
   EMAIL_KINDS,
@@ -31,18 +31,63 @@ import { clearOfflineData } from "../lib/offline";
 import { useRefreshPages, useWorkspaces } from "../lib/queries";
 import { workspaceName } from "../lib/labels";
 
+/** The page's categories, each one a tab. `sections` are the anchors (#import…) that open it. */
+const TABS = [
+  { id: "profile", icon: User, label: () => t("account.tab.profile"), sections: ["email"] },
+  { id: "security", icon: ShieldCheck, label: () => t("account.tab.security"), sections: ["passkeys", "two-factor"] },
+  { id: "access", icon: Plug, label: () => t("account.tab.access"), sections: ["services", "mcp", "api"] },
+  { id: "data", icon: Database, label: () => t("account.tab.data"), sections: ["import", "demo", "delete"] },
+] as const;
+type TabId = (typeof TABS)[number]["id"];
+
+/** The tab a hash points to: a tab's own id, or the anchor of one of its sections. */
+function tabForHash(hash: string): TabId | null {
+  const id = hash.replace(/^#/, "");
+  return TABS.find((x) => x.id === id || (x.sections as readonly string[]).includes(id))?.id ?? null;
+}
+
 export function AccountPage() {
   const { user } = useSession();
   const { hash } = useLocation();
+  const navigate = useNavigate();
   const services = useConnectedServices();
-  // Links to a section (#import) open the page there.
+  // A guest has no space to import into, and no tokens nor connected apps.
+  const tabs = TABS.filter((x) => x.id !== "access" || user?.role !== "guest");
+  const wanted = tabForHash(hash);
+  const current = tabs.find((x) => x.id === wanted)?.id ?? tabs[0].id;
+  // Links to a section (#import) open its tab and scroll there; a tab's own link stays at the top.
   useEffect(() => {
-    if (hash) document.getElementById(hash.slice(1))?.scrollIntoView();
-  }, [hash]);
+    const id = hash.slice(1);
+    if (id && !TABS.some((x) => x.id === id)) document.getElementById(id)?.scrollIntoView();
+  }, [hash, user]);
   if (!user) return null;
+  const pick = (id: TabId) => navigate({ hash: id }, { replace: true });
+  function onKeyDown(e: React.KeyboardEvent) {
+    const keys: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
+    const i = tabs.findIndex((x) => x.id === current);
+    let next = -1;
+    if (e.key in keys) next = (i + keys[e.key] + tabs.length) % tabs.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = tabs.length - 1;
+    if (next < 0) return;
+    e.preventDefault();
+    pick(tabs[next].id);
+    document.getElementById(`account-tab-${tabs[next].id}`)?.focus();
+  }
+  const panel = (id: TabId, children: ReactNode) => (
+    <div
+      role="tabpanel"
+      id={`account-panel-${id}`}
+      aria-labelledby={`account-tab-${id}`}
+      hidden={current !== id}
+      className="min-w-0 flex-1 space-y-10"
+    >
+      {children}
+    </div>
+  );
   return (
-    <div className="mx-auto max-w-2xl space-y-10 px-5 py-8 sm:px-8 sm:py-12">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="mx-auto max-w-4xl px-5 py-8 sm:px-8 sm:py-12">
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-2xl font-bold">{t("account.title")}</h1>
         {/* Also reachable from here, should the sidebar's footer be out of reach. */}
         {user.role === "admin" && (
@@ -54,38 +99,87 @@ export function AccountPage() {
           </Link>
         )}
       </div>
-      <ProfileSection user={user} />
-      <EmailSection user={user} />
-      <PasswordSection />
-      <TwoFactorSection />
-      <Section title={t("passkeys.title")} id="passkeys">
-        <PasskeysPanel />
-      </Section>
-      <LanguageSection user={user} />
-      <ThemeSection />
-      <EmailPrefsSection />
-      {/* A guest has no space to import into, and no tokens nor connected apps. */}
-      {user.role !== "guest" && (
-        <>
-          <ImportSection />
-          <DemoSection />
-          {!!services.data?.length && (
-            <Section title={t("services.title")} id="services">
-              <ConnectedServices accounts={services.data} />
+      <div className="flex flex-col gap-6 md:flex-row md:gap-10">
+        <div
+          role="tablist"
+          aria-label={t("account.tab.label")}
+          onKeyDown={onKeyDown}
+          className="flex shrink-0 gap-1 border-b border-neutral-200 md:sticky md:top-16 md:w-48 md:flex-col md:self-start md:border-b-0 dark:border-neutral-800"
+        >
+          {tabs.map(({ id, icon: Icon, label }) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              id={`account-tab-${id}`}
+              aria-selected={current === id}
+              aria-controls={`account-panel-${id}`}
+              tabIndex={current === id ? 0 : -1}
+              onClick={() => pick(id)}
+              className={`flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-t-md border-b-2 px-1 py-2 text-sm sm:px-2 md:flex-none md:justify-start md:rounded-md md:border-b-0 md:px-3 ${
+                current === id
+                  ? "border-neutral-900 font-semibold text-neutral-900 md:bg-neutral-100 dark:border-white dark:text-white md:dark:bg-neutral-800"
+                  : "border-transparent text-neutral-600 hover:bg-neutral-50 dark:text-neutral-400 dark:hover:bg-neutral-800/60"
+              }`}
+            >
+              <Icon size={16} className="hidden shrink-0 sm:block" aria-hidden />
+              <span className="truncate">{label()}</span>
+            </button>
+          ))}
+        </div>
+        {panel(
+          "profile",
+          <>
+            <ProfileSection user={user} />
+            <EmailSection user={user} />
+            <LanguageSection user={user} />
+            <ThemeSection />
+            <EmailPrefsSection />
+          </>,
+        )}
+        {panel(
+          "security",
+          <>
+            <PasswordSection />
+            <TwoFactorSection />
+            <Section title={t("passkeys.title")} id="passkeys">
+              <PasskeysPanel />
             </Section>
+          </>,
+        )}
+        {user.role !== "guest" &&
+          panel(
+            "access",
+            <>
+              {!!services.data?.length && (
+                <Section title={t("services.title")} id="services">
+                  <ConnectedServices accounts={services.data} />
+                </Section>
+              )}
+              <Section title={t("mcp.title")} id="mcp">
+                <McpConnect />
+              </Section>
+              <Section title={t("tokens.title")} id="api">
+                <div className="space-y-6">
+                  <ApiTokens />
+                  <AgentActivityList />
+                </div>
+              </Section>
+            </>,
           )}
-          <Section title={t("mcp.title")} id="mcp">
-            <McpConnect />
-          </Section>
-          <Section title={t("tokens.title")} id="api">
-            <div className="space-y-6">
-              <ApiTokens />
-              <AgentActivityList />
-            </div>
-          </Section>
-        </>
-      )}
-      <DeleteSection />
+        {panel(
+          "data",
+          <>
+            {user.role !== "guest" && (
+              <>
+                <ImportSection />
+                <DemoSection />
+              </>
+            )}
+            <DeleteSection />
+          </>,
+        )}
+      </div>
     </div>
   );
 }
