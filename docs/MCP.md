@@ -52,7 +52,7 @@ Agents that only know OAuth connect as Claude does above.
 | --- | --- |
 | `search` | Searches titles, content, values of database rows and attached files (PDFs, scans); filters: space, kind, database, author, edited since. |
 | `list_spaces`, `list_pages` | The spaces it can reach, and the tree of pages and databases of one. |
-| `read_page` | A page as Markdown, with its place in the tree; for a database row, its cell values too. |
+| `read_page` | A page as Markdown, with its place in the tree; for a database row, its cell values and its `icon` (when it has one) too. |
 | `list_databases`, `get_database` | Databases and a database's columns, select options and views. Use list_databases for fresh bulk contract discovery. |
 | `issue_bulk_operation_ids` | Issue bounded, nonrenewable V2 operation identities for newly intended bulk writes. |
 | `get_bulk_receipts` | Read-only status of your own bulk operations by identity, without reserving them. |
@@ -73,7 +73,7 @@ Agents that only know OAuth connect as Claude does above.
 | `create_database_view`, `update_database_view` | Creates and configures ordinary database views. |
 | `delete_database_view` | Permanently deletes an ordinary database view, never the last one. |
 | `append_database_chart` | Appends a native dynamic chart to an authorized page. |
-| `query_database` | Rows filtered and sorted, with their values by column name. |
+| `query_database` | Rows filtered and sorted, with their values by column name (and `icon` for rows that have one). |
 | `aggregate_database` | Counts matching rows per value of one property. |
 | `create_page` | A new page, with its content in Markdown. |
 | `capture_to_inbox` | Drops a quick note in your inbox, to file later. |
@@ -131,7 +131,7 @@ View settings (`create_database_view`, `update_database_view`, `update_linked_da
 
 ### Bulk rows and receipts
 
-`add_database_rows` and `update_database_rows` perform bounded sequential native writes within one database. Use native row/property IDs or unambiguous property names. Omitted cells stay unchanged, null clears, arrays replace membership. An item may also carry `icon` (an emoji of at most 16 characters, like `update_page`): on creation it replaces the row template's icon (`null`: none), on update omitted keeps it and `null` clears it. The icon is part of the item's receipt, so replaying an identity with another icon is a conflict. No upsert, deletion, moves, uploads, symbolic intra-batch references or schema changes. Bounds: 1–100 items, 256 KiB serialized UTF-8 arguments, 32 KiB/item, 16 KiB Markdown and 100 property keys/item. Duplicate IDs/row targets, mixed guards and malformed/oversized input fail before dispatch. Stop starting items after the 15-second soft budget, connection closure, rate limit or uncertain outcome; the active operation may finish later. Each attempted item, including replay, uses one native authenticated API request; no limiter or permission bypass, hard time bound or whole-batch transaction.
+`add_database_rows` and `update_database_rows` perform bounded sequential native writes within one database. Use native row/property IDs or unambiguous property names. Omitted cells stay unchanged, null clears, arrays replace membership. An item may also carry `icon` (an emoji of at most 16 characters, like `update_page`): on creation it replaces the row template's icon (`null`: none), on update omitted keeps it and `null` clears it. `query_database` and `read_page` return it back as `icon` (absent when the row has none). The icon is part of the item's receipt, so replaying an identity with another icon is a conflict. No upsert, deletion, moves, uploads, symbolic intra-batch references or schema changes. Bounds: 1–100 items, 256 KiB serialized UTF-8 arguments, 32 KiB/item, 16 KiB Markdown and 100 property keys/item. Duplicate IDs/row targets, mixed guards and malformed/oversized input fail before dispatch. Stop starting items after the 15-second soft budget, connection closure, rate limit or uncertain outcome; the active operation may finish later. Each attempted item, including replay, uses one native authenticated API request; no limiter or permission bypass, hard time bound or whole-batch transaction.
 
 **Discover and issue.** Before each new workload or resume, call `list_databases({includeBulkContract:true})` on the actual authenticated connection. Default output is an array; opt-in is `{databases,bulkContract}`. Require exactly these values, except `maxItems`, an integer of at least 30 that bounds both issuance and each bulk call (100 on this version):
 

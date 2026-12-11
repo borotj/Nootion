@@ -118,7 +118,7 @@ interface DatabaseAnswer {
 }
 interface QueryAnswer {
   properties: DatabaseProperty[];
-  rows: { id: string; title: string; values: Record<string, CellValue>; createdAt: string; updatedAt: string; revision?: string; fileProperties?: FilePropertyReadback }[];
+  rows: { id: string; title: string; icon?: string | null; values: Record<string, CellValue>; createdAt: string; updatedAt: string; revision?: string; fileProperties?: FilePropertyReadback }[];
   total: number;
   nextCursor: string | null;
   people: Record<string, string>;
@@ -388,7 +388,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     async ({ pageId, includeFileProperties: files, includeRowRevision: revision }) => {
       const pid = encodeURIComponent(pageId);
       const { page } = await call<{
-        page: { id: string; kind: string; title: string; parentId: string | null; breadcrumb: { title: string }[]; updatedAt: string; template: boolean; cover?: string | null; coverPosition?: number };
+        page: { id: string; kind: string; title: string; parentId: string | null; breadcrumb: { title: string }[]; updatedAt: string; template: boolean; icon?: string | null; cover?: string | null; coverPosition?: number };
       }>("GET", `/pages/${pid}`);
       if (page.kind === "database") return text(`"${page.title}" is a database: use get_database and query_database with id ${page.id}.`);
       const content = await call<{ markdown: string; content: ProseMirrorNode }>("GET", `/pages/${pid}/content`);
@@ -400,6 +400,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
         path: page.breadcrumb.map((b) => b.title).join(" / "),
         updatedAt: page.updatedAt,
         contentRevision: contentRevision(content.content),
+        ...(page.kind === "row" && page.icon ? { icon: page.icon } : {}),
         ...(page.cover ? { cover: page.cover, coverPosition: page.coverPosition } : {}),
         ...(pageFiles.length ? { attachments: pageFiles } : {}),
       };
@@ -462,7 +463,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     "query_database",
     {
       title: "Query a database",
-      description: "Rows of a database, filtered and sorted, with their cell values by column name. Returns nextCursor while more rows remain.",
+      description: "Rows of a database, filtered and sorted, with their cell values by column name (and the row icon when it has one). Returns nextCursor while more rows remain.",
       inputSchema: {
         databaseId: id("database"),
         filters: z.array(filterSchema).max(20).optional(),
@@ -495,7 +496,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
       return json({
         total: res.total,
         nextCursor: res.nextCursor,
-        rows: res.rows.map((r) => ({ id: r.id, title: r.title, values: readable(res.properties, r.values, res.people, res.related, includeFileProperties ? r.fileProperties ?? {} : undefined, res.rollupTargets), updatedAt: r.updatedAt, ...(includeRowRevision && r.revision ? { revision: r.revision } : {}), ...(includeFileProperties ? { fileProperties: r.fileProperties ?? {} } : {}) })),
+        rows: res.rows.map((r) => ({ id: r.id, title: r.title, ...(r.icon ? { icon: r.icon } : {}), values: readable(res.properties, r.values, res.people, res.related, includeFileProperties ? r.fileProperties ?? {} : undefined, res.rollupTargets), updatedAt: r.updatedAt, ...(includeRowRevision && r.revision ? { revision: r.revision } : {}), ...(includeFileProperties ? { fileProperties: r.fileProperties ?? {} } : {}) })),
       });
     },
   );
