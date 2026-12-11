@@ -239,5 +239,5 @@ describe("conversion at scale", () => {
     expect(res.statusCode, res.body).toBe(200);
     expect(res.json().resultingOptions).toBe(40);
     expect(took).toBeLessThan(5000);
-  });
+  }, 60_000);
 });

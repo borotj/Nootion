@@ -4,7 +4,7 @@ import { FILTER_OPERATORS_BY_KIND, normalizeOptions, t, type CellValue, type Dat
 import { databaseProperties, databaseViews, pages, propertySnapshots } from "./db/schema.js";
 import type { Db } from "./db/index.js";
 import { HttpError } from "./http.js";
-import { listProperties, listRowPages, parseNumber, toRow, valueToText } from "./databases.js";
+import { listProperties, listRowPages, parseNumber, valueToText } from "./databases.js";
 import { propertyDependents, type PropertyDependent } from "./property-guard.js";
 
 /** The conversions an agent may ask for, by source type (the ones that keep what a person would expect). */
@@ -270,7 +270,7 @@ function prepare(db: Db, databaseId: string, propertyId: string, to: PropertyTyp
   if (!prop) throw new HttpError(404, "not_found", t("error.notFound"));
   if (prop.type === "title" || prop.config.role) throw new HttpError(400, "conversion_unsupported", "This property cannot be converted.");
   const pages_ = listRowPages(db, databaseId);
-  const rows = pages_.map((r) => ({ id: r.id, props: r.props as Record<string, unknown> | null, value: toRow(r, properties).values[prop.id] as CellValue }));
+  const rows = pages_.map((r) => ({ id: r.id, props: r.props as Record<string, unknown> | null, value: (r.props?.[prop.id] ?? null) as CellValue }));
   const plan = planConversion(rows, prop, to, options);
   const dependents = propertyDependents(db, databaseId, prop);
   const views = viewReferences(db, databaseId, prop.id);
