@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { FastifyPluginAsync } from "fastify";
 import { eq } from "drizzle-orm";
-import { atLeast, calendarDateProp, hostRelationProperty, visualNumericProperty, visualGroupProperty } from "@nootion/shared";
+import { atLeast, calcFunctionsFor, calendarDateProp, hostRelationProperty, isComputedVisualProperty, visualNumericProperty, visualGroupProperty, type DatabaseProperty } from "@nootion/shared";
 import { pages } from "../db/schema.js";
 import { canReadAs, listProperties, listViews, validateIdentityConfig } from "../databases.js";
 import { readContent, insertPageBlock, updatePageBlockAttributes, type ProseMirrorNode } from "../collab.js";
@@ -20,12 +20,22 @@ const authorTypes = ["text", "select", "status"];
 const fields: Record<WidgetKind, string[]> = {
   databaseRows: ["databaseId", "viewId", "limit"],
   progressBar: ["databaseId", "viewId", "checkbox", "calculation", "label"],
-  chart: ["databaseId", "viewId", "chartType", "groupBy", "measure", "hostRelation", "chartTitle", "sort", "valueLabels", "valueAxis", "fromZero", "textSize", "chartHeight", "color", "grid"],
+  chart: ["databaseId", "viewId", "chartType", "groupBy", "measure", "hostRelation", "chartTitle", "sort", "valueLabels", "valueAxis", "fromZero", "textSize", "chartHeight", "color", "grid", "emptyValues", "others", "othersMaxGroups", "othersLabel"],
+  stat: ["databaseId", "viewId", "calc", "propertyId", "ratio", "label", "format"],
   calendarBlock: ["sources", "mode"],
   upcomingEvents: ["sources", "days"],
   quoteOfDay: ["databaseId", "viewId", "authorProp"],
 };
 const nativeKey = (key: string) => key === "chartType" ? "kind" : key;
+
+/** A stat tile's calculation must suit its property (computed ones are typed per row: every calculation is offered). */
+function statMeasureError(props: DatabaseProperty[], measure: { calc: string; propertyId: string | null }, name: string): string | null {
+  if (measure.propertyId === null) return measure.calc === "count_all" ? null : `${name}: only count_all works without a property.`;
+  const prop = props.find(p => p.id === measure.propertyId);
+  if (!prop) return `${name}: unknown property.`;
+  const offered = calcFunctionsFor(isComputedVisualProperty(prop) ? "formula" : prop.type);
+  return (offered as string[]).includes(measure.calc) ? null : `${name}: ${measure.calc} does not apply to this property.`;
+}
 /** Project only supported fields. Stored native attributes outside the contract are not exposed or overwritten. */
 function storedConfig(node: ProseMirrorNode): WidgetConfig {
   const kind = widgetKind(node);
@@ -89,6 +99,9 @@ export const dashboardWidgetRoutes: FastifyPluginAsync = async (app) => {
       if (config.groupBy !== null && !props.some(p => p.id === config.groupBy && visualGroupProperty(p))) throw invalid("Unsupported chart grouping property.");
       if (config.measure !== "count" && !props.some(p => p.id === config.measure && visualNumericProperty(p))) throw invalid("Chart measure must be count or a numeric property.");
       if (config.hostRelation !== null && !props.some(p => p.id === config.hostRelation && hostRelationProperty(p))) throw invalid("hostRelation must be a relation property of the charted database.");
+    } else if (config.kind === "stat") {
+      const error = statMeasureError(props, config, "Stat calculation") ?? (config.ratio && statMeasureError(props, config.ratio, "Stat ratio"));
+      if (error) throw invalid(error);
     } else if (config.kind === "quoteOfDay") {
       if (config.authorProp !== null && !matches(config.authorProp, authorTypes)) throw invalid("Unsupported quote author property.");
     }

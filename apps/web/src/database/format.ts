@@ -3,8 +3,10 @@ import {
   numberFormat,
   uniqueIdText,
   t,
+  type CalcFunction,
   type CalcResult,
   type CellValue,
+  type DatabaseData,
   type DatabaseProperty,
   type DateValue,
   type FileValue,
@@ -129,4 +131,13 @@ export function parseNumberInput(s: string): number | null {
   if (cleaned === "") return null;
   const n = Number(cleaned);
   return Number.isFinite(n) ? n : NaN;
+}
+
+/** Short name of a column calculation ("Sum", "Avg"…). */
+export const calcShort = (fn: CalcFunction) => t(`calc.short.${fn}` as MessageKey);
+
+/** Property whose number format applies to a column's result (a rollup's target for rollups). */
+export function calcFormatProp(data: Pick<DatabaseData, "rollupTargets">, prop: DatabaseProperty) {
+  const p = prop.type === "rollup" ? (data.rollupTargets[prop.id] ?? null) : prop;
+  return p && numberFormatOf(p);
 }

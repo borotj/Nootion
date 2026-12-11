@@ -8,6 +8,7 @@ import type { useDatabaseActions } from "./hooks";
 import { pageTitle } from "../lib/tree";
 import { pageIcon } from "../lib/icons";
 import { countLine, limitGroups, ShowMoreRows, useShownRows } from "./progressive";
+import { CalcSummary } from "./CalcSummary";
 
 /**
  * Table view on phones: one card per row with its filled-in properties. A tap opens the row,
@@ -120,6 +121,8 @@ export function RowCards({
               {g.option ? <OptionChip option={g.option} status={groupProp?.type === "status"} /> : <span className="font-medium">{g.label}</span>}
               <span className="text-xs text-neutral-400">{sizeOf(g)}</span>
             </header>
+            {/* Phones show no calculation row: each group's calculations come under its name. */}
+            <CalcSummary data={data} view={view} rows={g.rows} groupKey={g.key} columns={columns} className="px-1 pb-1.5" />
             <div role="list" className="space-y-2">{shownRows.map(card)}</div>
             {shownRows.length < sizeOf(g) ? (
               !paging && <ShowMoreRows shown={limit} total={allRows(groups)} onMore={more} />
@@ -139,6 +142,7 @@ export function RowCards({
       <div className="px-1 pt-1 text-xs text-neutral-400">
         {countLine(data, rows)}
       </div>
+      <CalcSummary data={data} view={view} rows={rows} columns={columns} className="px-1 pt-1" />
     </div>
   );
 }

@@ -397,6 +397,12 @@ export function ViewBar({
               </select>
             </label>
           )}
+          {view.type === "table" && config.groupBy && (
+            <label className="flex items-center gap-2 px-2 py-1.5 text-xs text-neutral-500">
+              <input type="checkbox" checked={!!config.groupHeaderCalcs} onChange={e => save({ groupHeaderCalcs: e.target.checked })} />
+              {t("view.groupHeaderCalcs")}
+            </label>
+          )}
           <div className="px-2 py-1 text-xs text-neutral-500">{t("view.shownProperties")}</div>
           <div className="max-h-80 overflow-y-auto">
             {orderedColumns(data.properties, config.columns)
