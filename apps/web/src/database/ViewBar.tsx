@@ -150,7 +150,7 @@ export function ViewBar({
       )}
       {actions && (
         // Scrolls on its own when narrower than its tools, so a small screen never pans the whole page.
-        <div className="ml-auto flex max-w-full min-w-0 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]" data-view-tools data-print-hide>
+        <div className="ml-auto flex max-w-full min-w-0 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]" data-print-hide>
           {!editable && rowsEditable && (
             <button className={tool(false)} onClick={() => setAutomations(true)} data-automations-button>
               <Zap size={14} /> {t("automation.button")}
