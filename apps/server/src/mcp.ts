@@ -153,7 +153,7 @@ const filterSchema = z.object({
 const schemaPropertyTypes = ["text", "number", "currency", "percent", "date", "select", "multi_select", "status", "checkbox", "url", "email", "phone", "person", "file", "created_time", "last_edited_time", "created_by", "last_edited_by", "unique_id", "relation", "rollup", "formula"] as const;
 const schemaConfig = propertyConfigSchema.pick({
   options: true, currency: true, decimals: true, includeTime: true, showAs: true,
-  databaseId: true, relationPropertyId: true, targetPropertyId: true, rollupFunction: true,
+  databaseId: true, relationPropertyId: true, targetPropertyId: true, rollupFunction: true, rollupFilter: true, rollupDateProperty: true,
   expression: true, formulaFormat: true,
 }).extend({
   // Keep native validation at runtime without exporting Unicode property escapes to MCP clients.
@@ -165,7 +165,7 @@ const schemaConfig = propertyConfigSchema.pick({
 const configKeys: Partial<Record<PropertyType, readonly string[]>> = {
   number: ["decimals"], currency: ["currency", "decimals"], percent: ["decimals", "showAs"],
   date: ["includeTime"], unique_id: ["prefix"], select: ["options"], multi_select: ["options"], status: ["options"],
-  relation: ["databaseId"], rollup: ["relationPropertyId", "targetPropertyId", "rollupFunction"],
+  relation: ["databaseId"], rollup: ["relationPropertyId", "targetPropertyId", "rollupFunction", "rollupFilter", "rollupDateProperty"],
   formula: ["expression", "formulaFormat", "currency", "decimals"],
 };
 
@@ -1036,7 +1036,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     "create_database_property",
     {
       title: "Create database property",
-      description: "Creates a typed property. Use databaseId in relation config, relationPropertyId/targetPropertyId/rollupFunction for rollups, and expression for formulas. Two-way relations create a reciprocal property. Do not blindly retry creation.",
+      description: "Creates a typed property. Use databaseId in relation config, relationPropertyId/targetPropertyId/rollupFunction for rollups (optional rollupFilter: a view-style filter on the related rows; rollupDateProperty for latest_value/earliest_value; a target may be another rollup, loops are refused), and expression for formulas (formulaFormat percent_ratio shows 0.25 as 25 %). Two-way relations create a reciprocal property. Do not blindly retry creation.",
       inputSchema: { databaseId: id("database"), name: z.string().trim().min(1).max(100), type: z.enum(schemaPropertyTypes), config: schemaConfig.optional(), twoWay: z.boolean().optional() },
       annotations: write,
     },

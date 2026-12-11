@@ -24,6 +24,10 @@ import {
   allViewFilters,
   mergeViewConfig,
   isRelationIdentityOperator,
+  filterGroupLeaves,
+  isFilterGroup,
+  LIST_ROLLUP_FUNCTIONS,
+  type RollupFunction,
   hasRelationIdentityFilters,
   assertRelationIdentityFilters,
   RelationIdentityFilterError,
@@ -135,14 +139,47 @@ function requireRow(db: Db, userId: string, databaseId: string, rowId: string, m
 
 
 /** Checks the settings of a rollup against the columns of its database. */
-function checkRollupConfig(db: Db, properties: DatabaseProperty[], config: PropertyConfig) {
+/**
+ * A rollup's settings: its relation, a target that is not a relation, a function that suits the target, a filter and a
+ * date property of the related database, and no loop of rollups reading each other (`self` is the rollup being saved).
+ */
+function checkRollupConfig(db: Db, properties: DatabaseProperty[], config: PropertyConfig, self?: { id: string; name: string }) {
+  const bad = (message: string) => new HttpError(400, "bad_rollup", message);
   if (!config.relationPropertyId) return;
   const relation = properties.find((p) => p.id === config.relationPropertyId);
-  if (relation?.type !== "relation") throw new HttpError(400, "bad_rollup", t("error.rollupRelation"));
+  if (relation?.type !== "relation") throw bad(t("error.rollupRelation"));
+  const related = listProperties(db, relation.config.databaseId!);
+  const fn = config.rollupFunction as RollupFunction | undefined;
   if (config.targetPropertyId) {
-    const target = listProperties(db, relation.config.databaseId!).find((p) => p.id === config.targetPropertyId);
-    if (!target || target.type === "rollup" || target.type === "relation") {
-      throw new HttpError(400, "bad_rollup", t("error.rollupProperty"));
+    const target = related.find((p) => p.id === config.targetPropertyId);
+    if (!target || target.type === "relation") throw bad(t("error.rollupProperty"));
+    if (target.type === "rollup") {
+      if (fn && (LIST_ROLLUP_FUNCTIONS as readonly string[]).includes(fn)) throw bad(t("error.rollupOfRollupList"));
+      // Follow the rollups this one reads; coming back to it is a loop.
+      const names = [self?.name ?? "", target.name];
+      let current = target;
+      let props = related;
+      for (let hops = 0; current.type === "rollup"; hops++) {
+        if (self && current.id === self.id) throw bad(t("error.rollupCycle", { names: names.slice(0, -1).map((n) => `“${n}”`).join(", ") }));
+        if (hops > 8) throw bad(t("error.rollupTooDeep"));
+        const rel = props.find((p) => p.id === current.config.relationPropertyId && p.type === "relation");
+        if (!rel?.config.databaseId) break;
+        props = listProperties(db, rel.config.databaseId);
+        const next = props.find((p) => p.id === current.config.targetPropertyId);
+        if (!next) break;
+        names.push(next.name);
+        current = next;
+      }
+    }
+  }
+  if (fn === "latest_value" || fn === "earliest_value") {
+    const date = related.find((p) => p.id === config.rollupDateProperty);
+    if (!date || !["date", "created_time", "last_edited_time", "formula", "rollup"].includes(date.type)) throw bad(t("error.rollupDateProperty"));
+  }
+  if (config.rollupFilter) {
+    const leaves = filterGroupLeaves(isFilterGroup(config.rollupFilter) ? config.rollupFilter : { mode: "and", children: [config.rollupFilter] });
+    for (const leaf of leaves) {
+      if (isRelationIdentityOperator(leaf.operator) || !related.some((p) => p.id === leaf.propertyId)) throw bad(t("error.rollupFilter"));
     }
   }
 }
@@ -635,7 +672,7 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
     }
     // So is a plugin column's type.
     if (input.config && prop.type === "plugin") input.config = { ...input.config, plugin: prop.config.plugin };
-    if (input.config && prop.type === "rollup") checkRollupConfig(db, properties, input.config);
+    if (input.config && prop.type === "rollup") checkRollupConfig(db, properties, input.config, prop);
     if (input.config?.expression?.trim() && prop.type === "formula" && input.config.expression !== prop.config.expression) {
       checkFormula(properties, prop.id, input.config.expression);
     }

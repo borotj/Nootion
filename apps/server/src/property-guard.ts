@@ -1,5 +1,5 @@
 import { and, eq, inArray, isNull } from "drizzle-orm";
-import { atLeast, formulaReferences, parseFormula, type DatabaseProperty, type FormulaNode } from "@nootion/shared";
+import { atLeast, filterGroupLeaves, isFilterGroup, formulaReferences, parseFormula, type DatabaseProperty, type FilterNode, type FormulaNode } from "@nootion/shared";
 import { databaseProperties, pages } from "./db/schema.js";
 import type { Db } from "./db/index.js";
 import { HttpError } from "./http.js";
@@ -75,7 +75,11 @@ export function propertyDependents(db: Db, databaseId: string, prop: DatabasePro
     if (r.id === prop.id) continue;
     let uses = false;
     if (r.type === "rollup") {
-      uses = r.config.targetPropertyId === prop.id || (r.databaseId === databaseId && r.config.relationPropertyId === prop.id);
+      // Its target, its relation, the date that orders its rows and the properties its filter reads.
+      const filter = r.config.rollupFilter as FilterNode | null | undefined;
+      const filtered = filter ? filterGroupLeaves(isFilterGroup(filter) ? filter : { mode: "and", children: [filter] }).some((f) => f.propertyId === prop.id) : false;
+      uses = r.config.targetPropertyId === prop.id || r.config.rollupDateProperty === prop.id || filtered ||
+        (r.databaseId === databaseId && r.config.relationPropertyId === prop.id);
     } else if (r.type === "formula") {
       const node = parse(r.config.expression);
       if (node) {

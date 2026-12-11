@@ -102,6 +102,16 @@ export function defaultStatusOptions(): SelectOption[] {
   ];
 }
 
+/**
+ * What a rollup computes: the original values, a column calculation, the value of the related row with the latest or
+ * earliest date (`rollupDateProperty`), or the distinct values.
+ */
+export const ROLLUP_VALUE_FUNCTIONS = ["latest_value", "earliest_value", "unique_values"] as const;
+export const ROLLUP_FUNCTIONS = ["show_original", ...CALC_FUNCTIONS, ...ROLLUP_VALUE_FUNCTIONS] as const;
+export type RollupFunction = (typeof ROLLUP_FUNCTIONS)[number];
+/** Rollup functions whose result is a list of original values, shown like the target property. */
+export const LIST_ROLLUP_FUNCTIONS: readonly RollupFunction[] = ["show_original", ...ROLLUP_VALUE_FUNCTIONS];
+
 export const propertyConfigSchema = z
   .object({
     /** select / multi_select / status */
@@ -135,12 +145,16 @@ export const propertyConfigSchema = z
     relationPropertyId: z.string().min(1).optional(),
     /** rollup: property of the related database to compute */
     targetPropertyId: z.string().min(1).optional(),
-    /** rollup: what to compute */
-    rollupFunction: z.enum(["show_original", ...CALC_FUNCTIONS] as [string, ...string[]]).optional(),
+    /** rollup: what to compute (see ROLLUP_FUNCTIONS) */
+    rollupFunction: z.enum(ROLLUP_FUNCTIONS as unknown as [string, ...string[]]).optional(),
+    /** rollup: only the related rows that match this condition (a filter or filter group on the related database) */
+    rollupFilter: z.union([viewFilterSchema.strict(), filterGroupSchema]).nullable().optional(),
+    /** rollup with latest_value / earliest_value: the date property of the related database that orders the rows */
+    rollupDateProperty: z.string().min(1).max(64).nullable().optional(),
     /** formula: the expression, e.g. prop("Montant") * 1.2 */
     expression: z.string().max(5000).optional(),
     /** formula: how a number result is shown (with currency / decimals above) */
-    formulaFormat: z.enum(["number", "currency", "percent"]).optional(),
+    formulaFormat: z.enum(["number", "currency", "percent", "percent_ratio"]).optional(),
     /** button: what it does when clicked */
     button: buttonConfigSchema.optional(),
     /** plugin: the plugin and which of its column types draws and edits the cells. Set at creation. */
