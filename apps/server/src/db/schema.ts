@@ -439,6 +439,34 @@ export const databaseViews = sqliteTable(
   (t) => [index("database_views_db_idx").on(t.databaseId), index("database_views_owner_idx").on(t.ownerPageId, t.ownerBlockId)],
 );
 
+/**
+ * What a column held before a type conversion (convert_database_property), so that it can be restored:
+ * the previous cell values, config and the view settings the conversion rewrote. The last five are kept per column.
+ */
+export const propertySnapshots = sqliteTable(
+  "property_snapshots",
+  {
+    id: text("id").primaryKey(),
+    databaseId: text("database_id")
+      .notNull()
+      .references(() => pages.id, { onDelete: "cascade" }),
+    propertyId: text("property_id")
+      .notNull()
+      .references(() => databaseProperties.id, { onDelete: "cascade" }),
+    fromType: text("from_type").notNull(),
+    fromConfig: text("from_config", { mode: "json" }).$type<Record<string, unknown>>().notNull(),
+    toType: text("to_type").notNull(),
+    toConfig: text("to_config", { mode: "json" }).$type<Record<string, unknown>>().notNull(),
+    /** Previous value by row id (rows that held none are left out). */
+    cells: text("cells", { mode: "json" }).$type<Record<string, unknown>>().notNull(),
+    /** The views the conversion rewrote, by id: their settings before and after. */
+    views: text("views", { mode: "json" }).$type<Record<string, { before: Record<string, unknown>; after: Record<string, unknown> }>>().notNull(),
+    createdBy: text("created_by"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("property_snapshots_property_idx").on(t.propertyId, t.createdAt), index("property_snapshots_db_idx").on(t.databaseId)],
+);
+
 export const plugins = sqliteTable("plugins", {
   id: text("id").primaryKey(),
   enabled: integer("enabled", { mode: "boolean" }).notNull().default(false),

@@ -1091,6 +1091,52 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
   );
 
   tool(
+    "convert_database_property",
+    {
+      title: "Convert a database property",
+      description: "Changes a property's type, keeping its values: text to select or number, select to text or multi-select, multi-select to select, number to text (other conversions are refused with the allowed list). `mapping` turns source texts into option names (or numbers), matched ignoring case and spacing, e.g. {\"red\": \"Red\", \"RED \": \"Red\"}. `unmatched` decides what happens to values the mapping and options do not cover: keep_as_option (default for select targets) makes them options, clear empties those cells (needs confirm: true), refuse (default for number targets) stops. `dryRun: true` changes nothing and returns the rows per target, the unmatched values with their row counts, the formulas and rollups that read the property (apply is refused while any do) and the views whose filters use it (their conditions are adapted or dropped, which needs confirm: true). An applied conversion keeps a snapshot (last five per property) for restore_database_property_snapshot; each change is listed in the agent activity log. Refused on titles, sub-item and dependency properties.",
+      inputSchema: {
+        databaseId: id("database"),
+        propertyId: id("property"),
+        type: z.enum(["text", "number", "select", "multi_select"]).describe("The new type."),
+        mapping: z.record(z.string().max(500), z.union([z.string().max(100), z.number().finite()])).optional().describe("Source text (case and spacing ignored) to option name or number. At most 500 entries; text properties only."),
+        unmatched: z.enum(["keep_as_option", "clear", "refuse"]).optional(),
+        dryRun: z.boolean().optional().describe("Report only; change nothing. Default false."),
+        confirm: z.boolean().optional().describe("Allow clearing unmatched cells, keeping only the first of several options, and adapting views. Default false."),
+      },
+      annotations: write,
+    },
+    async ({ databaseId, propertyId, type, mapping, unmatched, dryRun, confirm }) => {
+      const database = await readSchema(call, databaseId);
+      if (!database.properties.some((p) => p.id === propertyId)) throw new ApiError("Property not found.");
+      const path = `/databases/${encodeURIComponent(databaseId)}/properties/${encodeURIComponent(propertyId)}/convert${dryRun ? "/preview" : ""}`;
+      return json(await call("POST", path, { type, ...(mapping ? { mapping } : {}), ...(unmatched ? { unmatched } : {}), ...(confirm ? { confirm: true } : {}) }));
+    },
+  );
+
+  tool(
+    "restore_database_property_snapshot",
+    {
+      title: "Restore a property's previous type and values",
+      description: "Undoes the latest convert_database_property of a property: its type, options, every cell and the view conditions the conversion adapted (views changed since stay as they are). Refused while the property is no longer what the conversion produced (its type or options changed). Rows filled in after the conversion have nothing to go back to: the call is refused with their count unless confirm: true, which clears them.",
+      inputSchema: { databaseId: id("database"), propertyId: id("property"), confirm: z.boolean().optional().describe("Allow clearing rows filled in after the conversion. Default false.") },
+      annotations: write,
+    },
+    async ({ databaseId, propertyId, confirm }) => json(await call("POST", `/databases/${encodeURIComponent(databaseId)}/properties/${encodeURIComponent(propertyId)}/restore`, confirm ? { confirm: true } : {})),
+  );
+
+  tool(
+    "merge_select_options",
+    {
+      title: "Merge select options",
+      description: "Moves every cell from the `from` options of a select or multi-select property to the `into` option, then removes the merged options, in one change. The target keeps its ID, name and color; a multi-select cell that held both ends up with the target once. Filters and formatting conditions of views that named a merged option now name the target. Refused while a formula or rollup reads the property and rows use a merged option. Use option IDs from get_database_schema.",
+      inputSchema: { databaseId: id("database"), propertyId: id("property"), from: z.array(z.string().min(1).max(64)).min(1).max(100).describe("IDs of the options to merge away."), into: z.string().min(1).max(64).describe("ID of the option to keep.") },
+      annotations: write,
+    },
+    async ({ databaseId, propertyId, from, into }) => json(await call("POST", `/databases/${encodeURIComponent(databaseId)}/properties/${encodeURIComponent(propertyId)}/merge-options`, { from, into })),
+  );
+
+  tool(
     "add_database_row",
     {
       title: "Add a row",

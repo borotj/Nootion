@@ -97,6 +97,7 @@ import { checkRoleLinks, keepOneParent, roleTwin, setStructure, shiftDependents 
 import { recordActivity } from "../api-tokens.js";
 import { aggregateRows, cursorStart, encodeCursor, projectColumns } from "../query-extras.js";
 import { assertRemovable, removalGuard } from "../property-guard.js";
+import { applyConversion, dryRunConversion, mergeOptions, restoreSnapshot } from "../property-conversion.js";
 import { receiptContract } from "../bulk-lifecycle.js";
 import { bulkOperation, bulkValues, itemLimitError, issuanceRequest, operationId as operationIdentity, normalizeOperationId, type BulkOperation, type BulkResult } from "../bulk-row-contract.js";
 import { completeReceipt, digest, findReceipt, markConflict, markCore, priorResult, reserveReceipt, rowRevision, type ReceiptKey } from "../bulk-row-receipts.js";
@@ -772,6 +773,41 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
       }
     });
     return { ok: true };
+  });
+
+  // --- Type conversion with a mapping, restore and option merge ---
+
+  const convertInput = z.object({
+    type: z.enum(["text", "number", "select", "multi_select"]),
+    mapping: z.record(z.string().max(500), z.union([z.string().max(100), z.number().finite()])).refine((m) => Object.keys(m).length <= 500, "At most 500 mapping entries.").optional(),
+    unmatched: z.enum(["keep_as_option", "clear", "refuse"]).optional(),
+    confirm: z.boolean().optional(),
+  });
+  const convertColumnRoute = (preview: boolean) => async (req: { params: { id: string; propId: string }; query: unknown; body: unknown; user?: unknown }) => {
+    const user = requireUser(req as never);
+    const input = parseBody(convertInput, req.body);
+    requireDatabase(db, user.id, req.params.id, "editor", { structure: true });
+    const options = { ...(input.mapping ? { mapping: input.mapping } : {}), ...(input.unmatched ? { unmatched: input.unmatched } : {}) };
+    const dry = preview || (req.query as { dryRun?: string } | undefined)?.dryRun === "true";
+    return dry
+      ? dryRunConversion(db, req.params.id, req.params.propId, input.type, options, input.confirm === true)
+      : applyConversion(db, req.params.id, req.params.propId, input.type, options, input.confirm === true, user.id);
+  };
+  app.post<{ Params: { id: string; propId: string } }>("/:id/properties/:propId/convert/preview", convertColumnRoute(true));
+  app.post<{ Params: { id: string; propId: string } }>("/:id/properties/:propId/convert", convertColumnRoute(false));
+
+  app.post<{ Params: { id: string; propId: string } }>("/:id/properties/:propId/restore", async (req) => {
+    const user = requireUser(req);
+    const input = parseBody(z.object({ confirm: z.boolean().optional() }), req.body ?? {});
+    requireDatabase(db, user.id, req.params.id, "editor", { structure: true });
+    return restoreSnapshot(db, req.params.id, req.params.propId, input.confirm === true);
+  });
+
+  app.post<{ Params: { id: string; propId: string } }>("/:id/properties/:propId/merge-options", async (req) => {
+    const user = requireUser(req);
+    const input = parseBody(z.object({ from: z.array(z.string().min(1).max(64)).min(1).max(100), into: z.string().min(1).max(64) }), req.body);
+    requireDatabase(db, user.id, req.params.id, "editor", { structure: true });
+    return mergeOptions(db, req.params.id, req.params.propId, input.from, input.into);
   });
 
   // Turns sub-items (a parent and its sub-items) or dependencies (blocked by / blocking) on or off.
