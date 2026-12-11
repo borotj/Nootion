@@ -33,10 +33,10 @@ export const colorLabel = (color: OptionColor) => t(`color.${color}` as MessageK
 
 export const CURRENCIES = ["EUR", "USD", "GBP", "CHF", "CAD", "JPY"];
 
-export function formatNumber(value: number, prop: DatabaseProperty): string {
+export function formatNumber(value: number, prop: DatabaseProperty, defaultMaxDecimals = 10): string {
   const decimals = prop.config.decimals;
   const opts: Intl.NumberFormatOptions =
-    decimals !== undefined ? { minimumFractionDigits: decimals, maximumFractionDigits: decimals } : { maximumFractionDigits: 10 };
+    decimals !== undefined ? { minimumFractionDigits: decimals, maximumFractionDigits: decimals } : { maximumFractionDigits: defaultMaxDecimals };
   if (prop.type === "currency")
     return numberFormat({ style: "currency", currency: prop.config.currency ?? "EUR", ...opts }).format(value);
   // A formula shown as a ratio percentage holds 0.25 for 25 %; a percent column holds 25.
@@ -112,11 +112,14 @@ export function numberFormatOf(prop: DatabaseProperty): DatabaseProperty {
   return { ...prop, type: format === "percent_ratio" ? "percent" : format };
 }
 
+/** Column calculations (averages…) show at most this many decimals unless the column sets its own. */
+const CALC_MAX_DECIMALS = 2;
+
 export function formatCalc(r: CalcResult, prop: DatabaseProperty | null | undefined): string {
   const fmt = prop ? numberFormatOf(prop) : null;
   switch (r.kind) {
     case "number":
-      return fmt && NUMERIC.includes(fmt.type) ? formatNumber(r.value, fmt) : numberFormat({ maximumFractionDigits: 2 }).format(r.value);
+      return fmt && NUMERIC.includes(fmt.type) ? formatNumber(r.value, fmt, CALC_MAX_DECIMALS) : numberFormat({ maximumFractionDigits: CALC_MAX_DECIMALS }).format(r.value);
     case "count":
       return numberFormat().format(r.value);
     case "percent":

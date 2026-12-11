@@ -206,7 +206,7 @@ on a phone, offline use and imports.
   short description under the title.
 - Linked views (`/linked view`): an existing database shown in any page, with its own filters, sorts and views. See
   [docs/EDITOR.md](docs/EDITOR.md#linked-views-a-database-shown-in-another-page).
-- Calculations under columns (sum, average, median, min, max, count, percent checked, dates…).
+- Calculations under columns (sum, average, median, min, max, count, percent checked, dates…); results show at most 2 decimals unless the column sets its own precision.
 - Relations between databases (one way or both ways, kept up to date automatically) and rollups
   (e.g. the total of a supplier's invoices), which can keep only the related rows matching a filter, take the latest
   or earliest value by date, list distinct values, or roll up another rollup (clients → projects → tasks).
