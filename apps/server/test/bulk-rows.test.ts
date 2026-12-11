@@ -123,6 +123,15 @@ describe("bounded bulk row safety", () => {
     const [a, b, c] = rowIds as [string, string, string];
     expect((await update([{ rowId: a }, { rowId: b, icon: "🚩" }, { rowId: c, icon: null }])).summary).toEqual({ committed: 3 });
     expect([icons().get(a), icons().get(b), icons().get(c)]).toEqual(["🔹", "🚩", null]);
+    // The icon is read back with the row, only when there is one.
+    const read = await invoke(client, "query_database", { databaseId: f.databaseId, limit: 200 });
+    const byId = new Map<string, { icon?: string }>(read.rows.map((r: { id: string; icon?: string }) => [r.id, r]));
+    expect([byId.get(a)!.icon, byId.get(b)!.icon, byId.get(c)!.icon]).toEqual(["🔹", "🚩", undefined]);
+    expect("icon" in byId.get(plain.results[0].rowId)!).toBe(false);
+    const page = JSON.parse((await client.callTool({ name: "read_page", arguments: { pageId: b } }) as { content: { text: string }[] }).content[0]!.text.split("\n\n")[0]!);
+    expect(page).toMatchObject({ kind: "row", icon: "🚩" });
+    const bare = JSON.parse((await client.callTool({ name: "read_page", arguments: { pageId: c } }) as { content: { text: string }[] }).content[0]!.text.split("\n\n")[0]!);
+    expect("icon" in bare).toBe(false);
     // A locked row keeps its icon; a long value is refused before anything runs.
     await f.admin.patch(`/api/pages/${a}`, { locked: true });
     expect((await update([{ rowId: a, icon: "🚩" }])).results[0].status).toBe("rejected");
