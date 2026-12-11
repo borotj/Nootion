@@ -414,6 +414,13 @@
       "when": 1796952481428,
       "tag": "0060_unique_constraints",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "6",
+      "when": 1796953820580,
+      "tag": "0061_automation_run_log",
+      "breakpoints": true
     }
   ]
 }

@@ -217,7 +217,7 @@ POST /api/databases/:id/query
 All fields are optional. `viewId` uses a view's filters and sorts instead. Columns are named by id or name.
 The answer is `{ "rows", "total", "nextCursor", "properties", "people", "related" }`: pass `nextCursor` (opaque; it
 resumes after the last row returned) as `cursor` for the next rows, until it is `null`. Numeric offsets are still accepted.
-`columns` (ids or names) limits the properties and values returned. With `groupBy` (a property id or name) the answer is
+`calc` (`{ "propertyId": id or name, "fn": "sum" }`; `propertyId` null with `count_all` counts rows) answers `{ "total", "calc" }` instead of rows: one calculation, as a table's column calculation, over all the filtered rows (`calc` is null when there is no row, 400 `bad_calculation` when the column cannot compute it); `limit`, `cursor`, `sorts` and `columns` are then ignored. `columns` (ids or names) limits the properties and values returned. With `groupBy` (a property id or name) the answer is
 `{ "total", "groupBy", "groups": [{ "value", "label", "count" }], "truncated" }` instead of rows; `limit`, `cursor`,
 `sorts` and `columns` are then ignored. `limit` goes up to 1000. A read-only token can query.
 
@@ -288,14 +288,14 @@ Additive migrations 0051/0052 preserve legacy receipts. New absent UUIDs are irr
 
 "When something happens to a row, run steps on it." Steps are the same as buttons' (see the `ButtonStep` type in
 `packages/shared/src/buttons.ts`), without "open". They run as the person who last saved the automation, and what
-they change doesn't set off other automations. Managing them needs the "editor" role on the database.
+they change doesn't set off other automations. Managing them needs the "editor" role on the database; reading them needs the "viewer" role.
 
 An automation saved with a token still runs as you, with all your rights. Its steps may therefore only name
 databases, pages and templates in the token's spaces: anything else is answered with 404.
 
 | Request | What it does |
 | --- | --- |
-| `GET /api/databases/:id/automations` | The database's automations, each with its last `runs` (`error` is null when it went well). |
+| `GET /api/databases/:id/automations` | The database's automations, each with its latest `runs` (5 by default, `?runs=20` for all kept): `at`, `rowId`, `rowTitle`, `error` (null when it went well), `status` (`ok`, `error` or `skipped` when nothing was left to run) and `durationMs` (null for runs from before it was recorded). Readers of the database may list them, with webhook addresses and bodies hidden; changing them needs the "editor" role. |
 | `POST /api/databases/:id/automations` | Creates one: `{ "name"?, "enabled"?, "trigger", "steps" }`. |
 | `PUT /api/automations/:id` | Replaces it (same body). |
 | `POST /api/automations/:id/enabled` | Pauses or resumes it: `{ "enabled": false }`. |

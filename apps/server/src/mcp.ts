@@ -4,7 +4,7 @@ import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
-import { allViewFilters, describeFormatRules, COVER_GRADIENTS, hostRelationProperty, visualNumericProperty, visualGroupProperty, OPTION_COLORS, SEARCH_KINDS, VIEW_TYPES, ROW_LIMIT_VIEWS, isRelationIdentityOperator, isRelationIdentityValue, propertyConfigSchema, type DatabaseRow, type DatabaseViewInfo, uniqueIdText, type PropertyConfig, type PropertyType, type CellValue, type DatabaseProperty, type RelatedRow, type UniqueConstraint, type WorkspaceSummary } from "@nootion/shared";
+import { allViewFilters, describeFormatRules, COVER_GRADIENTS, hostRelationProperty, visualNumericProperty, visualGroupProperty, OPTION_COLORS, SEARCH_KINDS, VIEW_TYPES, ROW_LIMIT_VIEWS, isRelationIdentityOperator, isRelationIdentityValue, propertyConfigSchema, type DatabaseRow, type DatabaseViewInfo, uniqueIdText, type PropertyConfig, type PropertyType, type CellValue, type DatabaseProperty, type RelatedRow, type UniqueConstraint, type WorkspaceSummary, automationTriggerSchema, buttonStepSchema, type Automation } from "@nootion/shared";
 import { findTokenUser, type TokenScope } from "./api-tokens.js";
 import { englishErrorsHeader } from "./i18n.js";
 import type { FilePropertyReadback } from "./databases.js";
@@ -126,6 +126,21 @@ interface ExactRowAnswer {
 
 const includeFileProperties = z.boolean().optional().describe("Return exact ordered file membership by native property ID, including empty cells; null means membership is not safe to reuse.");
 const includeRowRevision = z.boolean().optional().describe("Return an opaque revision for guarded bulk updates; omit to preserve the default projection.");
+
+/**
+ * The steps an agent may write: adding a row, changing the current row and creating a page. Calling an address (webhook)
+ * and opening a link stay in the app: nothing leaves the instance unless a person sets it up there.
+ */
+const automationStep = z.discriminatedUnion("type", [buttonStepSchema.options[0], buttonStepSchema.options[1], buttonStepSchema.options[2]]);
+
+/** An automation as an agent reads it: webhook addresses (and bodies) can hold secrets, so they are not shown. */
+function automationAnswer(a: Automation) {
+  return {
+    ...a,
+    steps: a.steps.map((s) => (s.type === "webhook" ? { type: "webhook" as const, url: "[redacted]" } : s)),
+    latestRunFailed: a.runs[0]?.status === "error",
+  };
+}
 
 const id = (what: string) => z.string().min(1).describe(`The ${what}'s id.`);
 const markdown = z.string().max(2_000_000).describe("Content in Markdown: headings, lists, to-dos (- [ ]), quotes, code, tables, links, images.");
@@ -624,6 +639,20 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     },
   );
 
+  tool(
+    "list_database_automations",
+    {
+      title: "List a database's automations",
+      description: "Lists the automations of a database with their trigger, steps, whether they are enabled and their last 20 runs (time, row, status ok / error / skipped, duration in ms and error). `latestRunFailed` tells at a glance. Webhook steps are listed with their address redacted: they can only be set up in the app.",
+      inputSchema: { databaseId: id("database") },
+      annotations: read,
+    },
+    async ({ databaseId }) => {
+      const { automations } = await call<{ automations: Automation[] }>("GET", `/databases/${encodeURIComponent(databaseId)}/automations?runs=20`);
+      return json({ automations: automations.map(automationAnswer) });
+    },
+  );
+
   if (scope.readOnly) return server;
 
   tool(
@@ -1106,6 +1135,72 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
       annotations: { ...write, idempotentHint: true },
     },
     async ({ databaseId, constraints }) => json(await call("PUT", `/databases/${encodeURIComponent(databaseId)}/unique-constraints`, { constraints })),
+  );
+
+  tool(
+    "create_database_automation",
+    {
+      title: "Create a database automation",
+      description: "Creates an automation that runs steps when a row is added (`row_added`), a column changes (`property_changed`, optionally `to` a value), a date arrives (`date_reached`) or on a schedule (`schedule`: daily, weekly or monthly, at a time, in a time zone, from a start date, optionally until an end date; a missed run is caught up within 24 h, and each due time runs once). Steps: `add_row` (values by property id), `update_row` (the row that set it off; not on a schedule) and `create_page`. Values may hold {{today}}, {{now}}, {{row.<column name>}} and {{= formula}}; on a schedule, {{calc.<viewId>.<propertyId>.<function>}} is a calculation over that view's filtered rows (sum, average, median, min, max, count_values, count_unique, count_empty, count_not_empty, percent_empty, percent_not_empty, checked, unchecked, percent_checked, percent_unchecked, earliest, latest, date_range; {{calc.<viewId>.count_all}} counts rows), empty when the view has no rows, e.g. a monthly row of totals into a history database. It runs later as you (the token's user) with your rights; steps may only name databases, pages and templates your token reaches. Webhook and open-link steps cannot be written here.",
+      inputSchema: {
+        databaseId: id("database"),
+        name: z.string().max(100).optional(),
+        enabled: z.boolean().optional().describe("Default true."),
+        trigger: automationTriggerSchema,
+        steps: z.array(automationStep).min(1).max(20),
+      },
+      annotations: write,
+    },
+    async ({ databaseId, ...input }) => json({ automation: automationAnswer((await call<{ automation: Automation }>("POST", `/databases/${encodeURIComponent(databaseId)}/automations`, input)).automation) }),
+  );
+
+  tool(
+    "update_database_automation",
+    {
+      title: "Update a database automation",
+      description: "Changes an automation: its name, trigger or steps (what you leave out stays as it is; `steps` replaces all the steps), or only `enabled` to pause or resume it, which keeps who it runs as. Any other change makes it run as you from now on. Webhook steps set up in the app stay as they are unless you replace `steps`; you cannot write one.",
+      inputSchema: {
+        databaseId: id("database"),
+        automationId: id("automation"),
+        name: z.string().max(100).optional(),
+        enabled: z.boolean().optional(),
+        trigger: automationTriggerSchema.optional(),
+        steps: z.array(automationStep).min(1).max(20).optional(),
+      },
+      annotations: { ...write, idempotentHint: true },
+    },
+    async ({ databaseId, automationId, ...changes }) => {
+      const { automations } = await call<{ automations: Automation[] }>("GET", `/databases/${encodeURIComponent(databaseId)}/automations?runs=20`);
+      const current = automations.find((a) => a.id === automationId);
+      if (!current) throw new ApiError("Automation not found in this database.");
+      const only = Object.entries(changes).filter(([, v]) => v !== undefined);
+      const path = `/automations/${encodeURIComponent(automationId)}`;
+      const answer = only.length === 1 && changes.enabled !== undefined
+        ? await call<{ automation: Automation }>("POST", `${path}/enabled`, { enabled: changes.enabled })
+        : await call<{ automation: Automation }>("PUT", path, {
+            name: changes.name ?? current.name,
+            enabled: changes.enabled ?? current.enabled,
+            trigger: changes.trigger ?? current.trigger,
+            steps: changes.steps ?? current.steps,
+          });
+      return json({ automation: automationAnswer(answer.automation) });
+    },
+  );
+
+  tool(
+    "delete_database_automation",
+    {
+      title: "Delete a database automation",
+      description: "Permanently deletes one automation and its run log. Rows and pages it made are kept.",
+      inputSchema: { databaseId: id("database"), automationId: id("automation") },
+      annotations: { ...write, destructiveHint: true },
+    },
+    async ({ databaseId, automationId }) => {
+      const { automations } = await call<{ automations: Automation[] }>("GET", `/databases/${encodeURIComponent(databaseId)}/automations?runs=1`);
+      if (!automations.some((a) => a.id === automationId)) throw new ApiError("Automation not found in this database.");
+      await call("DELETE", `/automations/${encodeURIComponent(automationId)}`);
+      return json({ deleted: true, automationId });
+    },
   );
 
   tool(
