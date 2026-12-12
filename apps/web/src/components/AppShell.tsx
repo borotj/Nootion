@@ -1,48 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
-import {
-  Link,
-  NavLink,
-  Outlet,
-  useMatch,
-  useNavigate,
-  useSearchParams,
-} from "react-router-dom";
+import { Link, NavLink, Outlet, useMatch, useNavigate, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import {
-  AlertTriangle,
-  LogOut,
-  Plus,
-  Settings,
-  Share2,
-  Trash2,
-  Users,
-  User,
-  Download,
-  Search,
-  Star,
-  X,
-  RefreshCw,
-  FileUp,
-} from "lucide-react";
+import { AlertTriangle, LogOut, Plus, Settings, Share2, Trash2, Users, User, Download, Search, Star, X, RefreshCw, FileUp } from "lucide-react";
 import { createPortal } from "react-dom";
 import { FileImportDialog } from "./FileImport";
-import {
-  disablePush,
-  useReminderNotifications,
-  useReminders,
-} from "../lib/reminders";
+import { disablePush, useReminderNotifications, useReminders } from "../lib/reminders";
 import { useCommentNotifications } from "../comments/queries";
 import { t, type PageSummary, type WorkspaceSummary } from "@nootion/shared";
 import { workspaceName } from "../lib/labels";
 import { api, isOfflineError } from "../lib/api";
-import {
-  keys,
-  useFavorites,
-  useRefreshPages,
-  useSharedPages,
-  useWorkspacePages,
-  useWorkspaces,
-} from "../lib/queries";
+import { keys, useFavorites, useRefreshPages, useSharedPages, useWorkspacePages, useWorkspaces } from "../lib/queries";
 import { useSession } from "../lib/session";
 import { BrandLogo, useBranding } from "../lib/branding";
 import { useUpdateStatus, useVersion } from "./UpdateNotice";
@@ -57,13 +24,12 @@ import { Button, CancelButton, ErrorText, Field, Modal } from "./ui";
 import { usePlugins } from "../plugins/registry";
 import { SearchDialog, useSearchShortcut } from "./SearchDialog";
 import { useAppActions } from "./appActions";
-import {
-  captureShortcutLabel,
-  QuickCaptureDialog,
-  useCaptureShortcut,
-} from "./QuickCapture";
+import { TemplateGalleryHost } from "./TemplateGallery";
+import { captureShortcutLabel, QuickCaptureDialog, useCaptureShortcut } from "./QuickCapture";
 import { MobileBar, SidebarLayout } from "./SidebarLayout";
 import { SidebarShortcuts } from "./SidebarShortcuts";
+import { journalShortcutLabel, useDailyNotes, useJournalShortcut, useOpenDailyNote } from "./Journal";
+import { PeekProvider, RowPeek } from "./RowPeek";
 import { useIsTouch } from "../lib/mobile";
 import { clearOfflineData } from "../lib/offline";
 import { SyncStatus } from "./SyncStatus";
@@ -96,6 +62,10 @@ export function AppShell() {
   const onPage = onPageRoute || onHome;
   useSearchShortcut(useCallback(() => setSearching(true), []));
   useCaptureShortcut(useCallback(() => setCapturing(true), []));
+  const openDailyNote = useOpenDailyNote();
+  // Daily notes are off until the person turns them on (My account, the palette or the guided tour).
+  const dailyNotes = useDailyNotes().enabled;
+  useJournalShortcut(useCallback(() => void (dailyNotes ? openDailyNote() : undefined), [dailyNotes, openDailyNote]));
   // "Capture" from the installed app's icon menu opens "/?capture".
   const [params, setParams] = useSearchParams();
   useEffect(() => {
@@ -105,9 +75,7 @@ export function AppShell() {
   }, [params, setParams]);
   useReminderNotifications();
   // Reminders due and unread mentions or replies.
-  const due =
-    (useReminders().data?.filter((r) => r.due).length ?? 0) +
-    (useCommentNotifications().data?.filter((n) => !n.read).length ?? 0);
+  const due = (useReminders().data?.filter((r) => r.due).length ?? 0) + (useCommentNotifications().data?.filter((n) => !n.read).length ?? 0);
 
   async function logout() {
     // This device stops receiving the account's reminders.
@@ -126,7 +94,7 @@ export function AppShell() {
 
   const syncLinks = useDesktopSync().data;
   const syncError = syncLinks?.find((l) => l.lastError)?.lastError;
-  useAppActions({ capture: () => setCapturing(true), newSpace: () => setCreatingWorkspace(true), hasSync: !!syncLinks });
+  useAppActions({ capture: () => setCapturing(true), dailyNote: () => void openDailyNote(), newSpace: () => setCreatingWorkspace(true), hasSync: !!syncLinks });
 
   const linkClass = ({ isActive }: { isActive: boolean }) =>
     `flex items-center gap-2 rounded-md px-2 py-1.5 text-sm ${isActive ? "bg-neutral-200/70 font-medium dark:bg-neutral-800" : "hover:bg-neutral-200/50 dark:hover:bg-neutral-800/60"}`;
@@ -170,6 +138,14 @@ export function AppShell() {
         guest={guest}
         due={due}
         onCapture={() => setCapturing(true)}
+        onDailyNote={dailyNotes ? () => void openDailyNote() : undefined}
+        dailyNoteHint={
+          !touch && (
+            <kbd className="ml-auto rounded border border-neutral-300 px-1 font-sans text-[10px] text-neutral-400 dark:border-neutral-700">
+              {journalShortcutLabel()}
+            </kbd>
+          )
+        }
         captureHint={
           !touch && (
             <kbd className="ml-auto rounded border border-neutral-300 px-1 font-sans text-[10px] text-neutral-400 dark:border-neutral-700">
@@ -240,11 +216,7 @@ export function AppShell() {
           <LogOut size={16} className="shrink-0" />
           <span className="whitespace-nowrap">{t("auth.logout")}</span>
           {version && (
-            <span
-              className="ml-auto min-w-0 truncate text-xs text-neutral-400"
-              title={t("admin.version", { version })}
-              data-version
-            >
+            <span className="ml-auto min-w-0 truncate text-xs text-neutral-400" title={t("admin.version", { version })} data-version>
               v{version}
             </span>
           )}
@@ -254,40 +226,34 @@ export function AppShell() {
   );
 
   return (
-    <SidebarLayout sidebar={sidebar} top={<TabBar />}>
-      {!onPage && (
-        <MobileBar>
-          <SyncStatus className="mr-1" />
-          <button
-            onClick={() => setSearching(true)}
-            aria-label={t("search.button")}
-            className="rounded-md p-2 text-neutral-600 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800"
-          >
-            <Search size={20} />
-          </button>
-        </MobileBar>
-      )}
-      <Outlet />
-      {creatingWorkspace && (
-        <CreateWorkspaceDialog onClose={() => setCreatingWorkspace(false)} />
-      )}
-      {searching && <SearchDialog onClose={() => setSearching(false)} />}
-      <WhatsNewDialog />
-      <OnboardingTour />
-      {capturing && !guest && <QuickCaptureDialog onClose={() => setCapturing(false)} />}
-    </SidebarLayout>
+    <PeekProvider value={true}>
+      <SidebarLayout sidebar={sidebar} top={<TabBar />}>
+        {!onPage && (
+          <MobileBar>
+            <SyncStatus className="mr-1" />
+            <button
+              onClick={() => setSearching(true)}
+              aria-label={t("search.button")}
+              className="rounded-md p-2 text-neutral-600 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800"
+            >
+              <Search size={20} />
+            </button>
+          </MobileBar>
+        )}
+        <Outlet />
+        <RowPeek />
+        {creatingWorkspace && <CreateWorkspaceDialog onClose={() => setCreatingWorkspace(false)} />}
+        {searching && <SearchDialog onClose={() => setSearching(false)} />}
+        <WhatsNewDialog />
+        <OnboardingTour />
+        <TemplateGalleryHost />
+        {capturing && !guest && <QuickCaptureDialog onClose={() => setCapturing(false)} />}
+      </SidebarLayout>
+    </PeekProvider>
   );
 }
 
-function SectionHeader({
-  icon,
-  label,
-  children,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  children?: React.ReactNode;
-}) {
+function SectionHeader({ icon, label, children }: { icon: React.ReactNode; label: string; children?: React.ReactNode }) {
   return (
     <div className="group flex items-center justify-between px-2 pb-1">
       <span className="flex min-w-0 items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-neutral-500">
@@ -332,8 +298,7 @@ function WorkspaceSection({ workspace }: { workspace: WorkspaceSummary }) {
     navigate(`/page/${res.page.id}`);
   }
 
-  const iconBtn =
-    "rounded p-0.5 text-neutral-400 hover:bg-neutral-200 hover:text-neutral-700 dark:hover:bg-neutral-800";
+  const iconBtn = "rounded p-0.5 text-neutral-400 hover:bg-neutral-200 hover:text-neutral-700 dark:hover:bg-neutral-800";
   return (
     <div>
       <div
@@ -347,55 +312,30 @@ function WorkspaceSection({ workspace }: { workspace: WorkspaceSummary }) {
         onDragLeave={() => setDropping(false)}
         onDrop={onDrop}
       >
-      <SectionHeader
-        icon={
-          workspace.kind === "personal" ? (
-            <User size={12} />
-          ) : (
-            <Users size={12} />
-          )
-        }
-        label={workspaceName(workspace)}
-      >
-        {workspace.kind === "shared" && (
-          <Link
-            to={`/workspace/${workspace.id}`}
-            className={iconBtn}
-            title={t("workspace.settings")}
-          >
-            <Settings size={13} />
-          </Link>
-        )}
-        <a
-          href={`/api/workspaces/${workspace.id}/export`}
-          download
-          className={iconBtn}
-          title={t("workspace.export")}
-        >
-          <Download size={13} />
-        </a>
-        {canEdit && (
-          <button onClick={() => setImporting(true)} className={iconBtn} title={t("fileImport.menu")} aria-label={t("fileImport.menu")} data-space-import>
-            <FileUp size={13} />
-          </button>
-        )}
-        {canEdit && (
-          <button onClick={addPage} className={iconBtn} title={t("page.new")}>
-            <Plus size={14} />
-          </button>
-        )}
-      </SectionHeader>
+        <SectionHeader icon={workspace.kind === "personal" ? <User size={12} /> : <Users size={12} />} label={workspaceName(workspace)}>
+          {workspace.kind === "shared" && (
+            <Link to={`/workspace/${workspace.id}`} className={iconBtn} title={t("workspace.settings")}>
+              <Settings size={13} />
+            </Link>
+          )}
+          <a href={`/api/workspaces/${workspace.id}/export`} download className={iconBtn} title={t("workspace.export")}>
+            <Download size={13} />
+          </a>
+          {canEdit && (
+            <button onClick={() => setImporting(true)} className={iconBtn} title={t("fileImport.menu")} aria-label={t("fileImport.menu")} data-space-import>
+              <FileUp size={13} />
+            </button>
+          )}
+          {canEdit && (
+            <button onClick={addPage} className={iconBtn} title={t("page.new")}>
+              <Plus size={14} />
+            </button>
+          )}
+        </SectionHeader>
       </div>
       {pending && <PendingSpaceMoveDialog move={pending} onClose={() => setPending(null)} />}
       {importing && createPortal(<FileImportDialog workspaceId={workspace.id} onClose={() => setImporting(false)} />, document.body)}
-      {pages.data && (
-        <PageTree
-          nodes={buildTree(pages.data)}
-          all={pages.data}
-          workspaceId={workspace.id}
-          editable={canEdit}
-        />
-      )}
+      {pages.data && <PageTree nodes={buildTree(pages.data)} all={pages.data} workspaceId={workspace.id} editable={canEdit} />}
     </div>
   );
 }
@@ -409,9 +349,7 @@ function FavoritesSection() {
   if (!pages.length) return null;
 
   async function unstar(id: string) {
-    qc.setQueryData<PageSummary[]>(keys.favorites, (old) =>
-      old?.filter((p) => p.id !== id),
-    );
+    qc.setQueryData<PageSummary[]>(keys.favorites, (old) => old?.filter((p) => p.id !== id));
     await api(`/favorites/${id}`, { method: "DELETE" }).catch(() => {});
     await qc.invalidateQueries({ queryKey: keys.favorites });
   }
@@ -421,19 +359,14 @@ function FavoritesSection() {
     const box = e.currentTarget.getBoundingClientRect();
     const after = e.clientY > box.top + box.height / 2;
     setDrop(null);
-    const moved =
-      e.dataTransfer.getData(FAVORITE_TYPE) ||
-      e.dataTransfer.getData(DRAG_TYPE);
+    const moved = e.dataTransfer.getData(FAVORITE_TYPE) || e.dataTransfer.getData(DRAG_TYPE);
     if (!moved || moved === target) return;
     try {
-      if (!pages.some((p) => p.id === moved))
-        await api(`/favorites/${moved}`, { method: "PUT" });
+      if (!pages.some((p) => p.id === moved)) await api(`/favorites/${moved}`, { method: "PUT" });
       const ids = pages.map((p) => p.id).filter((id) => id !== moved);
       ids.splice(ids.indexOf(target) + (after ? 1 : 0), 0, moved);
       const byId = new Map(pages.map((p) => [p.id, p]));
-      qc.setQueryData<PageSummary[]>(keys.favorites, (old) =>
-        old ? ids.flatMap((id) => byId.get(id) ?? []) : old,
-      );
+      qc.setQueryData<PageSummary[]>(keys.favorites, (old) => (old ? ids.flatMap((id) => byId.get(id) ?? []) : old));
       await api("/favorites/order", { method: "POST", body: { pageIds: ids } });
     } catch {
       // Offline or no longer readable: the server's order comes back below.
@@ -445,12 +378,7 @@ function FavoritesSection() {
     <div>
       <SectionHeader icon={<Star size={12} />} label={t("favorites.title")} />
       {pages.map((page) => {
-        const line =
-          drop?.id === page.id
-            ? drop.after
-              ? "shadow-[inset_0_-2px_0_0] shadow-blue-500"
-              : "shadow-[inset_0_2px_0_0] shadow-blue-500"
-            : "";
+        const line = drop?.id === page.id ? (drop.after ? "shadow-[inset_0_-2px_0_0] shadow-blue-500" : "shadow-[inset_0_2px_0_0] shadow-blue-500") : "";
         return (
           <div
             key={page.id}
@@ -460,11 +388,7 @@ function FavoritesSection() {
               e.dataTransfer.effectAllowed = "move";
             }}
             onDragOver={(e) => {
-              if (
-                !e.dataTransfer.types.includes(FAVORITE_TYPE) &&
-                !e.dataTransfer.types.includes(DRAG_TYPE)
-              )
-                return;
+              if (!e.dataTransfer.types.includes(FAVORITE_TYPE) && !e.dataTransfer.types.includes(DRAG_TYPE)) return;
               e.preventDefault();
               const box = e.currentTarget.getBoundingClientRect();
               setDrop({
@@ -509,12 +433,7 @@ function SharedSection() {
   return (
     <div>
       <SectionHeader icon={<Share2 size={12} />} label={t("sidebar.shared")} />
-      <PageTree
-        nodes={buildTree(shared.data)}
-        all={shared.data}
-        workspaceId=""
-        editable={false}
-      />
+      <PageTree nodes={buildTree(shared.data)} all={shared.data} workspaceId="" editable={false} />
     </div>
   );
 }
@@ -531,10 +450,7 @@ function CreateWorkspaceDialog({ onClose }: { onClose: () => void }) {
         onSubmit={async (e) => {
           e.preventDefault();
           try {
-            const res = await api<{ workspace: WorkspaceSummary }>(
-              "/workspaces",
-              { method: "POST", body: { name } },
-            );
+            const res = await api<{ workspace: WorkspaceSummary }>("/workspaces", { method: "POST", body: { name } });
             await qc.invalidateQueries({ queryKey: keys.workspaces });
             onClose();
             navigate(`/workspace/${res.workspace.id}`);

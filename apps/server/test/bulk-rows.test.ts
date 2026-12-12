@@ -491,10 +491,11 @@ describe("additive bulk receipt migration", () => {
     dirs.push(dir);
     const legacy = path.join(dir, "legacy-migrations");
     const migrations = fileURLToPath(new URL("../migrations", import.meta.url));
-    fs.cpSync(migrations, legacy, { recursive: true, filter: source => !/^\d{4}_/.test(path.basename(source)) || Number(path.basename(source).slice(0, 4)) < 51 });
+    fs.cpSync(migrations, legacy, { recursive: true, filter: source => !/^\d{4}_/.test(path.basename(source)) || Number(path.basename(source).slice(0, 4)) < 51 || Number(path.basename(source).slice(0, 4)) >= 63 });
     const journalPath = path.join(legacy, "meta", "_journal.json");
     const journal = JSON.parse(fs.readFileSync(journalPath, "utf8"));
-    journal.entries = journal.entries.slice(0, journal.entries.findIndex((entry: { tag: string }) => entry.tag.startsWith("0051_")));
+    // The set before the bulk receipts: the shared migrations and the ones taken from upstream, which the code reads.
+    journal.entries = journal.entries.filter((entry: { tag: string }) => Number(entry.tag.slice(0, 4)) < 51 || Number(entry.tag.slice(0, 4)) >= 63);
     fs.writeFileSync(journalPath, JSON.stringify(journal));
     const filename = path.join(dir, "data.sqlite");
     const oldEnv = process.env.MIGRATIONS_DIR;

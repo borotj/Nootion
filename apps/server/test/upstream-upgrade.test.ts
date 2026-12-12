@@ -102,3 +102,43 @@ it("still runs the fork's cover migration on a fork database from before it", ()
   expect(tables(db.$client)).toContain("cover_search_settings");
   expect(db.$client.prepare("SELECT cover_credit FROM pages").all()).toEqual([]);
 });
+
+it("records the upstream hash of every renumbered v5.0.0 migration, byte for byte", () => {
+  for (const tag of Object.keys(UPSTREAM_EQUIVALENTS).filter((t) => Number(t.slice(0, 4)) >= 63)) {
+    const sql = fs.readFileSync(path.join(migrations, `${tag}.sql`));
+    expect(crypto.createHash("sha256").update(sql).digest("hex")).toBe(UPSTREAM_EQUIVALENTS[tag][0]);
+  }
+});
+
+it("runs the fork's own migrations on a database whose newest migration comes from a newer upstream", () => {
+  const newest = Math.max(...entries.map((e) => e.when));
+  const sql = "CREATE TABLE future_upstream (id text PRIMARY KEY);";
+  // An upstream database: the shared migrations, then a migration dated after every one of the fork's.
+  const upstream = upstreamFolder("0050_database_description", [{ entry: { idx: 49, when: newest + 1000, tag: "0051_future_upstream" }, sql }]);
+  // This fork's migrations, renumbered after that upstream migration the way a sync does.
+  const target = fs.mkdtempSync(path.join(os.tmpdir(), "future-migrations-"));
+  dirs.push(target);
+  fs.cpSync(migrations, target, { recursive: true });
+  fs.writeFileSync(path.join(target, "0099_future_upstream.sql"), sql);
+  const journalPath = path.join(target, "meta/_journal.json");
+  const merged = JSON.parse(fs.readFileSync(journalPath, "utf8"));
+  merged.entries.push({ idx: merged.entries.length, version: "6", when: newest + 1000, tag: "0099_future_upstream", breakpoints: true });
+  fs.writeFileSync(journalPath, JSON.stringify(merged));
+
+  const plain = open();
+  migrate(plain, { migrationsFolder: upstream });
+  migrate(plain, { migrationsFolder: target });
+  // Plain Drizzle leaves every fork migration out, without a word.
+  expect(tables(plain.$client)).not.toContain("bulk_row_receipts");
+
+  const db = open();
+  migrate(db, { migrationsFolder: upstream });
+  applyMigrations(db, target);
+  expect(tables(db.$client)).toContain("bulk_row_receipts");
+  expect(tables(db.$client)).toContain("future_upstream");
+  expect(db.$client.prepare("SELECT count(*) AS n FROM __drizzle_migrations").get()).toEqual({ n: merged.entries.length });
+  // Running it again changes nothing.
+  const before = recorded(db.$client);
+  applyMigrations(db, target);
+  expect(recorded(db.$client)).toEqual(before);
+});

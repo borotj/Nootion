@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { NavLink } from "react-router-dom";
-import { Bell, ChevronDown, ChevronRight, Home, Inbox, Library, LayoutGrid, List, ListChecks, Share2, Waypoints } from "lucide-react";
+import { Bell, CalendarDays, ChevronDown, ChevronRight, Home, Inbox, Library, LayoutGrid, List, ListChecks, Share2, Waypoints } from "lucide-react";
 import { t } from "@nootion/shared";
 import { useShortcutsFolded, useShortcutsStyle } from "../lib/shortcuts";
 
@@ -33,16 +33,44 @@ export function SidebarShortcuts({
   due,
   onCapture,
   captureHint,
+  onDailyNote,
+  dailyNoteHint,
 }: {
   guest: boolean;
   due: number;
   onCapture: () => void;
   captureHint: ReactNode;
+  /** Opens the note of the day; absent while daily notes are off. */
+  onDailyNote?: () => void;
+  dailyNoteHint?: ReactNode;
 }) {
   const [style, setStyle] = useShortcutsStyle();
   const [folded, setFolded] = useShortcutsFolded();
   const items: Shortcut[] = [
-    ...(guest ? [] : [{ key: "capture", label: t("inbox.capture"), icon: <Inbox size={16} />, run: onCapture, hint: captureHint, attrs: { "data-quick-capture-button": "" } }]),
+    ...(guest
+      ? []
+      : [
+          {
+            key: "capture",
+            label: t("inbox.capture"),
+            icon: <Inbox size={16} />,
+            run: onCapture,
+            hint: captureHint,
+            attrs: { "data-quick-capture-button": "" },
+          },
+        ]),
+    ...(onDailyNote
+      ? [
+          {
+            key: "daily-note",
+            label: t("journal.today"),
+            icon: <CalendarDays size={16} />,
+            run: onDailyNote,
+            hint: dailyNoteHint,
+            attrs: { "data-daily-note-button": "" },
+          },
+        ]
+      : []),
     { key: "home", label: guest ? t("sidebar.shared") : t("home.title"), icon: guest ? <Share2 size={16} /> : <Home size={16} />, to: "/", end: true },
     { key: "reminders", label: t("reminders.title"), icon: <Bell size={16} />, to: "/reminders", badge: due, attrs: { "data-reminders-due": "" } },
     ...(guest

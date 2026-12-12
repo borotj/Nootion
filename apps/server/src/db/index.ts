@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import Database from "better-sqlite3";
 import { drizzle, type BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
-import { readMigrationFiles, type MigrationMeta } from "drizzle-orm/migrator";
+import { readMigrationFiles } from "drizzle-orm/migrator";
 import type { BaseSQLiteDatabase } from "drizzle-orm/sqlite-core";
 import * as schema from "./schema.js";
 
@@ -29,21 +29,48 @@ function findMigrationsDir(): string {
 export const UPSTREAM_EQUIVALENTS: Record<string, string[]> = {
   // Upstream v4.4.0 0051_cover_search.
   "0058_cover_search": ["a77c8308f559aeb901b0aec076e1178eea0b09090e93e88ae6edbb9b26880a6c"],
+  // Upstream v5.0.0 0052_page_font.
+  "0063_page_font": ["aad892389c7b7e275ace10953c2dc73b8c0b8b208eef374879e8c60bfc25c655"],
+  // Upstream v5.0.0 0053_custom_themes.
+  "0064_custom_themes": ["e3c1902493e02611268b72ea441c6ba301938923058590b201c6d3cf971465dc"],
+  // Upstream v5.0.0 0054_daily_notes.
+  "0065_daily_notes": ["4818cf2b35514700db12159a560c4f0901d6c9dae40ae2b421912bf84d820d61"],
+  // Upstream v5.0.0 0055_server_templates.
+  "0066_server_templates": ["0c97bc2e73358fd2fb4fb761679be7854e6544945be05a1d157a7919962b41a7"],
+  // Upstream v5.0.0 0056_local_graph.
+  "0067_local_graph": ["f30c56d848fa80038f5f7bacd3267b76c9145dc809a248b46e5d8d8b4a50706b"],
+  // Upstream v5.0.0 0057_public_sites.
+  "0068_public_sites": ["f531bd599ba4c82a48e1e4b295c10422efbe0ca9e5648ed9e22fffdd0f56fbad"],
+  // Upstream v5.0.0 0058_block_restore.
+  "0069_block_restore": ["ce58396be62bda9b59d29a85ac1461fe0ae77ead5b97b0bd3786325c235e93f5"],
+  // Upstream v5.0.0 0059_database_forms.
+  "0070_database_forms": ["ae8de50b741a3034565d8f401b7c0279e366489c0ee538a83ef6574015b755a8"],
+  // Upstream v5.0.0 0060_pdf_annotations.
+  "0071_pdf_annotations": ["42c45faac0fed6b3c8dff6a8f40a712e2ad81395d27ca638f78e05a9e724a9ac"],
 };
 
-type Migrator = { dialect: { migrate(m: MigrationMeta[], session: unknown, config: { migrationsFolder: string }): void }; session: unknown };
-
-/** Drizzle's migrate(), except that renumbered upstream migrations a database already ran are only recorded. */
+/**
+ * Drizzle's migrate(), except that it decides what is pending from the migrations a database recorded, not from the
+ * newest one: a migration runs unless its `when` or its hash is already recorded. Drizzle skips every migration older
+ * than the newest recorded one, which would silently leave out the fork's own migrations on a database created by a
+ * newer upstream image. Renumbered upstream migrations a database already ran are only recorded.
+ */
 export function applyMigrations(db: BetterSQLite3Database<Record<string, unknown>> & { $client: Database.Database }, migrationsFolder: string): void {
+  const client = db.$client;
   const tags: string[] = JSON.parse(fs.readFileSync(path.join(migrationsFolder, "meta/_journal.json"), "utf8")).entries.map((e: { tag: string }) => e.tag);
-  const recorded = db.$client.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '__drizzle_migrations'").get()
-    ? new Set(db.$client.prepare<[], { hash: string }>("SELECT hash FROM __drizzle_migrations").all().map((row) => row.hash))
-    : new Set<string>();
-  const migrations = readMigrationFiles({ migrationsFolder }).map((migration, i) =>
-    UPSTREAM_EQUIVALENTS[tags[i]]?.some((hash) => recorded.has(hash)) ? { ...migration, sql: [] } : migration,
-  );
-  const { dialect, session } = db as unknown as Migrator;
-  dialect.migrate(migrations, session, { migrationsFolder });
+  client.exec('CREATE TABLE IF NOT EXISTS "__drizzle_migrations" (id SERIAL PRIMARY KEY, hash text NOT NULL, created_at numeric)');
+  const rows = client.prepare<[], { hash: string; created_at: string | number }>('SELECT hash, created_at FROM "__drizzle_migrations"').all();
+  const hashes = new Set(rows.map((row) => row.hash));
+  const whens = new Set(rows.map((row) => Number(row.created_at)));
+  const insert = client.prepare('INSERT INTO "__drizzle_migrations" ("hash", "created_at") VALUES (?, ?)');
+  client.transaction(() => {
+    readMigrationFiles({ migrationsFolder }).forEach((migration, i) => {
+      if (hashes.has(migration.hash) || whens.has(migration.folderMillis)) return;
+      const ranUpstream = UPSTREAM_EQUIVALENTS[tags[i]]?.some((hash) => hashes.has(hash));
+      if (!ranUpstream) for (const statement of migration.sql) client.exec(statement);
+      insert.run(migration.hash, migration.folderMillis);
+    });
+  })();
 }
 
 /** Opens (or creates) the SQLite database and applies pending migrations. Use ":memory:" in tests. */
