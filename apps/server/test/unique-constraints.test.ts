@@ -227,10 +227,15 @@ describe("unique constraints at scale", () => {
     db.transaction((tx) => {
       for (let i = 0; i < 10_000; i++) tx.insert(pages).values({ id: randomUUID(), kind: "row", workspaceId: ws, parentId: database.id, title: `Row ${i}`, props: { [code]: `code-${i}` }, position: i, createdBy: user }).run();
     });
+    // Cost of one write: the fastest of n, so that a busy machine (parallel test files) cannot fail the guarantee.
     const time = async (label: string, n: number) => {
-      const start = performance.now();
-      for (let i = 0; i < n; i++) expect((await c.post(`/api/databases/${database.id}/rows`, { values: { [code]: `fresh-${label}-${i}` } })).statusCode).toBe(200);
-      return (performance.now() - start) / n;
+      let best = Infinity;
+      for (let i = 0; i < n; i++) {
+        const start = performance.now();
+        expect((await c.post(`/api/databases/${database.id}/rows`, { values: { [code]: `fresh-${label}-${i}` } })).statusCode).toBe(200);
+        best = Math.min(best, performance.now() - start);
+      }
+      return best;
     };
     await time("warm", 10);
     const plain = await time("plain", 30);
