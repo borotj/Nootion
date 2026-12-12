@@ -1,0 +1,49 @@
+name: CI duration budget
+
+# Reporting guard for the CI budget in docs/downstream/GOVERNANCE.md. Not a required check:
+# it reads past runs only and never gates or alters a pull request.
+on:
+  schedule:
+    - cron: '23 6 * * *'
+  workflow_dispatch:
+    inputs:
+      days:
+        description: Window in days
+        required: false
+        type: string
+        default: '7'
+      max_runs:
+        description: Maximum successful pull request runs sampled
+        required: false
+        type: string
+        default: '60'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: ci-duration-budget
+  cancel-in-progress: false
+
+jobs:
+  budget:
+    if: github.repository == 'borotj/Nootion'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 26
+      - name: Verify the guard
+        run: node --test scripts/downstream/ci-budget.test.mjs
+      - name: Compute median and p95 over the window
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DAYS: ${{ inputs.days || '7' }}
+          MAX_RUNS: ${{ inputs.max_runs || '60' }}
+        run: node scripts/downstream/ci-budget.mjs --days "$DAYS" --max-runs "$MAX_RUNS"

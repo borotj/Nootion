@@ -26,6 +26,10 @@ Preserve native functional, authorization, security and provenance coverage. Use
 
 Normal successful PR CI, first executed job to final required gate, excluding and separately reporting initial queue: upstream reference ~180s, median <=210s, p95 <=270s. Justify 240–270s with measurements; investigate recurring excess rather than skip controls. For material workflow/test changes report exact source/run/attempt, event, sample size, cache state, job/step durations, queue and outliers; compare test jobs with upstream and separate delivery timing. Small-sample percentiles are provisional. Prefer comparable cold/warm runs.
 
+### Duration guard (#190)
+
+`scripts/downstream/ci-budget.mjs`, run daily and on demand by the `CI duration budget` workflow, samples the last 7 days (at most 60) of successful first-attempt `pull_request` runs of `ci.yml` and publishes median and p95 of the critical path (first executed job start to last executed job end; queue and the `test` job are reported separately). It fails above the budget (median 210 s, p95 270 s) and warns from 200 s median or 255 s p95; fewer than 8 runs only produce a notice. Re-runs are counted apart, as a flakiness signal. The guard reads past runs only: it is not a required check, and it never gates a pull request or adds a threshold to one. Read the run summary before changing the workflow or test scope, and report a recurring warning here with the cause rather than widening the budget.
+
 ## Public and upstream boundaries
 
 Use synthetic data and example.org placeholders; no personal/workspace data, private links, infrastructure details, secrets or unredacted logs in public artifacts. Report vulnerabilities through [SECURITY.md](../../SECURITY.md) or an owner-approved private channel. No deployment credentials in CI.
