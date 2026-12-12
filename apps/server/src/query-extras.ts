@@ -45,16 +45,19 @@ export function projectColumns<R extends QueryRow>(properties: DatabaseProperty[
 export const MAX_GROUPS = 500;
 
 /** Row counts per value of one property over every matching row. Multi-valued cells count once per value. */
-export function aggregateRows(prop: DatabaseProperty, rows: QueryRow[], people: Record<string, string>, related: Record<string, RelatedRow>, labelProp: DatabaseProperty = prop) {
-  const groups = new Map<string, { value: string | null; label: string | null; count: number }>();
+export function aggregateRows<R extends QueryRow>(prop: DatabaseProperty, rows: R[], people: Record<string, string>, related: Record<string, RelatedRow>, labelProp: DatabaseProperty = prop) {
+  const groups = new Map<string, { value: string | null; label: string | null; count: number; members: Set<R> }>();
+  let row!: R;
   const add = (value: string | null, label: string | null) => {
     const key = value === null ? "\u0000" : "v" + value;
-    const group = groups.get(key) ?? { value, label, count: 0 };
+    const group = groups.get(key) ?? { value, label, count: 0, members: new Set<R>() };
     group.count++;
+    group.members.add(row);
     groups.set(key, group);
   };
   const option = (id: string) => labelProp.config.options?.find((o) => o.id === id)?.name ?? id;
-  for (const row of rows) {
+  for (const current of rows) {
+    row = current;
     let v: unknown = row.values[prop.id];
     // Calculated cells: { kind, value } or, for rollups showing the original values, { kind: "list", values }.
     if (v !== null && typeof v === "object" && !Array.isArray(v)) {
@@ -86,5 +89,6 @@ export function aggregateRows(prop: DatabaseProperty, rows: QueryRow[], people: 
     }
   }
   const sorted = [...groups.values()].sort((a, b) => b.count - a.count || (a.label ?? "").localeCompare(b.label ?? ""));
-  return { groups: sorted.slice(0, MAX_GROUPS), truncated: sorted.length > MAX_GROUPS };
+  const kept = sorted.slice(0, MAX_GROUPS);
+  return { groups: kept.map(({ members: _members, ...group }) => group), members: kept.map((g) => [...g.members]), truncated: sorted.length > MAX_GROUPS };
 }
