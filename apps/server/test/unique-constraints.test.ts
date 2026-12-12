@@ -6,6 +6,7 @@ import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { buildApp } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
+import { eq } from "drizzle-orm";
 import { openDb } from "../src/db/index.js";
 import { pages } from "../src/db/schema.js";
 import { makeApp, setupAdmin } from "./helpers.js";
@@ -244,4 +245,30 @@ describe("unique constraints at scale", () => {
     expect(checked).toBeLessThan(plain + 250);
     expect((await c.post(`/api/databases/${database.id}/rows`, { values: { [code]: "CODE-9999" } })).statusCode).toBe(409);
   }, 120_000);
+});
+
+describe("matching a row by its key (the read half of an upsert)", () => {
+  it("answers none, unchanged, changed, empty key and ambiguous, and leaves key cells as stored", async () => {
+    const { app, c, database, property, add, rowsOf, constrain } = await setup();
+    const db = await database("Keyed");
+    const code = await property(db.id, "Code", "text");
+    const stock = await property(db.id, "Stock", "number");
+    expect((await constrain(db.id, [{ propertyIds: [code.id] }])).statusCode).toBe(200);
+    const constraintId = (await c.get(`/api/databases/${db.id}`)).json().database.uniqueConstraints[0].id as string;
+    const match = async (values: Cell) => (await c.post(`/api/databases/${db.id}/rows/match`, { constraintId, values })).json();
+    await add(db.id, "One", { [code.id]: "A-1", [stock.id]: 3 });
+    const [one] = await rowsOf(db.id);
+
+    expect(await match({ [code.id]: "B-2" })).toEqual({ match: "none" });
+    expect(await match({ [code.id]: " a-1 ", [stock.id]: 3 })).toEqual({ match: "unchanged", rowId: one!.id });
+    expect(await match({ [code.id]: "A-1", [stock.id]: 4 })).toEqual({ match: "changed", rowId: one!.id, patch: { [stock.id]: 4 } });
+    expect(await match({ [stock.id]: 4 })).toEqual({ match: "empty_key" });
+    expect((await c.post(`/api/databases/${db.id}/rows/match`, { constraintId: "nope", values: {} })).statusCode).toBe(400);
+
+    // Two rows holding one key (written without the check) are never guessed.
+    await add(db.id, "Two", { [code.id]: "C-3" });
+    const two = (await rowsOf(db.id)).find((r) => r.title === "Two")!;
+    app.db.update(pages).set({ props: { [code.id]: "A-1" } }).where(eq(pages.id, two.id)).run();
+    expect(await match({ [code.id]: "A-1" })).toEqual({ match: "ambiguous" });
+  });
 });

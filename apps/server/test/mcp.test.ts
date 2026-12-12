@@ -73,6 +73,8 @@ describe("MCP server", () => {
       "restore_database_property_snapshot",
       "merge_select_options",
       "set_database_unique_constraints",
+      "set_page_covers",
+      "upsert_database_rows",
       "create_database_automation",
       "import_database",
       "update_database_automation",
@@ -308,7 +310,7 @@ describe("MCP server", () => {
       const client = await connect(await token([personal], readOnly));
       try {
         const { tools } = await client.listTools();
-        expect(tools).toHaveLength(readOnly ? 20 : 61);
+        expect(tools).toHaveLength(readOnly ? 20 : 63);
         for (const tool of tools) checkPatterns(tool.inputSchema, tool.name);
         for (const name of ["read_page", "query_database"]) {
           const schema = tools.find(t => t.name === name)!.inputSchema;
@@ -953,6 +955,50 @@ describe("MCP server", () => {
     expect(second.rows.map((r: { values: { Minutes: number } }) => r.values.Minutes)).toEqual([3, 4, 5]);
     expect(second.nextCursor).toBeNull();
     expect((await call(client, "query_database", { databaseId: db.id, cursor: "k1.bm90LWpzb24" })).error).toBe(true);
+  });
+
+  it("creates or updates rows by a unique key, writing nothing when nothing changed", async () => {
+    const writer = await connect(await token([personal], false));
+    const invoke = async (name: string, args: Record<string, unknown>) => {
+      const result = await call(writer, name, args);
+      expect(result.error, result.text).toBe(false);
+      return result.json();
+    };
+    const db = await invoke("create_database", { spaceId: personal, title: "Catalog", columns: [
+      { name: "Code", type: "text" }, { name: "Kind", type: "select", options: ["A", "B"] }, { name: "Stock", type: "number" }, { name: "Region", type: "text" },
+    ] });
+    const schema = await invoke("get_database_schema", { databaseId: db.id });
+    const codeId = schema.properties.find((p: { name: string }) => p.name === "Code").id as string;
+    const set = await invoke("set_database_unique_constraints", { databaseId: db.id, constraints: [{ propertyIds: [codeId] }] });
+    const constraintId = (set.constraints ?? set.uniqueConstraints)[0].id;
+    const upsert = (items: unknown[]) => invoke("upsert_database_rows", { databaseId: db.id, constraintId, items });
+    const statuses = (r: { results: { status: string; code?: string }[] }) => r.results.map((x) => x.code ?? x.status);
+    const revisions = async () => Object.fromEntries((await invoke("query_database", { databaseId: db.id, includeRowRevision: true })).rows.map((r: { values: { Code: string }; revision: string }) => [r.values.Code, r.revision]));
+
+    // Created, then the same source again: nothing is written.
+    const first = await upsert([{ values: { Code: "A-1", Kind: "A", Stock: 3 } }, { values: { Code: "B-2", Stock: 5 } }]);
+    expect(statuses(first)).toEqual(["created", "created"]);
+    const before = await revisions();
+    const again = await upsert([{ values: { Code: "A-1", Kind: "A", Stock: 3 } }, { values: { Code: "B-2", Stock: 5 } }]);
+    expect(statuses(again)).toEqual(["unchanged", "unchanged"]);
+    expect(again.results[0].rowId).toBe(first.results[0].rowId);
+    expect(await revisions()).toEqual(before);
+
+    // The key follows the constraint's rules (trim, case); a changed cell updates, others stay; an empty key creates nothing.
+    const mixed = await upsert([{ values: { Code: "  a-1 ", Stock: 4 } }, { values: { Code: "C-3", Region: "North" } }, { values: { Code: "", Stock: 1 } }, { values: { Stock: 9 } }, { values: { Code: "B-2", Stock: 5 } }]);
+    expect(statuses(mixed)).toEqual(["updated", "created", "empty_key", "empty_key", "unchanged"]);
+    const rows = (await invoke("query_database", { databaseId: db.id })).rows;
+    expect(rows).toHaveLength(3);
+    expect(rows.find((r: { values: { Code: string } }) => r.values.Code === "A-1")?.values).toMatchObject({ Kind: "A", Stock: 4 });
+
+    // A later item with the same key updates the row an earlier one created.
+    const sameKey = await upsert([{ values: { Code: "D-4", Stock: 1 } }, { values: { Code: "d-4", Stock: 2 } }]);
+    expect(statuses(sameKey)).toEqual(["created", "updated"]);
+    expect(sameKey.results[1].rowId).toBe(sameKey.results[0].rowId);
+
+    // An unknown constraint is refused per item.
+    const unknown = await invoke("upsert_database_rows", { databaseId: db.id, constraintId: "nope", items: [{ values: { Code: "x" } }] });
+    expect(statuses(unknown)).toEqual(["unknown_constraint"]);
   });
 
   it("measures rows per group in aggregate_database with a total over the distinct rows", async () => {

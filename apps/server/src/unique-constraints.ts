@@ -103,6 +103,21 @@ export function assertUnique(
   }
 }
 
+/**
+ * The rows that hold the key a constraint reads from `values` (cells by property id, as they will be stored): none, one, or
+ * several when rows were written without the check (restored from the trash, offline sync, an import). Null when a column
+ * of the key is empty, since empty values are never compared. Trashed rows and templates are not rows of the database.
+ */
+export function findRowsByKey(db: Reader, databaseId: string, constraint: UniqueConstraint, properties: DatabaseProperty[], values: Record<string, unknown>): string[] | null {
+  const types = typesOf(properties);
+  const wanted = constraintKey(constraint, types, (id) => values[id]);
+  if (wanted === null) return null;
+  const ids = constraint.propertyIds;
+  return scan(db, databaseId, ids)
+    .filter((r) => constraintKey(constraint, types, (id) => r[2 + ids.indexOf(id)]) === wanted)
+    .map((r) => r[0] as string);
+}
+
 export interface DuplicateGroup {
   value: (string | number)[];
   rows: { id: string; title: string }[];
