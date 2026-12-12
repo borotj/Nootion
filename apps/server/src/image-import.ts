@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
-import { t } from "@nootion/shared";
+import { COVER_IMAGE_TYPES, t } from "@nootion/shared";
 import { attachments, pages } from "./db/schema.js";
 import { listProperties } from "./databases.js";
 import { attachImage, downloadImage } from "./covers.js";
@@ -12,7 +12,7 @@ import { fromAutomation, rowSnapshot } from "./automations.js";
 import { getInstanceSettings } from "./settings.js";
 import { HttpError } from "./http.js";
 
-/** Images copied from addresses into the files of database rows: at most this many per call. */
+/** Images copied from addresses into the files of database rows (or set as their covers): at most this many per call. */
 export const MAX_IMAGE_IMPORTS = 100;
 /** No new download starts after this long; the ones running finish (each within ITEM_TIMEOUT_MS). */
 const START_BUDGET_MS = 12_000;
@@ -64,7 +64,7 @@ function fileName(item: ImageImportItem, url: URL, ext: string): string {
   return `${clean}${ext}`;
 }
 
-type Failure = Pick<ImageImportResult, "status" | "code" | "retryable">;
+type Failure = { status: "rejected" | "failed"; code: string; retryable: boolean };
 
 function failureOf(err: unknown): Failure {
   if (err instanceof HttpError) {
@@ -78,6 +78,85 @@ function failureOf(err: unknown): Failure {
     }
   }
   return { status: "failed", code: "internal_error", retryable: false };
+}
+
+type Fetched = { id: string; name: string; replayed: boolean };
+type FetchItem = Pick<ImageImportItem, "url" | "name" | "operationKey"> & { rowId: string };
+
+/** The pieces the two bulk image calls share: one call's settings, and a pool that runs items in parallel within a time budget. */
+function imageCall(app: FastifyInstance, req: FastifyRequest, userId: string, databaseId: string) {
+  const { db } = app;
+  const allowed = getInstanceSettings(db).imageImportHosts;
+  const acceptUrl = allowed.length ? (u: URL) => hostAllowed(allowed, u) : undefined;
+  const maxBytes = Math.min(app.config.maxUploadMb, 25) * 1024 * 1024;
+  const started = performance.now();
+
+  /** The row, when it is an editable, unlocked row of this database; throws as the native routes do. */
+  function editableRow(rowId: string) {
+    const { page: row } = requirePageRole(db, userId, rowId, "editor");
+    if (row.kind !== "row" || row.parentId !== databaseId || row.template) throw new HttpError(404, "not_found", t("error.notFound"));
+    assertUnlocked(row);
+    return row;
+  }
+
+  /**
+   * The file an operation key stands for: found again on a repeat, otherwise downloaded and attached to the row. `before`
+   * may refuse (a full file cell) once the address is known to be valid and the file is not there yet.
+   */
+  async function fetchImage(item: FetchItem, before?: () => Failure | null): Promise<Fetched | Failure> {
+    let url: URL;
+    try {
+      url = new URL(item.url);
+    } catch {
+      return { status: "rejected", code: "invalid_url", retryable: false };
+    }
+    if ((url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password) {
+      return { status: "rejected", code: "invalid_url", retryable: false };
+    }
+    if (acceptUrl && !acceptUrl(url)) return { status: "rejected", code: "host_not_allowed", retryable: false };
+
+    const id = importedAttachmentId(userId, item.rowId, item.operationKey);
+    const done = db.select({ pageId: attachments.pageId, filename: attachments.filename }).from(attachments).where(eq(attachments.id, id)).get();
+    if (done && done.pageId !== item.rowId) return { status: "rejected", code: "operation_key_conflict", retryable: false };
+    if (done) return { id, name: done.filename, replayed: true };
+    const refused = before?.();
+    if (refused) return refused;
+    const image = await downloadImage(item.url, maxBytes, app.coverSearch.allowPrivate, { timeoutMs: ITEM_TIMEOUT_MS, ...(acceptUrl ? { acceptUrl } : {}) });
+    const name = fileName(item, url, image.ext);
+    try {
+      await attachImage(db, app.config.dataDir, { id, pageId: item.rowId, userId, filename: name, data: image.data, mime: image.mime });
+      app.extractor.wake();
+    } catch (err) {
+      // The same key sent twice at once: the other call stored it first.
+      if (!db.select({ id: attachments.id }).from(attachments).where(eq(attachments.id, id)).get()) throw err;
+      return { id, name, replayed: true };
+    }
+    return { id, name, replayed: false };
+  }
+
+  /** Runs `handle` on every item, 6 at a time; no item starts after the budget (or once the client is gone). */
+  async function pool<I extends { rowId: string }, R extends { status: string }>(items: I[], handle: (item: I, index: number) => Promise<R>) {
+    const results: (R | { index: number; rowId: string; status: "not_attempted"; code: string; retryable: boolean })[] = new Array(items.length);
+    let next = 0;
+    async function worker() {
+      for (;;) {
+        const index = next++;
+        if (index >= items.length) return;
+        const item = items[index]!;
+        if (performance.now() - started >= START_BUDGET_MS || req.raw.destroyed) {
+          results[index] = { index, rowId: item.rowId, status: "not_attempted", code: "budget_exhausted", retryable: true };
+          continue;
+        }
+        results[index] = await handle(item, index);
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(PARALLEL, items.length) }, worker));
+    const summary: Record<string, number> = {};
+    for (const r of results) summary[r.status] = (summary[r.status] ?? 0) + 1;
+    return { results, summary };
+  }
+
+  return { editableRow, fetchImage, pool };
 }
 
 /**
@@ -94,11 +173,7 @@ export async function importImages(
 ): Promise<{ databaseId: string; results: ImageImportResult[]; summary: Record<string, number> }> {
   const { db } = app;
   const properties = listProperties(db, databaseId);
-  const allowed = getInstanceSettings(db).imageImportHosts;
-  const acceptUrl = allowed.length ? (u: URL) => hostAllowed(allowed, u) : undefined;
-  const maxBytes = Math.min(app.config.maxUploadMb, 25) * 1024 * 1024;
-  const started = performance.now();
-  const results: ImageImportResult[] = new Array(items.length);
+  const { editableRow, fetchImage, pool } = imageCall(app, req, userId, databaseId);
 
   /** Adds a file to a cell of the row, unless it is there; the whole read and write happens without waiting. */
   function addToCell(rowId: string, propertyId: string, file: { id: string; name: string }, userIdFor: string): "added" | "present" | "full" {
@@ -115,9 +190,7 @@ export async function importImages(
   async function run(item: ImageImportItem, index: number): Promise<ImageImportResult> {
     const base = { index, rowId: item.rowId };
     try {
-      const { page: row } = requirePageRole(db, userId, item.rowId, "editor");
-      if (row.kind !== "row" || row.parentId !== databaseId || row.template) throw new HttpError(404, "not_found", t("error.notFound"));
-      assertUnlocked(row);
+      editableRow(item.rowId);
       let propertyId: string | null = null;
       if (item.propertyId !== undefined) {
         const wanted = item.propertyId.toLowerCase();
@@ -126,70 +199,94 @@ export async function importImages(
         if (prop.type !== "file") return { ...base, status: "rejected", code: "not_a_file_property", retryable: false };
         propertyId = prop.id;
       }
-      let url: URL;
-      try {
-        url = new URL(item.url);
-      } catch {
-        return { ...base, status: "rejected", code: "invalid_url", retryable: false };
-      }
-      if ((url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password) {
-        return { ...base, status: "rejected", code: "invalid_url", retryable: false };
-      }
-      if (acceptUrl && !acceptUrl(url)) return { ...base, status: "rejected", code: "host_not_allowed", retryable: false };
-
-      const id = importedAttachmentId(userId, item.rowId, item.operationKey);
-      const done = db.select({ pageId: attachments.pageId, filename: attachments.filename }).from(attachments).where(eq(attachments.id, id)).get();
-      let name = done?.filename ?? "";
-      let replayed = !!done;
-      if (done && done.pageId !== item.rowId) return { ...base, status: "rejected", code: "operation_key_conflict", retryable: false };
-      if (!done) {
-        if (propertyId) {
-          const cell = db.select({ props: pages.props }).from(pages).where(eq(pages.id, item.rowId)).get()?.props?.[propertyId];
-          if (Array.isArray(cell) && cell.length >= MAX_FILES_IN_CELL) return { ...base, status: "rejected", code: "file_cell_full", retryable: false };
-        }
-        const image = await downloadImage(item.url, maxBytes, app.coverSearch.allowPrivate, { timeoutMs: ITEM_TIMEOUT_MS, ...(acceptUrl ? { acceptUrl } : {}) });
-        name = fileName(item, url, image.ext);
-        try {
-          await attachImage(db, app.config.dataDir, { id, pageId: item.rowId, userId, filename: name, data: image.data, mime: image.mime });
-          app.extractor.wake();
-        } catch (err) {
-          // The same key sent twice at once: the other call stored it first.
-          if (!db.select({ id: attachments.id }).from(attachments).where(eq(attachments.id, id)).get()) throw err;
-          replayed = true;
-        }
-      }
+      const got = await fetchImage(item, () => {
+        if (!propertyId) return null;
+        const cell = db.select({ props: pages.props }).from(pages).where(eq(pages.id, item.rowId)).get()?.props?.[propertyId];
+        return Array.isArray(cell) && cell.length >= MAX_FILES_IN_CELL ? { status: "rejected", code: "file_cell_full", retryable: false } : null;
+      });
+      if ("status" in got) return { ...base, ...got };
       if (propertyId) {
         const before = fromAutomation(req) ? null : rowSnapshot(db, databaseId, item.rowId);
-        const added = addToCell(item.rowId, propertyId, { id, name: name.slice(0, 255) }, userId);
-        if (added === "full") return { ...base, status: "rejected", code: "file_cell_full", attachmentId: id, retryable: false };
+        const added = addToCell(item.rowId, propertyId, { id: got.id, name: got.name.slice(0, 255) }, userId);
+        if (added === "full") return { ...base, status: "rejected", code: "file_cell_full", attachmentId: got.id, retryable: false };
         if (added === "added" && before) {
           const after = rowSnapshot(db, databaseId, item.rowId);
           if (after) await app.automations.rowChanged({ databaseId, rowId: item.rowId, before, after });
         }
       }
-      return { ...base, status: replayed ? "replayed" : "attached", attachmentId: id };
+      return { ...base, status: got.replayed ? "replayed" : "attached", attachmentId: got.id };
     } catch (err) {
       if (!(err instanceof HttpError)) req.log.warn({ err }, "Image import failed");
       return { ...base, ...failureOf(err) };
     }
   }
 
-  let next = 0;
-  async function worker() {
-    for (;;) {
-      const index = next++;
-      if (index >= items.length) return;
-      const item = items[index]!;
-      if (performance.now() - started >= START_BUDGET_MS || req.raw.destroyed) {
-        results[index] = { index, rowId: item.rowId, status: "not_attempted", code: "budget_exhausted", retryable: true };
-        continue;
+  const { results, summary } = await pool(items, run);
+  return { databaseId, results: results as ImageImportResult[], summary };
+}
+
+/** Sets row covers from a file already on the row or from an address: `POST /api/databases/:id/cover-imports`. */
+export const coverImportItem = z
+  .object({
+    rowId: z.string().min(1).max(64),
+    attachmentId: z.string().uuid().optional(),
+    url: z.string().min(1).max(2048).optional(),
+    name: z.string().max(100).optional(),
+    coverPosition: z.number().int().min(0).max(100).optional(),
+    operationKey: z.string().min(1).max(64),
+  })
+  .strict()
+  .refine((item) => (item.attachmentId === undefined) !== (item.url === undefined), { message: "Give either attachmentId or url." });
+export const coverImportInput = z.object({ items: z.array(coverImportItem).min(1).max(MAX_IMAGE_IMPORTS) }).strict();
+export type CoverImportItem = z.infer<typeof coverImportItem>;
+
+export interface CoverImportResult {
+  index: number;
+  rowId: string;
+  status: "applied" | "replayed" | "rejected" | "failed" | "not_attempted";
+  attachmentId?: string;
+  code?: string;
+  retryable?: boolean;
+}
+
+export async function setCovers(
+  app: FastifyInstance,
+  req: FastifyRequest,
+  userId: string,
+  databaseId: string,
+  items: CoverImportItem[],
+): Promise<{ databaseId: string; results: CoverImportResult[]; summary: Record<string, number> }> {
+  const { db } = app;
+  const { editableRow, fetchImage, pool } = imageCall(app, req, userId, databaseId);
+
+  async function run(item: CoverImportItem, index: number): Promise<CoverImportResult> {
+    const base = { index, rowId: item.rowId };
+    try {
+      editableRow(item.rowId);
+      let attachmentId: string;
+      if (item.attachmentId !== undefined) {
+        const file = db.select({ pageId: attachments.pageId, mimeType: attachments.mimeType }).from(attachments).where(eq(attachments.id, item.attachmentId)).get();
+        if (!file || file.pageId !== item.rowId) return { ...base, status: "rejected", code: "attachment_not_found", retryable: false };
+        if (!(COVER_IMAGE_TYPES as readonly string[]).includes(file.mimeType)) return { ...base, status: "rejected", code: "not_a_cover_image", retryable: false };
+        attachmentId = item.attachmentId;
+      } else {
+        const got = await fetchImage({ rowId: item.rowId, url: item.url!, operationKey: item.operationKey, ...(item.name !== undefined ? { name: item.name } : {}) });
+        if ("status" in got) return { ...base, ...got };
+        attachmentId = got.id;
       }
-      results[index] = await run(item, index);
+      const cover = `/api/attachments/${attachmentId}`;
+      // Read and write without waiting: nothing can change the row in between. The credit of a previous cover goes with it.
+      const row = db.select({ cover: pages.cover, coverPosition: pages.coverPosition }).from(pages).where(eq(pages.id, item.rowId)).get();
+      const position = item.coverPosition ?? (row?.cover === cover ? row.coverPosition : 50);
+      if (row?.cover === cover && row.coverPosition === position) return { ...base, status: "replayed", attachmentId };
+      db.update(pages).set({ cover, coverPosition: position, coverCredit: null, updatedAt: new Date(), updatedBy: userId }).where(eq(pages.id, item.rowId)).run();
+      return { ...base, status: "applied", attachmentId };
+    } catch (err) {
+      if (!(err instanceof HttpError)) req.log.warn({ err }, "Cover import failed");
+      return { ...base, ...failureOf(err) };
     }
   }
-  await Promise.all(Array.from({ length: Math.min(PARALLEL, items.length) }, worker));
 
-  const summary: Record<string, number> = {};
-  for (const r of results) summary[r.status] = (summary[r.status] ?? 0) + 1;
-  return { databaseId, results, summary };
+  const { results, summary } = await pool(items, run);
+  return { databaseId, results: results as CoverImportResult[], summary };
 }

@@ -17,7 +17,7 @@ import type { Db } from "./db/index.js";
 import { attachments, coverSearchSettings } from "./db/schema.js";
 import { fileStore } from "./files.js";
 import { HttpError } from "./http.js";
-import { IMAGE_MIME, imageExtension } from "./images.js";
+import { IMAGE_MIME, avifExtension, imageExtension } from "./images.js";
 import { AddressNotAllowedError, outboundRequest, PrivateAddressError } from "./net.js";
 import { decryptSecret, encryptSecret, secretKey } from "./secrets.js";
 
@@ -304,7 +304,7 @@ export function createCoverSearch(opts: { db: Db; appSecret: string; endpoints?:
   return { get, save, sources, search, photo, track, allowPrivate };
 }
 
-/** Downloads an image (PNG, JPEG, WebP or GIF, read from its content) of at most `maxBytes`. */
+/** Downloads an image (PNG, JPEG, WebP, GIF or AVIF, read from its content) of at most `maxBytes`. */
 export async function downloadImage(
   url: string,
   maxBytes: number,
@@ -328,7 +328,7 @@ export async function downloadImage(
   }
   if (!res.ok) throw new HttpError(502, "cover_download_failed", t("cover.downloadFailed"));
   if (res.body.length > maxBytes) throw new HttpError(413, "too_large", t("cover.tooLarge", { max: Math.round(maxBytes / 1024 / 1024) }));
-  const ext = imageExtension(res.body);
+  const ext = imageExtension(res.body) ?? avifExtension(res.body);
   if (!ext) throw new HttpError(415, "cover_not_image", t("cover.notImage"));
   return { data: res.body, ext, mime: IMAGE_MIME[ext]! };
 }

@@ -1,6 +1,7 @@
 import { describeImportedViews } from "../notion/view-diagnostics.js";
 import { parseSliceRequest, sliceLinkedView } from "../view-slice.js";
 import { createHash, createHmac, randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import type { FastifyPluginAsync, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
@@ -107,11 +108,11 @@ import { recordActivity } from "../api-tokens.js";
 import { aggregateRows, cursorStart, encodeCursor, projectColumns } from "../query-extras.js";
 import { assertRemovable, removalGuard } from "../property-guard.js";
 import { applyConversion, dryRunConversion, findOption, mergeOptions, restoreSnapshot } from "../property-conversion.js";
-import { assertNotConstrained, assertUnique, listUniqueConstraints, setUniqueConstraints } from "../unique-constraints.js";
+import { assertNotConstrained, assertUnique, findRowsByKey, listUniqueConstraints, setUniqueConstraints } from "../unique-constraints.js";
 import { receiptContract } from "../bulk-lifecycle.js";
-import { bulkOperation, bulkValues, itemLimitError, issuanceRequest, operationId as operationIdentity, normalizeOperationId, type BulkOperation, type BulkResult } from "../bulk-row-contract.js";
+import { bulkIcon, bulkOperation, bulkValues, itemLimitError, issuanceRequest, operationId as operationIdentity, normalizeOperationId, type BulkOperation, type BulkResult } from "../bulk-row-contract.js";
 import { sendDatabaseExport } from "../database-transfer.js";
-import { imageImportInput, importImages } from "../image-import.js";
+import { coverImportInput, imageImportInput, importImages, setCovers } from "../image-import.js";
 import { audit } from "../audit.js";
 import { completeReceipt, digest, findReceipt, markConflict, markCore, priorResult, reserveReceipt, rowRevision, type ReceiptKey } from "../bulk-row-receipts.js";
 
@@ -902,6 +903,57 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
       seen.add(key);
     }
     return importImages(app, req, user.id, req.params.id, items);
+  });
+
+  // Row covers set in bulk, from a file of the row or an address (up to 100 per call), each item with the caller's own rights on its row.
+  app.post<{ Params: { id: string } }>("/:id/cover-imports", { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (req) => {
+    const user = requireUser(req);
+    requireDatabase(db, user.id, req.params.id, "editor");
+    const { items } = parseBody(coverImportInput, req.body);
+    const seen = new Set<string>();
+    for (const item of items) {
+      if (seen.has(item.rowId)) throw new HttpError(400, "duplicate_row", "Use each row once per call.");
+      seen.add(item.rowId);
+    }
+    return setCovers(app, req, user.id, req.params.id, items);
+  });
+
+  // Which row, if any, holds the key a unique constraint reads from `values`, and whether writing them would change it: the read
+  // half of an upsert (the caller then creates the row, patches it or leaves it alone). Writes nothing.
+  app.post<{ Params: { id: string } }>("/:id/rows/match", async (req) => {
+    const user = requireUser(req);
+    const { page: database } = requireDatabase(db, user.id, req.params.id, "editor");
+    const input = parseBody(z.object({ constraintId: z.string().min(1).max(64), values: bulkValues, icon: bulkIcon }).strict(), req.body);
+    const properties = listProperties(db, database.id);
+    const constraint = listUniqueConstraints(db, database.id).find((c) => c.id === input.constraintId);
+    if (!constraint) throw new HttpError(400, "unknown_constraint", "This database has no unique constraint with that id.");
+    const err = itemLimitError({ values: input.values });
+    if (err) throw new HttpError(400, err, "Bulk item limit exceeded.");
+    assertUnambiguousValues(properties, input.values);
+    const named = valuesByIds(properties, input.values);
+    // The key columns are never files or computed: normalised on their own, before any row is known.
+    const key = validateValues(db, properties, null, Object.fromEntries(Object.entries(named).filter(([id]) => constraint.propertyIds.includes(id)))).values;
+    const found = findRowsByKey(db, database.id, constraint, properties, key);
+    if (found === null) return { match: "empty_key" };
+    if (!found.length) return { match: "none" };
+    if (found.length > 1) return { match: "ambiguous" };
+    const rowId = found[0]!;
+    let row: { title: string; icon: string | null };
+    try {
+      row = requireRow(db, user.id, database.id, rowId, "editor").page;
+    } catch {
+      // A row the caller may not edit is not described: the same answer as a unique violation on it.
+      return { match: "not_editable" };
+    }
+    // The key cells already match under the constraint's rules: they are left as stored (a different case or spacing is not a change).
+    const patch = Object.fromEntries(Object.entries(named).filter(([id]) => !constraint.propertyIds.includes(id)));
+    const { values, title } = validateValues(db, properties, rowId, patch);
+    const stored = (db.select({ props: pages.props }).from(pages).where(eq(pages.id, rowId)).get()?.props ?? {}) as Record<string, unknown>;
+    const same =
+      Object.entries(values).every(([k, v]) => isDeepStrictEqual(v === null ? undefined : v, stored[k] ?? undefined)) &&
+      (title === undefined || title === row.title) &&
+      (input.icon === undefined || (input.icon ?? null) === (row.icon ?? null));
+    return same ? { match: "unchanged", rowId } : { match: "changed", rowId, patch };
   });
 
   app.post<{ Params: { id: string } }>("/:id/rows", async (req) => {

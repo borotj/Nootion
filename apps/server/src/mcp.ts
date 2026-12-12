@@ -13,7 +13,7 @@ import { linkedCreate, linkedAdd, linkedUpdate } from "./linked-view-contract.js
 import { chartDisplayConfig, widgetCreate, widgetUpdate } from "./dashboard-widget-contract.js";
 
 import { columnGroupCreate, columnGroupResize } from "./dashboard-layout-contract.js";
-import { bulkId, operationId as bulkOperationId, bulkCreateItem, bulkUpdateItem, conflictPolicy, bytes, itemLimitError, issuanceTargets, normalizeOperationId, identityStop, nonRetryableTail, BULK_BUDGET_MS, MAX_BULK_BYTES, MAX_BULK_ROWS, type BulkResult } from "./bulk-row-contract.js";
+import { bulkId, bulkIcon, bulkValues, operationId as bulkOperationId, bulkCreateItem, bulkUpdateItem, conflictPolicy, bytes, itemLimitError, issuanceTargets, normalizeOperationId, identityStop, nonRetryableTail, BULK_BUDGET_MS, MAX_BULK_BYTES, MAX_BULK_ROWS, type BulkResult } from "./bulk-row-contract.js";
 import type { ProseMirrorNode } from "./collab.js";
 import { contentRevision } from "./dashboard-blocks.js";
 import { toMarkdown } from "./markdown.js";
@@ -905,6 +905,36 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
   );
 
   tool(
+    "set_page_covers",
+    {
+      title: "Set row covers in bulk",
+      description:
+        "Sets the page cover of up to 100 existing rows of one database, each from an image already attached to that row (`attachmentId`) or from a public http/https address (`url`, downloaded on the server and attached to the row first). An address follows the rules of import_images_from_urls (public hosts only, redirects checked, PNG/JPEG/GIF/WebP/AVIF read from the bytes, size limit, optional administrator host list); a cover accepts the same types. `coverPosition` (0 top to 100 bottom, default 50 when the cover changes) chooses the part shown. `operationKey` (1–64 characters) names the intent per row: retrying an item with the same key never downloads twice. One row once per call. Each item uses your rights on its row: a locked row, a row of another database or one you cannot edit is refused for that item only. Statuses: `applied`, `replayed` (the row already had this cover), `rejected`, `failed`, `not_attempted`. A replaced cover keeps its file (delete_attachment removes it).",
+      inputSchema: {
+        databaseId: bulkId,
+        items: z
+          .array(
+            z
+              .object({
+                rowId: id("row"),
+                attachmentId: z.string().uuid().optional().describe("An image attached to this row."),
+                url: z.string().min(1).max(2048).optional().describe("http or https address of the image."),
+                name: z.string().max(100).optional().describe("File name without extension for an address; default: from the address."),
+                coverPosition: z.number().int().min(0).max(100).optional(),
+                operationKey: z.string().min(1).max(64).describe("Stable key for this cover on this row; reuse it to retry."),
+              })
+              .strict()
+              .refine((item) => (item.attachmentId === undefined) !== (item.url === undefined), { message: "Give either attachmentId or url." }),
+          )
+          .min(1)
+          .max(100),
+      },
+      annotations: { ...write, openWorldHint: true },
+    },
+    async ({ databaseId, items }) => json(await call("POST", `/databases/${encodeURIComponent(databaseId)}/cover-imports`, { items })),
+  );
+
+  tool(
     "delete_attachment",
     {
       title: "Delete an attachment",
@@ -1433,6 +1463,83 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     inputSchema: { databaseId: bulkId, items: z.array(bulkUpdateItem).min(1).max(MAX_BULK_ROWS), conflictPolicy: conflictPolicy.optional() },
     annotations: write,
   }, async (args, signal) => bulkRows(args, "update", signal), true);
+
+  tool("upsert_database_rows", {
+    title: "Create or update database rows by a unique key (bounded bulk)",
+    description: "For 1–100 items, finds the row that holds the key of one unique constraint (see set_database_unique_constraints; `constraintId` from get_database_schema) and updates it, or creates the row when there is none. An item's `values` must give every column of the constraint; the key is matched with the constraint's own rules (trim, case, select by option; an empty key column never matches, and the item is rejected). Per item: `created`, `updated`, `unchanged` (the stored values already are these: nothing is written, no new revision), or `rejected` with a code (`empty_key`, `ambiguous_key` when several rows hold the key, `not_editable`, `locked`, validation codes). Items run in order, so a later item with the same key updates the row an earlier one created. No operation identities or receipts: the constraint is the guard, so repeating a run or a call that stopped is safe and an identical source reports `unchanged`. Sequential partial success with the bulk limits and a 15-second soft budget; no whole-batch transaction. Omitted cells stay unchanged, null clears; optional `icon`. A write counts as two native requests for the rate limit, an unchanged item as one.",
+    inputSchema: {
+      databaseId: bulkId,
+      constraintId: z.string().min(1).max(64).describe("A unique constraint of the database (get_database_schema: uniqueConstraints)."),
+      items: z.array(z.object({ values: bulkValues, icon: bulkIcon }).strict()).min(1).max(MAX_BULK_ROWS),
+    },
+    annotations: write,
+  }, async (args, signal) => {
+    for (const item of args.items) {
+      const error = itemLimitError(item);
+      if (error) throw new ApiError("Bulk item limit exceeded: " + error + "; no rows attempted.");
+    }
+    if (bytes(args) > MAX_BULK_BYTES) throw new ApiError("Bulk payload exceeds 256 KiB.");
+    const base = "/databases/" + encodeURIComponent(args.databaseId) + "/rows";
+    const started = performance.now();
+    let stop: string | undefined;
+    type UpsertResult = { index: number; status: string; rowId?: string; code?: string; retryable?: boolean; retryAfterSeconds?: number };
+    const results: UpsertResult[] = [];
+    const refusal = (error: unknown): UpsertResult | null => {
+      if (!(error instanceof ApiError) || error.status === undefined || error.status >= 500) return null;
+      const code = error.code && /^[a-z0-9_]{1,64}$/.test(error.code) ? error.code : "native_rejection";
+      if (error.status === 429) {
+        stop = "rate_limited";
+        return { index: -1, status: "not_attempted", code: "rate_limited", retryable: true, ...(error.retryAfterSeconds ? { retryAfterSeconds: error.retryAfterSeconds } : {}) };
+      }
+      if (error.status === 401) stop = "authentication_required";
+      return { index: -1, status: "rejected", code };
+    };
+    const payload = (item: (typeof args.items)[number]) => ({ values: item.values, ...(item.icon !== undefined ? { icon: item.icon } : {}) });
+    /** One item: where its key is, then create, patch or nothing. */
+    const upsert = async (item: (typeof args.items)[number]): Promise<Omit<UpsertResult, "index">> => {
+      const find = () => call<{ match: string; rowId?: string; patch?: Record<string, unknown> }>("POST", base + "/match", { constraintId: args.constraintId, ...payload(item) });
+      let found = await find();
+      if (found.match === "none") {
+        try {
+          const { row } = await call<{ row: { id: string } }>("POST", base, payload(item));
+          return { status: "created", rowId: row.id };
+        } catch (error) {
+          // Another writer took the key first: the row is there now, so this item is an update.
+          if (!(error instanceof ApiError) || error.code !== "unique_violation") throw error;
+          found = await find();
+          if (found.match === "none") throw error;
+        }
+      }
+      if (found.match === "changed") {
+        await call("PATCH", base + "/" + encodeURIComponent(found.rowId!), { values: found.patch, ...(item.icon !== undefined ? { icon: item.icon } : {}) });
+        return { status: "updated", rowId: found.rowId! };
+      }
+      if (found.match === "unchanged") return { status: "unchanged", rowId: found.rowId! };
+      return { status: "rejected", code: found.match === "empty_key" ? "empty_key" : found.match === "ambiguous" ? "ambiguous_key" : "not_editable" };
+    };
+    for (const [index, item] of args.items.entries()) {
+      if (!stop && (shouldStop() || signal?.aborted || performance.now() - started >= BULK_BUDGET_MS)) stop = "budget_or_disconnect";
+      let result: UpsertResult;
+      if (stop) {
+        result = { index, status: "not_attempted", code: stop, retryable: true };
+      } else {
+        try {
+          result = { index, ...(await upsert(item)) };
+        } catch (error) {
+          const refused = refusal(error);
+          if (refused) result = { ...refused, index };
+          else {
+            result = { index, status: "indeterminate", code: "native_outcome_unknown" };
+            stop = "previous_indeterminate";
+          }
+        }
+      }
+      results.push(result);
+    }
+    const summary: Record<string, number> = {};
+    for (const result of results) summary[result.status] = (summary[result.status] ?? 0) + 1;
+    return json({ databaseId: args.databaseId, constraintId: args.constraintId, results, summary });
+  }, true);
 
   return server;
 }
