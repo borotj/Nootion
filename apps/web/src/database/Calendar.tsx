@@ -1,5 +1,4 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { useNavigate } from "react-router-dom";
 import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import {
   calendarDateProp,
@@ -17,9 +16,10 @@ import {
 import { RowTitle, useAddRow, type MoreViewProps } from "./MoreViews";
 import { formatAttrs, useRowFormats } from "./formatting";
 import { OPTION_CLASSES } from "./format";
+import { useOpenRow } from "../components/RowPeek";
 
 /** First day of the week in the user's language (1 = Monday, as getDay() counts, 0 = Sunday). */
-function weekStart(): number {
+export function weekStart(): number {
   try {
     const locale = new Intl.Locale(intlLocale()) as Intl.Locale & { getWeekInfo?: () => { firstDay: number }; weekInfo?: { firstDay: number } };
     const first = (locale.getWeekInfo?.() ?? locale.weekInfo)?.firstDay;
@@ -107,8 +107,8 @@ export function CalendarGrid({
   /** Extra buttons, at the start of the toolbar. */
   tools?: ReactNode;
 }) {
-  const navigate = useNavigate();
   const formats = useRowFormats();
+  const openRow = useOpenRow();
   const today = localDay(new Date());
   const [anchor, setAnchor] = useState(today);
   const [over, setOver] = useState<string | null>(null);
@@ -222,7 +222,7 @@ export function CalendarGrid({
                       e.dataTransfer.setData(DRAG, `${entry.key}|${day}`);
                       e.dataTransfer.effectAllowed = "move";
                     }}
-                    onClick={() => navigate(entry.href)}
+                    onClick={() => openRow(entry.href)}
                     title={[entry.row.title || t("common.untitled"), entry.hint].filter(Boolean).join(" · ")}
                     {...formatAttrs(formats.get(entry.row.id)?.row)}
                     data-row={entry.row.id}

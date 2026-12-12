@@ -1,4 +1,4 @@
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FileText, Plus } from "lucide-react";
 import {
@@ -25,6 +25,7 @@ import { pageIcon } from "../lib/icons";
 import { ROWS_BATCH, ShowMoreRows, useShownRows } from "./progressive";
 import { RowBody, hasBody, useRowBodies } from "./RowBodies";
 import { FormatBadge, formatAttrs, useRowFormat, useRowFormats } from "./formatting";
+import { useOpenRow } from "../components/RowPeek";
 
 export interface MoreViewProps {
   data: DatabaseData;
@@ -100,11 +101,11 @@ export function RowTitle({ row, badgesFirst }: { row: DatabaseRow; badgesFirst?:
 
 /** Adds a row with the view's values (and any given ones), then opens it. */
 export function useAddRow({ actions, ctx, view, rowHref }: Pick<MoreViewProps, "actions" | "ctx" | "view" | "rowHref">) {
-  const navigate = useNavigate();
+  const openRow = useOpenRow();
   return async (values: Record<string, unknown> = {}) => {
     if (!actions) return;
     const { row } = await actions.addRow.mutateAsync({ ...initialValues(ctx, view.config), ...values } as Parameters<typeof actions.addRow.mutateAsync>[0]);
-    navigate(rowHref(row));
+    openRow(rowHref(row));
   };
 }
 
@@ -119,7 +120,7 @@ export function ListView(props: MoreViewProps) {
 
 function LineView(props: MoreViewProps) {
   const { rows, editable, rowHref } = props;
-  const navigate = useNavigate();
+  const openRow = useOpenRow();
   const add = useAddRow(props);
   const { limit, more, paging } = useShownRows(`${props.data.id}|${props.view.id}`, ROWS_BATCH, rowLimitOf(props.view));
   const shown = rows.slice(0, limit);
@@ -133,7 +134,7 @@ function LineView(props: MoreViewProps) {
           <li
             key={row.id}
             {...formatAttrs(formats.get(row.id)?.row)}
-            onClick={(e) => !(e.target as HTMLElement).closest("a") && navigate(rowHref(row))}
+            onClick={(e) => !(e.target as HTMLElement).closest("a") && openRow(rowHref(row))}
             aria-label={row.title || t("common.untitled")}
             className="flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-0.5 rounded px-2 py-1.5 hover:bg-neutral-50 dark:hover:bg-neutral-800/60"
           >
@@ -246,7 +247,7 @@ function useAutoFrame(viewId: string, enabled: boolean, expected: number) {
 /** Cards in a grid, topped by the row's cover or first image, as in Notion. */
 export function GalleryView(props: MoreViewProps) {
   const { rows, editable, rowHref, view, fileUrl } = props;
-  const navigate = useNavigate();
+  const openRow = useOpenRow();
   const add = useAddRow(props);
   const preview = view.config.showPreview !== false;
   const explicitFile = view.config.previewPropertyId != null;
@@ -286,7 +287,7 @@ export function GalleryView(props: MoreViewProps) {
         <article
           key={`${view.id}:${row.id}`} // a new view measures its own images
           {...formatAttrs(formats.get(row.id)?.row)}
-          onClick={(e) => !(e.target as HTMLElement).closest("a") && navigate(rowHref(row))}
+          onClick={(e) => !(e.target as HTMLElement).closest("a") && openRow(rowHref(row))}
           aria-label={row.title || t("common.untitled")}
           className={`${card} flex cursor-pointer flex-col hover:bg-neutral-50 dark:hover:bg-neutral-700/60`}
         >

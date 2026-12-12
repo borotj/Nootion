@@ -1,4 +1,3 @@
-import { useNavigate } from "react-router-dom";
 import { Plus } from "lucide-react";
 import { canMoveBetweenGroups, initialValues, rowLimitOf, t, type RowGroup, type DatabaseData, type DatabaseProperty, type DatabaseRow, type DatabaseViewInfo, type ViewColumn, type ViewContext } from "@nootion/shared";
 import { Cell } from "./Cell";
@@ -9,6 +8,7 @@ import { RowTitle } from "./MoreViews";
 import { FormatBadge, formatAttrs, useRowFormats } from "./formatting";
 import { countLine, limitGroups, ShowMoreRows, useShownRows } from "./progressive";
 import { CalcSummary } from "./CalcSummary";
+import { useOpenRow } from "../components/RowPeek";
 
 /**
  * Table view on phones: one card per row with its filled-in properties. A tap opens the row,
@@ -39,8 +39,8 @@ export function RowCards({
   rowHref: (row: DatabaseRow) => string;
   fileUrl?: (id: string) => string;
 }) {
-  const navigate = useNavigate();
   const formats = useRowFormats();
+  const openRow = useOpenRow();
   // Cards come a batch at a time, so that a phone stays smooth with thousands of rows.
   const { limit, more, paging } = useShownRows(`${data.id}|${view?.id}|${groupProp?.id}`, 50, rowLimitOf(view));
   const shown = columns.filter((c) => c.prop.type !== "title" && c.prop.id !== groupProp?.id);
@@ -51,7 +51,7 @@ export function RowCards({
   async function addRow(group?: { prop: DatabaseProperty; key: string }) {
     try {
       const { row } = await actions!.addRow.mutateAsync(initialValues(ctx, view?.config ?? {}, group));
-      navigate(rowHref(row));
+      openRow(rowHref(row));
     } catch (e) {
       alert(e instanceof Error ? e.message : String(e));
     }
@@ -62,7 +62,7 @@ export function RowCards({
       <article
         onClick={(e) => {
           // Links inside the card (relations, files) keep their own behaviour.
-          if (!(e.target as HTMLElement).closest("a")) navigate(rowHref(row));
+          if (!(e.target as HTMLElement).closest("a")) openRow(rowHref(row));
         }}
         aria-label={row.title || t("common.untitled")}
         {...formatAttrs(formats.get(row.id)?.row)}
