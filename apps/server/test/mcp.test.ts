@@ -955,6 +955,50 @@ describe("MCP server", () => {
     expect((await call(client, "query_database", { databaseId: db.id, cursor: "k1.bm90LWpzb24" })).error).toBe(true);
   });
 
+  it("measures rows per group in aggregate_database with a total over the distinct rows", async () => {
+    const client = await connect(await token([personal], true));
+    const writer = await connect(await token([personal], false));
+    const invoke = async (c: McpClient, name: string, args: Record<string, unknown>) => {
+      const result = await call(c, name, args);
+      expect(result.error, result.text).toBe(false);
+      return result.json();
+    };
+    const db = await invoke(writer, "create_database", { spaceId: personal, title: "Measured", columns: [
+      { name: "Minutes", type: "number" }, { name: "Section", type: "select", options: ["News", "Tech"] }, { name: "Tags", type: "multi_select", options: ["a", "b"] }, { name: "Note", type: "text" },
+    ] });
+    for (let i = 0; i < 6; i++) {
+      await invoke(writer, "add_database_row", { databaseId: db.id, values: { Minutes: i, Section: i % 3 ? "News" : "Tech", Tags: i % 2 ? ["a", "b"] : ["a"] } });
+    }
+    await invoke(writer, "add_database_row", { databaseId: db.id, values: { Section: "News" } });
+    const measures = [{ propertyId: "Minutes", fn: "sum" }, { propertyId: "Minutes", fn: "average" }, { propertyId: "Minutes", fn: "min" }, { propertyId: "Minutes", fn: "max" }, { propertyId: "Minutes", fn: "count_empty" }];
+    const result = await invoke(client, "aggregate_database", { databaseId: db.id, groupBy: "Section", measures });
+    const value = (m: { result: { value: number } | null }[], i: number) => m[i]!.result?.value;
+    const news = result.groups.find((g: { label: string }) => g.label === "News");
+    expect(news.count).toBe(5);
+    expect([0, 1, 2, 3, 4].map((i) => value(news.measures, i))).toEqual([12, 3, 1, 5, 1]);
+    const tech = result.groups.find((g: { label: string }) => g.label === "Tech");
+    expect([0, 1, 2, 3, 4].map((i) => value(tech.measures, i))).toEqual([3, 1.5, 0, 3, 0]);
+    expect(result.truncated).toBe(false);
+    expect(result.totals.count).toBe(7);
+    expect([0, 1, 2, 3, 4].map((i) => value(result.totals.measures, i))).toEqual([15, 2.5, 0, 5, 1]);
+
+    // A row in several groups counts once in the total.
+    const tags = await invoke(client, "aggregate_database", { databaseId: db.id, groupBy: "Tags", measures: [{ propertyId: "Minutes", fn: "sum" }] });
+    expect(tags.groups.map((g: { label: string; measures: { result: { value: number } }[] }) => [g.label, g.measures[0]!.result.value])).toEqual([["a", 15], ["b", 9], [null, 0]]);
+    expect(tags.totals.measures[0].result.value).toBe(15);
+
+    // Same filters as query_database; without groupBy only the total comes back.
+    const total = await invoke(client, "aggregate_database", { databaseId: db.id, measures: [{ propertyId: "Minutes", fn: "sum" }], filters: [{ column: "Minutes", operator: "gte", value: 3 }] });
+    expect(total.groups).toBeUndefined();
+    expect(total.totals).toMatchObject({ count: 3, measures: [{ fn: "sum", result: { value: 12 } }] });
+    const none = await invoke(client, "aggregate_database", { databaseId: db.id, measures: [{ propertyId: "Minutes", fn: "sum" }], filters: [{ column: "Minutes", operator: "gte", value: 99 }] });
+    expect(none.totals).toMatchObject({ count: 0, measures: [{ result: null }] });
+
+    // Refusals: a calculation that does not suit the column, and no grouping at all.
+    expect((await call(client, "aggregate_database", { databaseId: db.id, groupBy: "Section", measures: [{ propertyId: "Note", fn: "sum" }] })).error).toBe(true);
+    expect((await call(client, "aggregate_database", { databaseId: db.id })).error).toBe(true);
+  });
+
   it("keeps schema mutations within the token scope and rejects destructive configuration changes", async () => {
     const local = (await boris.post("/api/databases", { workspaceId: personal, title: "Local" })).json().database;
     const remote = (await boris.post("/api/databases", { workspaceId: team, title: "Remote" })).json().database;
