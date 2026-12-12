@@ -12,6 +12,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- `aggregate_database` and the query API accept `measures` (sum, average, min, max, count of empty cells and the other column calculations, up to 5): each group gets its results and the answer a total over the distinct matching rows; without `groupBy` only the total is returned.
+
 - `query_database` rows and `read_page` of a database row return the row's `icon` when it has one.
 - Bulk row tools (`add_database_rows`, `update_database_rows`) accept an optional `icon` per item (emoji; `null` for none or to clear), and the row create and update API takes `icon`, so a catalog needs no `update_page` call per row.
 - MCP tool `import_images_from_urls`: the server downloads up to 100 images from public addresses (same protections as a cover import) and attaches them to existing rows or file cells, with a per-item report and a replay key. Administrators can restrict the hosts with the `imageImportHosts` setting. (PRs #184 and #185 refer to issues that were deleted afterwards; their scope is described here and in those PRs.)
