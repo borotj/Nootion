@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # Single Nootion image: Fastify API + built web interface. Data in /data.
 
-FROM node:26-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS build
+FROM node:26-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS build
 WORKDIR /src
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json tsconfig.base.json ./
 # Node 25+ no longer ships corepack: pnpm is installed with npm, at the version package.json names.
@@ -18,7 +18,7 @@ RUN pnpm build \
  && cp -r apps/web/dist /out/web \
  && sed 's/\r$//' docker/entrypoint.sh > /out/entrypoint.sh
 
-FROM node:26-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS runtime
+FROM node:26-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS runtime
 ARG VERSION=dev
 LABEL org.opencontainers.image.title="Nootion" \
       org.opencontainers.image.description="Open-source, self-hosted Notion-like notes app with databases" \
