@@ -173,7 +173,7 @@ jobs:
           pnpm audit --prod --json --audit-level low > audit-evidence/pnpm-audit.json || code=$?
           printf '%s\n' "$code" > audit-evidence/exit-code.txt
           node scripts/downstream/native-security.mjs audit audit-evidence/pnpm-audit.json "$code" "$MODE" audit-evidence/kev.json "$POLICY" > audit-evidence/disposition.json
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: audit-${{ github.run_attempt }}
@@ -422,7 +422,7 @@ jobs:
           set -eu
           jq -e '.status == "approved" and (.blockers | length == 0) and (.native_policy.scope == "restricted-test-candidate-only")' docs/downstream/security-review.json >/dev/null
           node scripts/downstream/native-delivery.mjs monitor "$GITHUB_SHA"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: image-security-${{ github.run_attempt }}
@@ -605,7 +605,7 @@ jobs:
           subject-name: ghcr.io/borotj/nootion
           subject-digest: ${{ steps.published.outputs.digest }}
           push-to-registry: true
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: image-security-${{ github.run_attempt }}
