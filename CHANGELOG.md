@@ -12,6 +12,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- MCP counterparts of the upstream v6.0.0 features: the Value block as a `metric` dashboard widget mode (aggregate or row, thresholds, curve, icon, size, color); chart `fn`, `period` and `cumulative` on the chart widget tools and `append_database_chart`; `update_page` `propertiesDisplay` (database rows) and property config `pageVisibility` for how row properties are listed. No new tool (63 tools, 20 read-only).
 - "Mark as reviewed" on the warning of an imported view (this view was modified locally, or some settings could not be reproduced), and `markImportReviewed: true` on `update_database_view`, `update_linked_database_view` and the view update API: the warning stops once the settings are confirmed. No new tool; a refresh import still never overwrites a view that differs from what it recorded.
 - MCP tool `set_page_covers`: sets the page covers of up to 100 rows from an image already attached to the row or from a public image address, with the protections of `import_images_from_urls`, a per-item report and a replay key. Images in AVIF are now accepted when downloaded from an address (covers already accepted them).
 - MCP tool `upsert_database_rows`: creates or updates up to 100 rows matched on a unique constraint, reporting `created`, `updated`, `unchanged` (nothing written) or `rejected` per item; repeating a run is safe. The read half is `POST /api/databases/:id/rows/match`.

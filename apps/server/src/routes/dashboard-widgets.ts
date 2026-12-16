@@ -17,11 +17,13 @@ import { multi, sourceRecords, widgetKind, sourceIds, checkIdentity, nativeId } 
 import { visibleLayoutBlock } from "../dashboard-layout-access.js";
 
 const authorTypes = ["text", "select", "status"];
+const metricDateTypes = ["date", "created_time", "last_edited_time"];
 const fields: Record<WidgetKind, string[]> = {
   databaseRows: ["databaseId", "viewId", "limit"],
   progressBar: ["databaseId", "viewId", "checkbox", "calculation", "label"],
-  chart: ["databaseId", "viewId", "chartType", "groupBy", "measure", "hostRelation", "chartTitle", "sort", "valueLabels", "valueAxis", "fromZero", "textSize", "chartHeight", "color", "grid", "emptyValues", "others", "othersMaxGroups", "othersLabel"],
+  chart: ["databaseId", "viewId", "chartType", "groupBy", "measure", "hostRelation", "chartTitle", "sort", "valueLabels", "valueAxis", "fromZero", "textSize", "chartHeight", "color", "grid", "emptyValues", "others", "othersMaxGroups", "othersLabel", "fn", "period", "cumulative"],
   stat: ["databaseId", "viewId", "calc", "propertyId", "ratio", "label", "format"],
+  metric: ["databaseId", "viewId", "mode", "rowId", "property", "fn", "label", "icon", "size", "color", "rules", "dateProp", "period", "cumulative", "invertTrend"],
   calendarBlock: ["sources", "mode"],
   upcomingEvents: ["sources", "days"],
   quoteOfDay: ["databaseId", "viewId", "authorProp"],
@@ -102,6 +104,19 @@ export const dashboardWidgetRoutes: FastifyPluginAsync = async (app) => {
     } else if (config.kind === "stat") {
       const error = statMeasureError(props, config, "Stat calculation") ?? (config.ratio && statMeasureError(props, config.ratio, "Stat ratio"));
       if (error) throw invalid(error);
+    } else if (config.kind === "metric") {
+      if (config.mode === "aggregate") {
+        if (config.rowId !== null) throw invalid("rowId applies to the row mode only.");
+        const error = statMeasureError(props, { calc: config.fn, propertyId: config.property }, "Value calculation");
+        if (error) throw invalid(error);
+        if (config.dateProp !== null && !props.some(p => p.id === config.dateProp && metricDateTypes.includes(p.type))) throw invalid("dateProp must be a date, created time or last edited time property.");
+      } else {
+        if (config.property === null || !props.some(p => p.id === config.property)) throw invalid("Row mode needs the property to show.");
+        if (config.dateProp !== null) throw invalid("dateProp applies to the aggregate mode only.");
+        if (config.rowId === null) throw invalid("Row mode needs rowId.");
+        const access = requirePageRole(db, userId, config.rowId, "viewer");
+        if (access.page.kind !== "row" || access.page.parentId !== config.databaseId) throw invalid("rowId must be a row of the source database.");
+      }
     } else if (config.kind === "quoteOfDay") {
       if (config.authorProp !== null && !matches(config.authorProp, authorTypes)) throw invalid("Unsupported quote author property.");
     }

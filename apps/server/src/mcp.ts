@@ -4,7 +4,7 @@ import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
-import { allViewFilters, describeFormatRules, COVER_GRADIENTS, CALC_FUNCTIONS, hostRelationProperty, visualNumericProperty, visualGroupProperty, OPTION_COLORS, SEARCH_KINDS, VIEW_TYPES, ROW_LIMIT_VIEWS, isRelationIdentityOperator, isRelationIdentityValue, propertyConfigSchema, type DatabaseRow, type DatabaseViewInfo, uniqueIdText, type PropertyConfig, type PropertyType, type CellValue, type DatabaseProperty, type RelatedRow, type UniqueConstraint, type WorkspaceSummary, automationTriggerSchema, buttonStepSchema, type Automation } from "@nootion/shared";
+import { allViewFilters, describeFormatRules, COVER_GRADIENTS, CALC_FUNCTIONS, hostRelationProperty, visualNumericProperty, visualGroupProperty, OPTION_COLORS, SEARCH_KINDS, VIEW_TYPES, ROW_LIMIT_VIEWS, isRelationIdentityOperator, isRelationIdentityValue, propertyConfigSchema, propertiesDisplaySchema, propertyVisibilitySchema, type DatabaseRow, type DatabaseViewInfo, uniqueIdText, type PropertyConfig, type PropertyType, type CellValue, type DatabaseProperty, type RelatedRow, type UniqueConstraint, type WorkspaceSummary, automationTriggerSchema, buttonStepSchema, type Automation } from "@nootion/shared";
 import { findTokenUser, type TokenScope } from "./api-tokens.js";
 import { englishErrorsHeader } from "./i18n.js";
 import type { FilePropertyReadback } from "./databases.js";
@@ -183,6 +183,7 @@ const schemaConfig = propertyConfigSchema.pick({
   databaseId: true, relationPropertyId: true, targetPropertyId: true, rollupFunction: true, rollupFilter: true, rollupDateProperty: true,
   expression: true, formulaFormat: true,
 }).extend({
+  pageVisibility: propertyVisibilitySchema.optional().describe("Any type: where the property shows when a row is opened as a page, for every row of the database: always (default), hideEmpty (only when it has a value) or hide (always under \"N more properties\")."),
   // Keep native validation at runtime without exporting Unicode property escapes to MCP clients.
   prefix: z.string().trim()
     .refine((value) => propertyConfigSchema.shape.prefix.safeParse(value).success, "Invalid unique ID prefix.")
@@ -197,8 +198,10 @@ const configKeys: Partial<Record<PropertyType, readonly string[]>> = {
 };
 
 function validateSchemaConfig(type: PropertyType, config: PropertyConfig, existing?: DatabaseProperty) {
-  if (Object.keys(config).some((key) => !(configKeys[type] ?? []).includes(key))) throw new ApiError("Unsupported setting for this property type.");
-  if (existing && type === "relation" && Object.keys(config).length) throw new ApiError("Relation targets and reciprocal columns are fixed at creation.");
+  // pageVisibility (where the property shows on an opened row) applies to every type, a relation included.
+  const { pageVisibility: _pageVisibility, ...typed } = config;
+  if (Object.keys(typed).some((key) => !(configKeys[type] ?? []).includes(key))) throw new ApiError("Unsupported setting for this property type.");
+  if (existing && type === "relation" && Object.keys(typed).length) throw new ApiError("Relation targets and reciprocal columns are fixed at creation.");
   const merged = { ...existing?.config, ...config };
   if (type === "relation" && !merged.databaseId) throw new ApiError("A relation requires a target database.");
   if (type === "rollup" && (!merged.relationPropertyId || !merged.targetPropertyId || !merged.rollupFunction)) throw new ApiError("A rollup requires relationPropertyId, targetPropertyId and rollupFunction.");
@@ -709,7 +712,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     "create_dashboard_widget",
     {
       title: "Create a database-backed dashboard widget",
-      description: "Inserts one of six native widget kinds, using a fresh listed revision and a client-generated UUID. Uses ordinary saved views, not local linked views. Omit placement to append.",
+      description: "Inserts one of eight native widget kinds (databaseRows, progressBar, chart, stat, metric, calendarBlock, upcomingEvents, quoteOfDay), using a fresh listed revision and a client-generated UUID. Uses ordinary saved views, not local linked views. Omit placement to append.",
       inputSchema: { pageId: id("host page"), ...widgetCreate.shape },
       annotations: write,
     },
@@ -1003,7 +1006,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     {
       title: "Update a page",
       description:
-        "Changes a page's title, icon or cover. A cover is an image attachment of this page (upload it first with upload_attachment or create_upload_url) or a built-in gradient; null removes it and keeps the file (delete_attachment deletes it).",
+        "Changes a page's title, icon or cover, and, for a database row, how its properties are listed above its content. A cover is an image attachment of this page (upload it first with upload_attachment or create_upload_url) or a built-in gradient; null removes it and keeps the file (delete_attachment deletes it).",
       inputSchema: {
         pageId: id("page"),
         title: z.string().max(500).optional(),
@@ -1014,11 +1017,12 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
           .optional()
           .describe("The banner at the top of the page; null removes it."),
         coverPosition: z.number().int().min(0).max(100).optional().describe("Part of the cover image shown, from 0 (top) to 100 (bottom). Default 50 when the cover changes."),
+        propertiesDisplay: propertiesDisplaySchema.nullable().optional().describe("Database rows only: how the row's properties are listed above its content: shown (all, those hidden one by one under \"N more properties\"), collapsed (one \"Properties\" line that opens the list) or hidden. Null goes back to the reader's own choice from Appearance."),
       },
       annotations: { ...write, idempotentHint: true },
     },
-    async ({ pageId, title, icon, cover, coverPosition }) => {
-      const body: Record<string, unknown> = { ...(title !== undefined ? { title } : {}), ...(icon !== undefined ? { icon } : {}) };
+    async ({ pageId, title, icon, cover, coverPosition, propertiesDisplay }) => {
+      const body: Record<string, unknown> = { ...(title !== undefined ? { title } : {}), ...(icon !== undefined ? { icon } : {}), ...(propertiesDisplay !== undefined ? { propertiesDisplay } : {}) };
       if (cover !== undefined) {
         body.cover = cover === null ? null : "attachmentId" in cover ? `/api/attachments/${cover.attachmentId}` : `gradient:${cover.gradient}`;
         body.coverPosition = coverPosition ?? 50;

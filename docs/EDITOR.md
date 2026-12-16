@@ -436,7 +436,7 @@ Two blocks show one figure of a database. Both compute it like a table's footer 
 |---|---|---|
 | Figure | A calculation over a view, optionally divided by a second calculation (a ratio) | A calculation over a view, or one row's property |
 | Display | Label, number format (as the property, number, percentage) | Label, icon, three sizes, a color, colors by threshold, a curve per period with the change since the previous one |
-| MCP | Created, read and patched through the dashboard widget tools | Not visible to the tools yet |
+| MCP | Created, read and patched through the dashboard widget tools | Created, read and patched through the dashboard widget tools (`metric` mode); the tools configure it, the value is computed in the browser |
 
 They are different blocks with different settings, and existing pages keep working: nothing is converted. The two are a known duplication of upstream's design and the downstream one; converging on the Value block, then retiring the Stat tile, is tracked in #218.
 
