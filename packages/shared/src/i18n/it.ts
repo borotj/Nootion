@@ -2882,6 +2882,7 @@ export const it: Catalogue = {
   "view.dateProperty": "Data",
   "view.defaultTable": "Tabella",
   "view.importDegraded": "Non è stato possibile riprodurre alcune impostazioni importate. Questa vista può mostrare più righe autorizzate. Controlla filtri e ordinamento.",
+  "view.importMarkReviewed": "Segna come controllata",
   "view.importLocallyModified": "Questa vista importata è stata modificata localmente. Controlla le impostazioni attuali: l'equivalenza con l'origine non è confermata.",
   "view.delete": "Elimina la vista",
   "view.duplicate": "Duplica la vista",

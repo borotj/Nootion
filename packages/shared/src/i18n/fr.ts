@@ -2885,6 +2885,7 @@ export const fr: Messages = {
   "view.dateProperty": "Date",
   "view.defaultTable": "Tableau",
   "view.importDegraded": "Certains réglages importés n’ont pas pu être reproduits. Cette vue peut afficher davantage de lignes autorisées. Vérifiez les filtres et les tris.",
+  "view.importMarkReviewed": "Marquer comme vérifiée",
   "view.importLocallyModified": "Cette vue importée a été modifiée localement. Vérifiez ses réglages actuels ; leur équivalence à la source n’est pas confirmée.",
   "view.delete": "Supprimer la vue",
   "view.duplicate": "Dupliquer la vue",
