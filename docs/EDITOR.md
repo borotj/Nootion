@@ -428,6 +428,18 @@ their own.
 
 The REST API (`GET /api/search`) and the MCP server's search take the same filters: see [API.md](API.md).
 
+## Stat tile and Value block (two blocks, one purpose)
+
+Two blocks show one figure of a database. Both compute it like a table's footer (count, sum, average, median, min, max…) over the rows of a view.
+
+| | Stat tile (`/stat`) | Value block (`/value`, from upstream) |
+|---|---|---|
+| Figure | A calculation over a view, optionally divided by a second calculation (a ratio) | A calculation over a view, or one row's property |
+| Display | Label, number format (as the property, number, percentage) | Label, icon, three sizes, a color, colors by threshold, a curve per period with the change since the previous one |
+| MCP | Created, read and patched through the dashboard widget tools | Not visible to the tools yet |
+
+They are different blocks with different settings, and existing pages keep working: nothing is converted. The two are a known duplication of upstream's design and the downstream one; converging on a single block is tracked in #218.
+
 ## Printing and saving as PDF
 
 Choose **Print / Save as PDF** in the page menu (**…** at the top right), or press **Ctrl+P** (⌘P). Only the page is
