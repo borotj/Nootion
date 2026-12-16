@@ -1,36 +1,65 @@
-# Weekly pull requests for dependency updates, grouped so that they stay few. They target develop, like any change.
+# Version updates are batched to keep review load low: one monthly pull request per ecosystem at most,
+# minor and patch updates grouped together. Major bumps are not opened automatically; they are handled by hand.
+# Security alerts and security updates are configured separately in the repository settings and are not affected
+# (security updates ignore the schedule, the grouping below and the major-version ignore rules).
 version: 2
 updates:
   - package-ecosystem: npm
     directory: /
     target-branch: develop
     schedule:
-      interval: weekly
-    open-pull-requests-limit: 5
+      interval: monthly
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "chore(deps)"
     groups:
-      minor-and-patch:
+      npm-minor-and-patch:
         update-types: [minor, patch]
     ignore:
-      # typescript-eslint does not support TypeScript 7 yet; @types/node follows the Node major of the runtime image.
-      - dependency-name: typescript
-        update-types: ["version-update:semver-major"]
-      - dependency-name: "@types/node"
+      # Majors are reviewed manually (for example typescript-eslint does not support TypeScript 7 yet,
+      # and @types/node follows the Node major of the runtime image).
+      - dependency-name: "*"
         update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     target-branch: develop
     schedule:
       interval: monthly
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: "chore(ci)"
+    groups:
+      actions-minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: docker
     directory: /docker
     target-branch: develop
     schedule:
       interval: monthly
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: "chore(docker)"
+    groups:
+      docker-minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+  # Desktop (Tauri) crates. Transitive crates such as GTK bindings only move with Tauri itself.
   - package-ecosystem: cargo
     directory: /apps/desktop/src-tauri
     target-branch: develop
     schedule:
       interval: monthly
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: "chore(deps)"
     groups:
       cargo-minor-and-patch:
         update-types: [minor, patch]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
