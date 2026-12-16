@@ -204,7 +204,10 @@ Features integrated from upstream (tracker issue #215). Delivered with the v6.0.
 
 - Chart title: upstream's `title` attribute is read when `chartTitle` is empty and cleared when the title is edited in the editor; tools only handle `chartTitle`.
 - Per-account choices (properties display by default, naming new pages): personal settings of the signed-in person, not an agent's to change.
-- Features from v5.0.0 without tools: public forms, mini-sites, page fonts, daily notes, block restore, PDF annotations, template gallery (each to be judged for relevance).
+- Public forms of databases, deliberately not exposed: they open an anonymous write path into a database, and the form's address is a secret. API tokens are refused on the form routes (`/api/databases/:id/form`), like the other public-link routes.
+- Mini-sites, deliberately not exposed: they publish content to anyone (domain, password, end date) and are an administrator's and owner's decision.
+- Block restore, deliberately not exposed: the same result comes from `read_page_version` with `replace_page_section` or `append_to_page`, and the native contract addresses blocks by internal paths an agent cannot read.
+- Not yet covered, decided to get a tool (tracker issue #215, section D): page fonts (an extension of `update_page`), daily notes, the template gallery, and reading PDF highlights. Creating PDF highlights is not planned: it needs page coordinates an agent cannot compute.
 
 ### Dashboard widgets
 

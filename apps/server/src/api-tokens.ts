@@ -144,6 +144,8 @@ export function tokenRefusal(scope: TokenScope, method: string, url: string): "n
   const m = method === "HEAD" ? "GET" : method;
   if (/^\/api\/databases\/[^/]+\/views\/[^/]+\/rows\/[^/]+\/preview\/?$/.test(path)) return "not_allowed";
   if (path === "/api/admin/bulk-receipts" || path.startsWith("/api/admin/bulk-receipts/")) return "not_allowed";
+  // The public form of a database is a public link: managing it (and reading its secret address) is for people.
+  if (/^\/api\/databases\/[^/]+\/form\/?$/.test(path)) return "not_allowed";
   if (/^\/api\/databases\/[^/]+\/bulk-operation-ids\/?$/.test(path) && m !== "POST") return "not_allowed";
   if (/^\/api\/databases\/[^/]+\/bulk-receipt-capacity\/?$/.test(path) && m !== "GET") return "not_allowed";
   if (!ALLOWED.some(([methods, re]) => methods.split(" ").includes(m) && re.test(path))) return "not_allowed";
