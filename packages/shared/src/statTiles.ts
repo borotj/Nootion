@@ -10,7 +10,6 @@ export const STAT_CALCS = CALC_FUNCTIONS.filter((fn) => fn !== "earliest" && fn 
 export type StatCalc = (typeof STAT_CALCS)[number];
 export const statFormats = ["auto", "number", "percent"] as const;
 export type StatFormat = (typeof statFormats)[number];
-export const STAT_LABEL_MAX = 200;
 
 /** One calculation: over a column, or with no column, the number of rows (`count_all`). */
 export interface StatMeasure {

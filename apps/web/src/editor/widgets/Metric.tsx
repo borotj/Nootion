@@ -39,7 +39,7 @@ import { IconPanel, remember } from "../../components/IconPicker";
 import { colorLabel, formatNumber, formatValue, numberFormatOf } from "../../database/format";
 import { isPublic, tool } from "../HomeWidgets";
 import { DatabaseFields, Field, OPTION_HEX, field, periodLabel, useSettings, useViewRows } from "./shared";
-import { MeasureFields } from "./Stat";
+import { MeasureFields } from "./MeasureFields";
 import { aggregateShown, shownCalc, type Shown } from "./statValue";
 
 type Mode = "aggregate" | "row";
