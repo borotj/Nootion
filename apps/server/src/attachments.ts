@@ -271,8 +271,8 @@ export async function appendToPage(app: FastifyInstance, pageId: string, userId:
 }
 
 /** The one append path: content, history entry and page update, shared by the content route and uploads. */
-export async function appendDocToPage(app: FastifyInstance, pageId: string, userId: string, content: ProseMirrorNode[]) {
-  await appendContent(app.collab, app.db, pageId, content);
+export async function appendDocToPage(app: FastifyInstance, pageId: string, userId: string, content: ProseMirrorNode[], opts: { beforeBlankLine?: boolean } = {}) {
+  await appendContent(app.collab, app.db, pageId, content, opts);
   recordAgentVersion(app.db, pageId, readContent(app.collab, app.db, pageId), userId);
   app.db.update(pages).set({ updatedAt: new Date(), updatedBy: userId }).where(eq(pages.id, pageId)).run();
 }
