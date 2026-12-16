@@ -231,9 +231,9 @@ export function useDatabaseActions(id: string, owner?: ViewOwner | null) {
 
   const updateView = useMutation({
     mutationKey: viewMutationKey(id),
-    mutationFn: ({ viewId, config, ...body }: { viewId: string; config?: ViewConfig; name?: string; type?: ViewType }) =>
+    mutationFn: ({ viewId, config, ...body }: { viewId: string; config?: ViewConfig; name?: string; type?: ViewType; markImportReviewed?: true }) =>
       api(`/databases/${id}/views/${viewId}`, { method: "PATCH", body: { ...body, ...(config !== undefined ? { configPatch: config } : {}) } }),
-    onMutate: async ({ viewId, ...changes }) => {
+    onMutate: async ({ viewId, markImportReviewed: _reviewed, ...changes }) => {
       await qc.cancelQueries({ queryKey: key, exact: true });
       patch(d => {
         const current = d.views.find(v => v.id === viewId);
