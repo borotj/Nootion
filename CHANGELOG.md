@@ -12,6 +12,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- "Mark as reviewed" on the warning of an imported view (this view was modified locally, or some settings could not be reproduced), and `markImportReviewed: true` on `update_database_view`, `update_linked_database_view` and the view update API: the warning stops once the settings are confirmed. No new tool; a refresh import still never overwrites a view that differs from what it recorded.
 - MCP tool `set_page_covers`: sets the page covers of up to 100 rows from an image already attached to the row or from a public image address, with the protections of `import_images_from_urls`, a per-item report and a replay key. Images in AVIF are now accepted when downloaded from an address (covers already accepted them).
 - MCP tool `upsert_database_rows`: creates or updates up to 100 rows matched on a unique constraint, reporting `created`, `updated`, `unchanged` (nothing written) or `rejected` per item; repeating a run is safe. The read half is `POST /api/databases/:id/rows/match`.
 - `aggregate_database` and the query API accept `measures` (sum, average, min, max, count of empty cells and the other column calculations, up to 5): each group gets its results and the answer a total over the distinct matching rows; without `groupBy` only the total is returned.
