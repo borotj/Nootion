@@ -318,13 +318,28 @@ export async function insertPageBlock(collab: Collab, db: Db, pageId: string, no
 /** Patch one physical native element, preserving its Yjs identity, children and all other attributes.
  * Resolve a ProseMirror path inside the same transaction. Text runs can represent multiple
  * ProseMirror children, so use their actual JSON lengths rather than assuming equal indices.
+ * A `node` instead of `attrs` replaces the element in place (another kind of block), and a null node removes it,
+ * in the same transaction; a root or native column left empty gets an empty paragraph, as the editor would keep.
  */
-export async function updatePageBlockAttributes(collab: Collab, db: Db, pageId: string, resolve: (doc: ProseMirrorNode) => { path: number[]; attrs: Record<string, unknown> } | null) {
+export async function updatePageBlockAttributes(collab: Collab, db: Db, pageId: string,
+  resolve: (doc: ProseMirrorNode) => { path: number[]; attrs: Record<string, unknown> } | { path: number[]; node: ProseMirrorNode | null } | null) {
   await editContent(collab, db, pageId, d => d.transact(() => {
     const target = resolve(yDocToProsemirrorJSON(d));
     if (!target) return;
     const element = physicalElement(d.getXmlFragment(CONTENT_FIELD), target.path);
     if (!element) throw new Error("Invalid physical block path.");
+    if ("node" in target) {
+      const parent = element.parent;
+      if (!(parent instanceof Y.XmlFragment) || (parent instanceof Y.XmlElement && parent.nodeName !== "column") ||
+          parent.toArray().some(item => !(item instanceof Y.XmlElement))) {
+        throw new HttpError(409, "conflict", "Only a block of the root or a native column can be replaced or removed; list again.");
+      }
+      const index = parent.toArray().indexOf(element);
+      parent.delete(index, 1);
+      if (target.node) fillY(parent, [target.node], index);
+      else if (parent.length === 0) fillY(parent, [{ type: "paragraph" }], 0);
+      return;
+    }
     for (const [key, value] of Object.entries(target.attrs)) {
       if (value === null || value === undefined) element.removeAttribute(key);
       else element.setAttribute(key, value as string);
