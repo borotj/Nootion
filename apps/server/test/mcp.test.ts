@@ -54,7 +54,7 @@ describe("MCP server", () => {
   it("gives read-only tokens the reading tools only", async () => {
     const client = await connect(await token([personal], true));
     const names = (await client.listTools()).tools.map((t) => t.name);
-    const readTools = ["search", "list_spaces", "list_pages", "read_page", "list_databases", "get_database", "get_database_schema", "query_database", "download_attachment", "list_database_views", "list_database_charts", "list_linked_database_views", "list_dashboard_widgets", "list_dashboard_layout", "list_page_versions", "read_page_version", "get_bulk_receipts", "aggregate_database", "list_database_automations", "create_database_export"];
+    const readTools = ["search", "list_spaces", "list_pages", "read_page", "list_databases", "get_database", "get_database_schema", "query_database", "download_attachment", "list_database_views", "list_database_charts", "list_linked_database_views", "list_dashboard_widgets", "list_dashboard_layout", "list_page_versions", "read_page_version", "get_bulk_receipts", "aggregate_database", "list_database_automations", "create_database_export", "list_daily_notes", "list_templates"];
     const writeTools = [
       "create_page",
       "capture_to_inbox",
@@ -99,6 +99,8 @@ describe("MCP server", () => {
       "create_upload_url",
       "delete_attachment",
       "import_images_from_urls",
+      "open_daily_note",
+      "use_template",
     ];
     expect(names.sort()).toEqual([...readTools].sort());
     const full = await connect(await token([personal], false));
@@ -310,7 +312,7 @@ describe("MCP server", () => {
       const client = await connect(await token([personal], readOnly));
       try {
         const { tools } = await client.listTools();
-        expect(tools).toHaveLength(readOnly ? 20 : 63);
+        expect(tools).toHaveLength(readOnly ? 22 : 67);
         for (const tool of tools) checkPatterns(tool.inputSchema, tool.name);
         for (const name of ["read_page", "query_database"]) {
           const schema = tools.find(t => t.name === name)!.inputSchema;
@@ -2292,5 +2294,63 @@ describe("OAuth", () => {
       payload: {},
     });
     expect(res.statusCode).toBe(403);
+  });
+
+  it("sets and reads a page font, refusing unknown ones", async () => {
+    const client = await connect(await token([personal], false));
+    const pageId = await boris.createPage(personal, "Fonts");
+    expect((await call(client, "read_page", { pageId })).text).not.toContain('"font"');
+    expect((await call(client, "update_page", { pageId, font: "serif" })).error).toBe(false);
+    expect((await call(client, "read_page", { pageId })).text).toContain('"font": "serif"');
+    // Other fields leave the font alone; null goes back to the server's default.
+    await call(client, "update_page", { pageId, title: "Fonts 2" });
+    expect((await call(client, "read_page", { pageId })).text).toContain('"font": "serif"');
+    await call(client, "update_page", { pageId, font: null });
+    expect((await call(client, "read_page", { pageId })).text).not.toContain('"font"');
+    const unknown = await call(client, "update_page", { pageId, font: "font-0123456789abcdef" });
+    expect(unknown.error).toBe(true);
+    expect(unknown.text).toContain("Available: sans, serif, mono");
+    // The same check holds on the native route.
+    expect((await boris.patch(`/api/pages/${pageId}`, { font: "font-0123456789abcdef" })).statusCode).toBe(400);
+  });
+
+  it("opens daily notes, lists them, and never makes the journal for a read-only token", async () => {
+    const reader = await connect(await token([personal], true));
+    const empty = (await call(reader, "list_daily_notes", { from: "2026-12-01", to: "2026-12-31" })).json();
+    expect(empty).toMatchObject({ journalPageId: null, days: [] });
+    const writer = await connect(await token([personal], false));
+    const opened = (await call(writer, "open_daily_note", { date: "2026-12-11" })).json();
+    expect(opened).toMatchObject({ date: "2026-12-11", created: true });
+    expect((await call(writer, "open_daily_note", { date: "2026-12-11" })).json()).toMatchObject({ pageId: opened.pageId, created: false });
+    expect((await call(writer, "append_to_page", { pageId: opened.pageId, markdown: "Met the team." })).error).toBe(false);
+    const listed = (await call(reader, "list_daily_notes", { from: "2026-12-01", to: "2026-12-31" })).json();
+    expect(listed.days).toEqual([expect.objectContaining({ date: "2026-12-11", pageId: opened.pageId })]);
+    expect((await call(reader, "read_page", { pageId: opened.pageId })).text).toContain("Met the team.");
+    expect((await call(writer, "open_daily_note", { date: "2026-02-31" })).error).toBe(true);
+    expect((await call(writer, "list_daily_notes", { from: "2026-12-31", to: "2026-12-01" })).error).toBe(true);
+    // A token that does not reach the personal space is refused.
+    const teamOnly = await connect(await token([team], false));
+    expect((await call(teamOnly, "open_daily_note", { date: "2026-12-12" })).error).toBe(true);
+  });
+
+  it("lists templates and starts pages from them, only filling empty pages", async () => {
+    const writer = await connect(await token([personal], false));
+    const listed = (await call(writer, "list_templates")).json();
+    expect(listed.templates.length).toBeGreaterThan(0);
+    const first = listed.templates[0].id as string;
+    const made = (await call(writer, "use_template", { templateId: first, workspaceId: personal })).json();
+    expect(made.pageId).toBeTruthy();
+    const empty = await boris.createPage(personal, "Blank");
+    expect((await call(writer, "use_template", { templateId: first, pageId: empty })).error).toBe(false);
+    // The page now has content: refused. Both or neither target: refused.
+    expect((await call(writer, "use_template", { templateId: first, pageId: empty })).error).toBe(true);
+    expect((await call(writer, "use_template", { templateId: first })).error).toBe(true);
+    expect((await call(writer, "use_template", { templateId: first, pageId: empty, workspaceId: personal })).error).toBe(true);
+    // Outside the token's spaces, and with a read-only token, nothing is made.
+    const teamOnly = await connect(await token([team], false));
+    expect((await call(teamOnly, "use_template", { templateId: first, workspaceId: personal })).error).toBe(true);
+    const reader = await connect(await token([personal], true));
+    expect((await reader.listTools()).tools.map((t) => t.name)).not.toContain("use_template");
+    expect((await call(reader, "list_templates")).error).toBe(false);
   });
 });

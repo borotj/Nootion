@@ -129,6 +129,12 @@ const ALLOWED: [methods: string, path: RegExp][] = [
   ["PUT DELETE", /^\/api\/automations\/[^/]+$/],
   ["POST", /^\/api\/automations\/[^/]+\/enabled$/],
   ["GET", /^\/api\/icons$/],
+  // Page fonts to choose from, daily notes (not their template setting) and the template gallery (not its publishing, files or administration).
+  ["GET", /^\/api\/fonts$/],
+  ["GET", /^\/api\/journal$/],
+  ["POST", /^\/api\/journal\/day$/],
+  ["GET", /^\/api\/gallery$/],
+  ["POST", /^\/api\/gallery\/use$/],
   // The inbox is in the personal space: its routes check that the token reaches it.
   ["GET POST", /^\/api\/inbox$/],
   ["POST", /^\/api\/pages\/[^/]+\/history\/[^/]+\/restore$/],
@@ -161,6 +167,8 @@ const ACTIONS: Record<string, AgentAction> = {
   "POST /api/pages/:id/move": "page.move",
   "POST /api/pages/:id/restore": "page.restore",
   "POST /api/pages/:id/apply-template": "page.template",
+  "POST /api/journal/day": "page.create",
+  "POST /api/gallery/use": "page.template",
   "POST /api/pages/:id/history/:versionId/restore": "page.restoreVersion",
   "PUT /api/pages/:id/content": "content.replace",
   "PUT /api/pages/:id/section": "content.replace",

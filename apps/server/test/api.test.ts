@@ -173,6 +173,10 @@ describe("personal API tokens", () => {
       ["DELETE", `/api/pages/${page}/permanent`],
       ["GET", "/api/pages/shared"],
       ["GET", "/api/reminders"],
+      ["PUT", "/api/journal/settings"],
+      ["POST", "/api/gallery/publish"],
+      ["POST", "/api/admin/fonts"],
+      ["GET", "/api/admin/gallery"],
     ]) {
       const res = await client.request(method!, url!, method === "GET" ? undefined : {});
       expect(res.statusCode, `${method} ${url}`).toBe(403);

@@ -7,11 +7,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- API tokens (and so agents) can no longer create, change, remove or read the public form of a database through `/api/databases/:id/form`: managing a public link is for people.
 - View filters and conditional formatting rules that name a select, status or multi-select option by its label (e.g. "Done") now match like the option's id: the label is stored as the id on write, and saved labels are read the same way.
 - Conditional formatting: the "Format" panel no longer blanks the page when it re-renders on a view without rules (an unstable empty array made it update itself endlessly).
 
 ### Added
 
+- MCP counterparts of the upstream v5.0.0 features: page fonts (`font` on `update_page`, returned by `read_page`), daily notes (`list_daily_notes`, `open_daily_note`) and the template gallery (`list_templates`, `use_template`). Public forms, mini-sites, block restore and PDF highlights are deliberately not exposed; the reasons are in docs/MCP.md.
 - Value block: ratio of two calculations and number format (auto, number, percentage) in aggregate mode, as on the Stat tile, with the same safeguards for the view (missing view, relation filter not evaluable, computed value not ready), a dash instead of 0 for an empty view, and the matching `ratio` and `format` fields on the `metric` widget mode. A test compares the Stat tile and the Value block on the same data.
 - MCP counterparts of the upstream v6.0.0 features: the Value block as a `metric` dashboard widget mode (aggregate or row, thresholds, curve, icon, size, color); chart `fn`, `period` and `cumulative` on the chart widget tools and `append_database_chart`; `update_page` `propertiesDisplay` (database rows) and property config `pageVisibility` for how row properties are listed. No new tool (63 tools, 20 read-only).
 - "Mark as reviewed" on the warning of an imported view (this view was modified locally, or some settings could not be reproduced), and `markImportReviewed: true` on `update_database_view`, `update_linked_database_view` and the view update API: the warning stops once the settings are confirmed. No new tool; a refresh import still never overwrites a view that differs from what it recorded.
