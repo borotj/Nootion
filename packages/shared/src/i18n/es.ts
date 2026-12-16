@@ -3029,8 +3029,6 @@ export const es: Catalogue = {
   "widget.chartOthersMax": "Grupos mostrados",
   "widget.chartOthersLabel": "Nombre de ese grupo",
   "widget.chartLeftOut": { one: "{count} fila sin valor dejada fuera", many: "{count} filas sin valor dejadas fuera", other: "{count} filas sin valor dejadas fuera" },
-  "widget.stat": "Indicador",
-  "widget.statChoose": "Mostrar un número de una vista de base de datos: un total, un recuento, una media…",
   "widget.statProperty": "Propiedad",
   "widget.statRows": "Filas",
   "widget.statCalc": "Cálculo",

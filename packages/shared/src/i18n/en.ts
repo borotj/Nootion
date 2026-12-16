@@ -3007,8 +3007,6 @@ export const en = {
   "widget.chartOthersMax": "Groups shown",
   "widget.chartOthersLabel": "Name of that group",
   "widget.chartLeftOut": { one: "{count} row without a value left out", other: "{count} rows without a value left out" },
-  "widget.stat": "Stat tile",
-  "widget.statChoose": "Show one number from a database view: a total, a count, an average…",
   "widget.statProperty": "Property",
   "widget.statRows": "Rows",
   "widget.statCalc": "Calculation",

@@ -22,7 +22,6 @@ const fields: Record<WidgetKind, string[]> = {
   databaseRows: ["databaseId", "viewId", "limit"],
   progressBar: ["databaseId", "viewId", "checkbox", "calculation", "label"],
   chart: ["databaseId", "viewId", "chartType", "groupBy", "measure", "hostRelation", "chartTitle", "sort", "valueLabels", "valueAxis", "fromZero", "textSize", "chartHeight", "color", "grid", "emptyValues", "others", "othersMaxGroups", "othersLabel", "fn", "period", "cumulative"],
-  stat: ["databaseId", "viewId", "calc", "propertyId", "ratio", "label", "format"],
   metric: ["databaseId", "viewId", "mode", "rowId", "property", "fn", "label", "icon", "size", "color", "rules", "dateProp", "period", "cumulative", "invertTrend", "ratio", "format"],
   calendarBlock: ["sources", "mode"],
   upcomingEvents: ["sources", "days"],
@@ -30,7 +29,7 @@ const fields: Record<WidgetKind, string[]> = {
 };
 const nativeKey = (key: string) => key === "chartType" ? "kind" : key;
 
-/** A stat tile's calculation must suit its property (computed ones are typed per row: every calculation is offered). */
+/** A Value block's calculation must suit its property (computed ones are typed per row: every calculation is offered). */
 function statMeasureError(props: DatabaseProperty[], measure: { calc: string; propertyId: string | null }, name: string): string | null {
   if (measure.propertyId === null) return measure.calc === "count_all" ? null : `${name}: only count_all works without a property.`;
   const prop = props.find(p => p.id === measure.propertyId);
@@ -51,21 +50,18 @@ function storedConfig(node: ProseMirrorNode): WidgetConfig {
   return parseBody(widgetConfig, { kind, ...data });
 }
 
-/** Settings that mean the same in another kind of the same family, and the renamed pairs between a stat tile and a value block. */
+/** Settings that mean the same in another kind of the same family. */
 const SHARED_FIELDS = ["databaseId", "viewId", "sources", "label", "ratio", "format", "period", "cumulative"];
 const KIND_NOT_LISTED = ["kind", "databaseId", "viewId", "sources"];
 
 /** What a kind change keeps, and the settings (with a value other than the old kind's default) it cannot keep. */
 function planKindChange(current: WidgetConfig, to: WidgetKind): { carried: Record<string, unknown>; carriedNames: string[]; dropped: string[] } {
-  if (to === "stat" && current.kind !== "stat") throw invalid("The stat tile is retired: an existing tile can become a metric (Value) widget, not the reverse.");
   if (multi(current.kind) !== multi(to)) throw invalid(`A ${current.kind} widget cannot become a ${to} widget: they read different sources.`);
   const old = current as Record<string, unknown>;
   const target = new Set(fields[to]);
   const carried: Record<string, unknown> = {};
   const used = new Set<string>();
   for (const key of SHARED_FIELDS) if (key in old && target.has(key)) { carried[key] = old[key]; used.add(key); }
-  const pair = (a: string, b: string) => { carried[b] = old[a]; used.add(a); };
-  if (current.kind === "stat" && to === "metric") { pair("calc", "fn"); pair("propertyId", "property"); }
   const defaults = widgetConfig.parse(multi(current.kind) ? { kind: current.kind, sources: (current as { sources: unknown }).sources } : { kind: current.kind, databaseId: "x" }) as Record<string, unknown>;
   const dropped = Object.keys(old).filter(k => !KIND_NOT_LISTED.includes(k) && !used.has(k) && !isDeepStrictEqual(old[k], defaults[k]));
   return { carried, carriedNames: [...used], dropped };
@@ -123,9 +119,6 @@ export const dashboardWidgetRoutes: FastifyPluginAsync = async (app) => {
       if (config.hostRelation !== null && !props.some(p => p.id === config.hostRelation && hostRelationProperty(p))) throw invalid("hostRelation must be a relation property of the charted database.");
       // Writes only: a block saved by the editor is never refused when read.
       if (write && config.cumulative && config.measure !== "count" && config.fn !== "sum") throw invalid("A running total applies to sums: use fn sum, or measure count.");
-    } else if (config.kind === "stat") {
-      const error = statMeasureError(props, config, "Stat calculation") ?? (config.ratio && statMeasureError(props, config.ratio, "Stat ratio"));
-      if (error) throw invalid(error);
     } else if (config.kind === "metric") {
       if (config.mode === "aggregate") {
         if (config.rowId !== null) throw invalid("rowId applies to the row mode only.");
@@ -204,7 +197,6 @@ export const dashboardWidgetRoutes: FastifyPluginAsync = async (app) => {
     const user = requireUser(req);
     const pageId = req.params.id;
     const input = parseBody(widgetCreate, req.body);
-    if (input.config.kind === "stat") throw invalid("The stat tile is retired: create a metric (Value) widget instead.");
     host(user.id, pageId, true);
     // Null is an explicit reset on patch, but legacy/create readback omits the optional mode.
     if (input.config.kind === "progressBar" && input.config.calculation === null) delete input.config.calculation;

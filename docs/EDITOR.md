@@ -428,13 +428,13 @@ their own.
 
 The REST API (`GET /api/search`) and the MCP server's search take the same filters: see [API.md](API.md).
 
-## Value block (replaces the Stat tile)
+## Value block
 
 The Value block (`/value`) shows one figure of a database, computed like a table's footer (count, sum, average, median, min, max…) over the rows of a view: a calculation, optionally divided by a second calculation (a ratio), in a chosen number format (as the property, number, percentage), or one row's property. It also offers a label, an icon, three sizes, a color, colors by threshold and a curve per period with the change since the previous one.
 
-It follows the retired Stat tile's rules for the figure: all the rows the view's filters keep (a row limit only changes what a table draws), a dash and not 0 when the view has no row or a ratio's divisor is 0, and an explicit message instead of a number when the view is missing, a relation filter cannot be evaluated offline, or a computed value is not ready. Thresholds and the curve read the number as shown (25 for 25 %). The Value block also offers the date calculations (earliest, latest, date range).
+The figure uses all the rows the view's filters keep (a row limit only changes what a table draws). It shows a dash, not 0, when the view has no row or a ratio's divisor is 0, and an explicit message instead of a number when the view is missing, a relation filter cannot be evaluated offline, or a computed value is not ready. Thresholds and the curve read the number as shown (25 for 25 %). The date calculations (earliest, latest, date range) are offered too.
 
-The Stat tile is no longer offered in the `/` menu and cannot be created through the MCP tools. Pages that still contain one keep rendering and can be edited; to convert a tile, change its kind to Value with `update_dashboard_widget` (see [MCP](MCP.md)). Nothing is converted automatically.
+The fork's former Stat tile is removed, so the editor follows upstream's single block for this. A page that still contains a Stat tile shows nothing in its place: recreate it as a Value block.
 
 ## Printing and saving as PDF
 

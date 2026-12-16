@@ -4,7 +4,7 @@ import type { FastifyInstance } from "fastify";
 import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { Client, inviteUser, makeApp, setupAdmin } from "./helpers.js";
-import { readContent, writeContent } from "../src/collab.js";
+import { writeContent } from "../src/collab.js";
 import { englishErrorsHeader } from "../src/i18n.js";
 import * as Y from "yjs";
 import { aggregateVisualGroups, visualProgress, type DatabaseData } from "@nootion/shared";
@@ -1255,19 +1255,10 @@ describe("MCP server", () => {
       kindChange: { from: "chart", to: "metric", dropped: expect.arrayContaining(["groupBy", "chartTitle"]) } });
     expect((await list()).blocks.map((b: { blockId: string }) => b.blockId)).toEqual([chart]);
 
-    // A tile keeps its calculation and divisor when it changes to a value block; it cannot change back.
-    // A stat tile can no longer be created, but pages that still hold one keep working: seed one as an older page would.
-    const tile = randomUUID();
-    const stored = readContent(app.collab, app.db, page.id);
-    await writeContent(app.collab, app.db, page.id, { ...stored, content: [...(stored.content ?? []), { type: "stat", attrs: { blockId: tile, databaseId: source.id, viewId: null, calc: "sum", propertyId: col("Amount"), ratio: null, label: "Total", format: "auto" } }] });
-    expect((await find(tile))?.config).toMatchObject({ kind: "stat", calc: "sum", propertyId: col("Amount"), label: "Total" });
-    const creation = await call(client, "create_dashboard_widget", { pageId: page.id, blockId: randomUUID(), expectedRevision: (await list()).revision, config: { kind: "stat", databaseId: source.id } });
-    expect(creation.error).toBe(true);
-    expect(creation.text).toContain("retired");
-    const asValue = await invoke("update_dashboard_widget", { pageId: page.id, blockId: tile, expectedRevision: (await list()).revision, config: { kind: "metric" } });
-    expect(asValue.config).toMatchObject({ kind: "metric", mode: "aggregate", fn: "sum", property: col("Amount"), label: "Total" });
-    expect(asValue.kindChange.dropped).toEqual([]);
-    expect((await change(tile, { kind: "stat" })).text).toContain("retired");
+    // The retired stat tile can neither be created nor reached by a kind change.
+    const tile = await make({ kind: "metric", databaseId: source.id, fn: "sum", property: col("Amount"), label: "Total" });
+    expect((await call(client, "create_dashboard_widget", { pageId: page.id, blockId: randomUUID(), expectedRevision: (await list()).revision, config: { kind: "stat", databaseId: source.id } })).error).toBe(true);
+    expect((await change(tile, { kind: "stat" })).error).toBe(true);
 
     // The other family keeps its sources and stays in place.
     const calendar = await make({ kind: "calendarBlock", sources: [{ databaseId: source.id, propertyId: null, color: "red" }] });
@@ -1280,7 +1271,6 @@ describe("MCP server", () => {
     }
     expect((await change(tile, { kind: "upcomingEvents" })).error).toBe(true);
     expect((await change(tile, { kind: "metric" }, { legacyPath: [0] })).error).toBe(true);
-    expect((await change(tile, { kind: "stat" })).error).toBe(true);
     expect((await call(client, "update_dashboard_widget", { pageId: page.id, blockId: tile, expectedRevision: "stale", config: { kind: "metric" } })).error).toBe(true);
 
     // Deletion: confirmed, current revision, one native widget, and the page comes back from its history.
@@ -1393,7 +1383,7 @@ describe("MCP server", () => {
     layout = await invoke("list_dashboard_widgets", { pageId: page.id });
     const patched = await invoke("update_dashboard_widget", { pageId: page.id, blockId: created.blockId, expectedRevision: layout.revision, config: { kind: "metric", cumulative: true, invertTrend: true, icon: "📈", color: "orange" } });
     expect(patched.config).toMatchObject({ cumulative: true, invertTrend: true, icon: "📈", color: "orange", label: "Synthetic total", rules: [{ op: "gte", value: "10", color: "green" }] });
-    // Ratio and format, as on the Stat tile.
+    // Ratio and format of an aggregate Value block.
     layout = await invoke("list_dashboard_widgets", { pageId: page.id });
     const ratioed = await invoke("update_dashboard_widget", { pageId: page.id, blockId: created.blockId, expectedRevision: layout.revision, config: { kind: "metric", property: col("Amount"), fn: "sum", ratio: { calc: "count_all", propertyId: null }, format: "number" } });
     expect(ratioed.config).toMatchObject({ ratio: { calc: "count_all", propertyId: null }, format: "number" });
@@ -2182,7 +2172,7 @@ describe("MCP server", () => {
     expect((await call(client, "list_database_charts", { pageId: page })).json()).toEqual([]);
   });
 
-  it("configures chart empty values, relation grouping, Others, existing stat tiles and group header calculations", async () => {
+  it("configures chart empty values, relation grouping, Others, value blocks and group header calculations", async () => {
     const client = await connect(await token([personal], false));
     const invoke = async (name: string, args: Record<string, unknown>) => {
       const result = await call(client, name, args);
@@ -2214,17 +2204,16 @@ describe("MCP server", () => {
     await refused("update_dashboard_widget", { pageId: page.id, blockId: chartId, expectedRevision: (await list()).revision, config: { kind: "chart", othersMaxGroups: 1 } });
     await refused("update_dashboard_widget", { pageId: page.id, blockId: chartId, expectedRevision: (await list()).revision, config: { kind: "chart", emptyValues: "zero" } });
 
-    // Stat tiles are retired: one stored by an older page still reads and patches, but none can be created.
-    const stat = { kind: "stat", databaseId: tasks.id, viewId: null, calc: "sum", propertyId: id(tasks, "Hours"), ratio: { calc: "count_all", propertyId: null }, label: "Hours per task", format: "number" };
-    const statId = randomUUID();
-    const stored = readContent(app.collab, app.db, page.id);
-    const { kind: _kind, ...statAttrs } = stat;
-    await writeContent(app.collab, app.db, page.id, { ...stored, content: [...(stored.content ?? []), { type: "stat", attrs: { blockId: statId, ...statAttrs } }] });
-    expect((await list()).blocks.find((b: { blockId: string }) => b.blockId === statId)).toMatchObject({ kind: "stat", config: stat });
-    expect(await invoke("update_dashboard_widget", { pageId: page.id, blockId: statId, expectedRevision: (await list()).revision, config: { kind: "stat", ratio: null, format: "auto" } }))
-      .toMatchObject({ config: { ...stat, ratio: null, format: "auto" } });
-    expect(await refused("create_dashboard_widget", { pageId: page.id, blockId: randomUUID(), expectedRevision: (await list()).revision, config: { kind: "stat", databaseId: tasks.id } })).toContain("retired");
-    expect((await list()).blocks.map((b: { kind: string }) => b.kind)).toEqual(["chart", "chart", "stat"]);
+    // A Value block takes a calculation over a view, optionally divided by another one.
+    const value = { kind: "metric", databaseId: tasks.id, viewId: null, mode: "aggregate", fn: "sum", property: id(tasks, "Hours"), ratio: { calc: "count_all", propertyId: null }, label: "Hours per task", format: "number" };
+    const valueId = randomUUID();
+    expect(await invoke("create_dashboard_widget", { pageId: page.id, blockId: valueId, expectedRevision: (await list()).revision, config: value })).toMatchObject({ kind: "metric", config: value });
+    expect(await invoke("update_dashboard_widget", { pageId: page.id, blockId: valueId, expectedRevision: (await list()).revision, config: { kind: "metric", ratio: null, format: "auto" } }))
+      .toMatchObject({ config: { ...value, ratio: null, format: "auto" } });
+    const revision = (await list()).revision;
+    expect(await refused("create_dashboard_widget", { pageId: page.id, blockId: randomUUID(), expectedRevision: revision, config: { kind: "metric", databaseId: tasks.id, fn: "sum" } })).toContain("count_all");
+    expect(await refused("create_dashboard_widget", { pageId: page.id, blockId: randomUUID(), expectedRevision: revision, config: { kind: "stat", databaseId: tasks.id } })).toBeTruthy();
+    expect((await list()).blocks.map((b: { kind: string }) => b.kind)).toEqual(["chart", "chart", "metric"]);
 
     // Group header calculations are a view setting, read back with the view.
     const view = await invoke("create_database_view", { databaseId: tasks.id, name: "By status", type: "table", config: { groupBy: id(tasks, "Status"), calculations: { [id(tasks, "Hours")]: "sum" }, groupHeaderCalcs: true } });

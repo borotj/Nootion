@@ -3028,8 +3028,6 @@ export const it: Catalogue = {
   "widget.chartOthersMax": "Gruppi mostrati",
   "widget.chartOthersLabel": "Nome di quel gruppo",
   "widget.chartLeftOut": { one: "{count} riga senza valore esclusa", many: "{count} righe senza valore escluse", other: "{count} righe senza valore escluse" },
-  "widget.stat": "Indicatore",
-  "widget.statChoose": "Mostrare un numero da una vista di database: un totale, un conteggio, una media…",
   "widget.statProperty": "Proprietà",
   "widget.statRows": "Righe",
   "widget.statCalc": "Calcolo",

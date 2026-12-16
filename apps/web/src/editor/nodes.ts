@@ -17,7 +17,6 @@ import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { DatabaseRowsView, FavoritesListView, RecentPagesView, UpcomingEventsView } from "./HomeWidgets";
 import { TasksListView } from "../tasks/TasksWidget";
 import { ChartView } from "./widgets/Chart";
-import { StatView } from "./widgets/Stat";
 import { MetricView } from "./widgets/Metric";
 import { ClockView, CountdownView, PomodoroView, ProgressView } from "./widgets/Time";
 import { CarouselView, HabitView, QuoteView, WeatherView } from "./widgets/Extra";
@@ -329,7 +328,6 @@ export type WidgetName =
   | "upcomingEvents"
   | "databaseRows"
   | "chart"
-  | "stat"
   | "metric"
   | "progressBar"
   | "countdown"
@@ -404,7 +402,6 @@ export const TasksList = widget("tasksList", TasksListView, { limit: 5 });
 export const UpcomingEvents = widget("upcomingEvents", UpcomingEventsView, { sources: [], days: 14 });
 export const DatabaseRows = widget("databaseRows", DatabaseRowsView, { databaseId: null, viewId: null, limit: 5 });
 export const Chart = widget("chart", ChartView, { databaseId: null, viewId: null, kind: "bar", groupBy: null, measure: "count", hostRelation: null, fn: "sum", period: "month", cumulative: false, title: "", ...chartDisplayDefaults });
-export const Stat = widget("stat", StatView, { databaseId: null, viewId: null, calc: "count_all", propertyId: null, ratio: null, label: "", format: "auto" });
 export const Metric = widget("metric", MetricView, {
   mode: "aggregate",
   databaseId: null,
@@ -449,7 +446,6 @@ export const WIDGETS = [
   UpcomingEvents,
   DatabaseRows,
   Chart,
-  Stat,
   Metric,
   ProgressBar,
   Countdown,

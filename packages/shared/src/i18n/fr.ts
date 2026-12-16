@@ -3031,8 +3031,6 @@ export const fr: Messages = {
   "widget.chartOthersMax": "Groupes affichés",
   "widget.chartOthersLabel": "Nom de ce groupe",
   "widget.chartLeftOut": { one: "{count} ligne sans valeur laissée de côté", other: "{count} lignes sans valeur laissées de côté" },
-  "widget.stat": "Tuile chiffrée",
-  "widget.statChoose": "Afficher un nombre tiré d'une vue de base : un total, un nombre, une moyenne…",
   "widget.statProperty": "Propriété",
   "widget.statRows": "Lignes",
   "widget.statCalc": "Calcul",

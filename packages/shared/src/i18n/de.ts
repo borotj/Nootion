@@ -3034,8 +3034,6 @@ export const de: Catalogue = {
   "widget.chartOthersMax": "Angezeigte Gruppen",
   "widget.chartOthersLabel": "Name dieser Gruppe",
   "widget.chartLeftOut": { one: "{count} Zeile ohne Wert ausgelassen", other: "{count} Zeilen ohne Wert ausgelassen" },
-  "widget.stat": "Kennzahl",
-  "widget.statChoose": "Eine Zahl aus einer Datenbankansicht zeigen: eine Summe, eine Anzahl, einen Durchschnitt…",
   "widget.statProperty": "Eigenschaft",
   "widget.statRows": "Zeilen",
   "widget.statCalc": "Berechnung",

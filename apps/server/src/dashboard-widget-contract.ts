@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CHART_TITLE_MAX, OPTION_COLORS, chartDisplayDefaults, CHART_TEXT_MAX, CHART_TEXT_MIN, CHART_OTHERS_LABEL_MAX, CHART_OTHERS_MAX, CHART_OTHERS_MIN, chartColors, chartEmptyValues, chartFunctions, METRIC_PERIODS, METRIC_OPERATORS, CALC_FUNCTIONS, chartHeights, chartSorts, chartValueLabels, statFormats, STAT_CALCS, STAT_LABEL_MAX } from "@nootion/shared";
+import { CHART_TITLE_MAX, OPTION_COLORS, chartDisplayDefaults, CHART_TEXT_MAX, CHART_TEXT_MIN, CHART_OTHERS_LABEL_MAX, CHART_OTHERS_MAX, CHART_OTHERS_MIN, chartColors, chartEmptyValues, chartFunctions, METRIC_PERIODS, METRIC_OPERATORS, CALC_FUNCTIONS, chartHeights, chartSorts, chartValueLabels, statFormats, STAT_CALCS } from "@nootion/shared";
 import { placement } from "./linked-view-contract.js";
 
 const key = z.string().min(1).max(64);
@@ -81,9 +81,6 @@ const hostRelation = nullableKey.describe("Relation property of the charted data
 const statCalc = z.enum(STAT_CALCS).describe("Calculation over the view's filtered rows, as in a table's column calculations: count_all (rows; the only one without a property), sum, average, median, min, max, range, count_values, count_unique, count_empty, count_not_empty, percent_empty, percent_not_empty, checked, unchecked, percent_checked, percent_unchecked.");
 const statProperty = nullableKey.describe("Property the calculation reads; null with count_all to count rows.");
 const statMeasure = z.object({ calc: statCalc, propertyId: statProperty }).strict();
-const statRatio = statMeasure.nullable().describe("Optional divisor over the same rows: the tile shows calculation / divisor (a dash when the divisor is 0). Null for none.");
-const statFormat = z.enum(statFormats).describe("auto (the property's own format: currency, percent, decimals), number, or percent (a ratio of 0.25 shows 25 %).");
-const statLabel = z.string().max(STAT_LABEL_MAX).describe("Tile title; empty shows the database name.");
 
 const metricMode = z.enum(["aggregate", "row"]).describe("aggregate: one calculation over the rows of the view; row: one property of one row.");
 const metricProperty = nullableKey.describe("aggregate: property the calculation reads (null with count_all to count rows). row: the property shown (required).");
@@ -101,7 +98,7 @@ const metricRatio = statMeasure.nullable().describe("aggregate only: optional di
 const metricFormat = z.enum(statFormats).describe("aggregate only: auto (the property's own format, default), number, or percent (a ratio of 0.25 shows 25 %).");
 const metricInvert = z.boolean().describe("A fall is good news: the trend shows green when it goes down (default false).");
 
-export const widgetKinds = ["databaseRows", "progressBar", "chart", "stat", "metric", "calendarBlock", "upcomingEvents", "quoteOfDay"] as const;
+export const widgetKinds = ["databaseRows", "progressBar", "chart", "metric", "calendarBlock", "upcomingEvents", "quoteOfDay"] as const;
 export type WidgetKind = (typeof widgetKinds)[number];
 
 // Defaults are native editor defaults, never used for a supplied invalid value.
@@ -109,7 +106,6 @@ export const widgetConfig = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("databaseRows"), ...database, viewId: nullableKey.default(null), limit: limit.default(5) }).strict(),
   z.object({ kind: z.literal("progressBar"), ...database, viewId: nullableKey.default(null), checkbox: nullableKey.default(null), calculation, label: label.default("") }).strict(),
   z.object({ kind: z.literal("chart"), ...database, viewId: nullableKey.default(null), chartType: chartType.default("bar"), groupBy: nullableKey.default(null), measure: measure.default("count"), hostRelation: hostRelation.default(null), ...chartDisplayConfig }).strict(),
-  z.object({ kind: z.literal("stat"), ...database, viewId: nullableKey.default(null), calc: statCalc.default("count_all"), propertyId: statProperty.default(null), ratio: statRatio.default(null), label: statLabel.default(""), format: statFormat.default("auto") }).strict(),
   z.object({ kind: z.literal("metric"), ...database, viewId: nullableKey.default(null), mode: metricMode.default("aggregate"), rowId: nullableKey.default(null), property: metricProperty.default(null), fn: metricFn.default("count_all"), label: metricLabel.default(""), icon: metricIcon.default(null), size: metricSize.default("m"), color: metricColor.default("blue"), rules: metricRules.default([]), dateProp: metricDateProp.default(null), period: metricPeriod.default("month"), cumulative: metricCumulative.default(false), invertTrend: metricInvert.default(false), ratio: metricRatio.default(null), format: metricFormat.default("auto") }).strict(),
   z.object({ kind: z.literal("calendarBlock"), sources, mode: mode.default("month") }).strict(),
   z.object({ kind: z.literal("upcomingEvents"), sources, days: days.default(14) }).strict(),
@@ -123,7 +119,6 @@ const widgetPatch = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("databaseRows"), ...dbPatch, limit: limit.optional() }).strict(),
   z.object({ kind: z.literal("progressBar"), ...dbPatch, checkbox: nullableKey.optional(), calculation, label: label.optional() }).strict(),
   z.object({ kind: z.literal("chart"), ...dbPatch, chartType: chartType.optional(), groupBy: nullableKey.optional(), measure: measure.optional(), hostRelation: hostRelation.optional(), ...chartDisplayPatch }).strict(),
-  z.object({ kind: z.literal("stat"), ...dbPatch, calc: statCalc.optional(), propertyId: statProperty.optional(), ratio: statRatio.optional(), label: statLabel.optional(), format: statFormat.optional() }).strict(),
   z.object({ kind: z.literal("metric"), ...dbPatch, mode: metricMode.optional(), rowId: nullableKey.optional(), property: metricProperty.optional(), fn: metricFn.optional(), label: metricLabel.optional(), icon: metricIcon.optional(), size: metricSize.optional(), color: metricColor.optional(), rules: metricRules.optional(), dateProp: metricDateProp.optional(), period: metricPeriod.optional(), cumulative: metricCumulative.optional(), invertTrend: metricInvert.optional(), ratio: metricRatio.optional(), format: metricFormat.optional() }).strict(),
   z.object({ kind: z.literal("calendarBlock"), sources: sources.optional(), mode: mode.optional() }).strict(),
   z.object({ kind: z.literal("upcomingEvents"), sources: sources.optional(), days: days.optional() }).strict(),
