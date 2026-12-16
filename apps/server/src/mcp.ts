@@ -391,7 +391,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     async ({ pageId, includeFileProperties: files, includeRowRevision: revision }) => {
       const pid = encodeURIComponent(pageId);
       const { page } = await call<{
-        page: { id: string; kind: string; title: string; parentId: string | null; breadcrumb: { title: string }[]; updatedAt: string; template: boolean; icon?: string | null; cover?: string | null; coverPosition?: number };
+        page: { id: string; kind: string; title: string; parentId: string | null; breadcrumb: { title: string }[]; updatedAt: string; template: boolean; icon?: string | null; cover?: string | null; coverPosition?: number; propertiesDisplay?: string | null };
       }>("GET", `/pages/${pid}`);
       if (page.kind === "database") return text(`"${page.title}" is a database: use get_database and query_database with id ${page.id}.`);
       const content = await call<{ markdown: string; content: ProseMirrorNode }>("GET", `/pages/${pid}/content`);
@@ -404,6 +404,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
         updatedAt: page.updatedAt,
         contentRevision: contentRevision(content.content),
         ...(page.kind === "row" && page.icon ? { icon: page.icon } : {}),
+        ...(page.kind === "row" ? { propertiesDisplay: page.propertiesDisplay ?? null } : {}),
         ...(page.cover ? { cover: page.cover, coverPosition: page.coverPosition } : {}),
         ...(pageFiles.length ? { attachments: pageFiles } : {}),
       };
@@ -854,6 +855,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
       if (attrs.groupBy && !database.properties.some(p => p.id === attrs.groupBy && visualGroupProperty(p))) throw new ApiError("Unsupported chart grouping property.");
       if (attrs.measure !== "count" && !database.properties.some(p => p.id === attrs.measure && visualNumericProperty(p))) throw new ApiError("Chart measure must be count or a numeric property.");
       if (attrs.hostRelation && !database.properties.some(p => p.id === attrs.hostRelation && hostRelationProperty(p))) throw new ApiError("hostRelation must be a relation property of the charted database.");
+      if (attrs.cumulative && attrs.measure !== "count" && attrs.fn !== "sum") throw new ApiError("A running total applies to sums: use fn sum, or measure count.");
       const blockId = randomUUID();
       await call("POST", "/pages/" + encodeURIComponent(pageId) + "/content", { content: { type: "doc", content: [{ type: "chart", attrs: { ...attrs, blockId } }] } });
       return json({ pageId, blockId, ...attrs });

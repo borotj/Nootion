@@ -6,47 +6,27 @@ import {
   calcLabel,
   columnCalcInput,
   isComputedVisualProperty,
-  numberFormat,
   statFormats,
   statTileValue,
   STAT_CALCS,
   STAT_LABEL_MAX,
   t,
-  type CalcResult,
   type DatabaseData,
-  type DatabaseProperty,
   type StatCalc,
   type StatFormat,
   type StatMeasure,
-  type StatTileValue,
 } from "@nootion/shared";
-import { formatCalc, numberFormatOf } from "../../database/format";
 import { Widget, empty, isPublic } from "../HomeWidgets";
 import { DatabaseFields, Field, field, useSettings, useViewRows } from "./shared";
+import { statText } from "./statValue";
+
+export { statText };
 
 const box = "rounded-xl border border-neutral-200 px-4 py-3 dark:border-neutral-800";
 
 const isMeasure = (v: unknown): v is StatMeasure =>
   !!v && typeof v === "object" && (STAT_CALCS as readonly string[]).includes((v as StatMeasure).calc) &&
   ((v as StatMeasure).propertyId === null || typeof (v as StatMeasure).propertyId === "string");
-
-/** Property whose number format a calculation's result takes (a rollup's target for rollups). */
-function formatProp(data: DatabaseData, propertyId: string | null): DatabaseProperty | null {
-  const prop = propertyId === null ? undefined : data.properties.find((p) => p.id === propertyId);
-  const target = prop?.type === "rollup" ? (data.rollupTargets[prop.id] ?? null) : prop;
-  return target ? numberFormatOf(target) : null;
-}
-
-/** The tile's text: the calculation in its column's format, or as a number or a percentage when chosen. */
-export function statText(value: StatTileValue, format: StatFormat, data: DatabaseData, propertyId: string | null): string {
-  if (value.kind === "empty" || value.kind === "unavailable") return "—";
-  const n = value.kind === "ratio" ? value.value : value.result.kind === "percent" ? value.result.value / 100 : value.result.value;
-  if (format === "percent" || (format === "auto" && value.kind === "value" && value.result.kind === "percent")) {
-    return numberFormat({ style: "percent", maximumFractionDigits: 1 }).format(n);
-  }
-  if (format === "number" || value.kind === "ratio") return numberFormat({ maximumFractionDigits: 2 }).format(n);
-  return formatCalc(value.result as CalcResult, formatProp(data, propertyId));
-}
 
 /** Calculations a column offers to a tile (none of the date ones). */
 function calcsFor(data: DatabaseData, propertyId: string | null): StatCalc[] {
@@ -57,7 +37,7 @@ function calcsFor(data: DatabaseData, propertyId: string | null): StatCalc[] {
   return STAT_CALCS.filter((fn) => offered.includes(fn));
 }
 
-function MeasureFields({ data, measure, onChange }: { data: DatabaseData; measure: StatMeasure; onChange: (m: StatMeasure) => void }) {
+export function MeasureFields({ data, measure, onChange }: { data: DatabaseData; measure: StatMeasure; onChange: (m: StatMeasure) => void }) {
   const calcs = calcsFor(data, measure.propertyId);
   return (
     <div className="flex gap-2">
