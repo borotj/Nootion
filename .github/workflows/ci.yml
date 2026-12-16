@@ -173,7 +173,7 @@ jobs:
           pnpm audit --prod --json --audit-level low > audit-evidence/pnpm-audit.json || code=$?
           printf '%s\n' "$code" > audit-evidence/exit-code.txt
           node scripts/downstream/native-security.mjs audit audit-evidence/pnpm-audit.json "$code" "$MODE" audit-evidence/kev.json "$POLICY" > audit-evidence/disposition.json
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: audit-${{ github.run_attempt }}
@@ -422,7 +422,7 @@ jobs:
           set -eu
           jq -e '.status == "approved" and (.blockers | length == 0) and (.native_policy.scope == "restricted-test-candidate-only")' docs/downstream/security-review.json >/dev/null
           node scripts/downstream/native-delivery.mjs monitor "$GITHUB_SHA"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: image-security-${{ github.run_attempt }}
@@ -599,13 +599,13 @@ jobs:
           if [ -z "$expected" ]; then expected="$PUSH_DIGEST"; fi
           [[ "$expected" =~ ^sha256:[a-f0-9]{64}$ ]]
           test "$(jq -er .digest security-evidence/registry.json)" = "$expected"
-      - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         if: needs.delivery-plan.outputs.mode == 'build'
         with:
           subject-name: ghcr.io/borotj/nootion
           subject-digest: ${{ steps.published.outputs.digest }}
           push-to-registry: true
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: image-security-${{ github.run_attempt }}
@@ -634,11 +634,11 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 26
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: image-security-${{ github.run_attempt }}
           path: security-evidence
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: audit-${{ github.run_attempt }}
           path: audit-evidence
