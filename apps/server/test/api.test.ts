@@ -173,11 +173,28 @@ describe("personal API tokens", () => {
       ["DELETE", `/api/pages/${page}/permanent`],
       ["GET", "/api/pages/shared"],
       ["GET", "/api/reminders"],
+      ["PUT", "/api/journal/settings"],
+      ["POST", "/api/gallery/publish"],
+      ["POST", "/api/admin/fonts"],
+      ["GET", "/api/admin/gallery"],
     ]) {
       const res = await client.request(method!, url!, method === "GET" ? undefined : {});
       expect(res.statusCode, `${method} ${url}`).toBe(403);
       expect(res.json().error).toBe("token_not_allowed");
     }
+  });
+
+  it("cannot manage the public form of a database", async () => {
+    const { client } = await makeToken([personal], false);
+    const db = (await boris.post("/api/databases", { workspaceId: personal, parentId: null, title: "Sign-ups" })).json().database.id as string;
+    for (const method of ["GET", "PUT", "DELETE"]) {
+      const res = await client.request(method, `/api/databases/${db}/form`, method === "GET" ? undefined : {});
+      expect(res.statusCode, `${method} form`).toBe(403);
+      expect(res.json().error).toBe("token_not_allowed");
+    }
+    // Nothing was created, and the owner's own session is unaffected.
+    expect((await boris.get(`/api/databases/${db}/form`)).json().form).toBeNull();
+    expect((await boris.put(`/api/databases/${db}/form`, {})).statusCode).toBe(200);
   });
 
   it("stay within their spaces", async () => {

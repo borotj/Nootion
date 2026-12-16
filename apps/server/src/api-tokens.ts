@@ -130,6 +130,12 @@ const ALLOWED: [methods: string, path: RegExp][] = [
   ["PUT DELETE", /^\/api\/automations\/[^/]+$/],
   ["POST", /^\/api\/automations\/[^/]+\/enabled$/],
   ["GET", /^\/api\/icons$/],
+  // Page fonts to choose from, daily notes (not their template setting) and the template gallery (not its publishing, files or administration).
+  ["GET", /^\/api\/fonts$/],
+  ["GET", /^\/api\/journal$/],
+  ["POST", /^\/api\/journal\/day$/],
+  ["GET", /^\/api\/gallery$/],
+  ["POST", /^\/api\/gallery\/use$/],
   // The inbox is in the personal space: its routes check that the token reaches it.
   ["GET POST", /^\/api\/inbox$/],
   ["POST", /^\/api\/pages\/[^/]+\/history\/[^/]+\/restore$/],
@@ -145,6 +151,8 @@ export function tokenRefusal(scope: TokenScope, method: string, url: string): "n
   const m = method === "HEAD" ? "GET" : method;
   if (/^\/api\/databases\/[^/]+\/views\/[^/]+\/rows\/[^/]+\/preview\/?$/.test(path)) return "not_allowed";
   if (path === "/api/admin/bulk-receipts" || path.startsWith("/api/admin/bulk-receipts/")) return "not_allowed";
+  // The public form of a database is a public link: managing it (and reading its secret address) is for people.
+  if (/^\/api\/databases\/[^/]+\/form\/?$/.test(path)) return "not_allowed";
   if (/^\/api\/databases\/[^/]+\/bulk-operation-ids\/?$/.test(path) && m !== "POST") return "not_allowed";
   if (/^\/api\/databases\/[^/]+\/bulk-receipt-capacity\/?$/.test(path) && m !== "GET") return "not_allowed";
   if (!ALLOWED.some(([methods, re]) => methods.split(" ").includes(m) && re.test(path))) return "not_allowed";
@@ -160,6 +168,8 @@ const ACTIONS: Record<string, AgentAction> = {
   "POST /api/pages/:id/move": "page.move",
   "POST /api/pages/:id/restore": "page.restore",
   "POST /api/pages/:id/apply-template": "page.template",
+  "POST /api/journal/day": "page.create",
+  "POST /api/gallery/use": "page.template",
   "POST /api/pages/:id/history/:versionId/restore": "page.restoreVersion",
   "PUT /api/pages/:id/content": "content.replace",
   "PUT /api/pages/:id/section": "content.replace",

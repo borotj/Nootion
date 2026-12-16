@@ -52,7 +52,7 @@ Agents that only know OAuth connect as Claude does above.
 | --- | --- |
 | `search` | Searches titles, content, values of database rows and attached files (PDFs, scans); filters: space, kind, database, author, edited since. |
 | `list_spaces`, `list_pages` | The spaces it can reach, and the tree of pages and databases of one. |
-| `read_page` | A page as Markdown, with its place in the tree; for a database row, its cell values and its `icon` (when it has one) too. |
+| `read_page` | A page as Markdown, with its place in the tree and its `font` (when it chose one); for a database row, its cell values and its `icon` (when it has one) too. |
 | `list_databases`, `get_database` | Databases and a database's columns, select options and views. Use list_databases for fresh bulk contract discovery. |
 | `issue_bulk_operation_ids` | Issue bounded, nonrenewable V2 operation identities for newly intended bulk writes. |
 | `get_bulk_receipts` | Read-only status of your own bulk operations by identity, without reserving them. |
@@ -81,8 +81,10 @@ Agents that only know OAuth connect as Claude does above.
 | `capture_to_inbox` | Drops a quick note in your inbox, to file later. |
 | `append_to_page`, `replace_page_content` | Adds to a page, or rewrites it (the previous content stays in its history). |
 | `replace_page_section` | Rewrites the blocks under one top-level heading, keeping every other block. |
+| `list_daily_notes`, `open_daily_note` | Lists the daily notes between two days (read-only), or opens the note of a day, made if it does not exist yet. |
+| `list_templates`, `use_template` | Lists the templates a page can start from (read-only), or starts a page from one. |
 | `list_page_versions`, `read_page_version`, `restore_page_version` | Lists, reads and restores versions from a page's history. |
-| `update_page`, `move_page`, `trash_page` | Changes the title, icon or cover, and for a database row how its properties are listed (`propertiesDisplay`: `shown`, `collapsed`, `hidden`, null for the reader's own choice; `read_page` of a row returns it); moves; or moves to the trash (from which you can restore it). |
+| `update_page`, `move_page`, `trash_page` | Changes the title, icon, cover or font (`font`: `sans`, `serif`, `mono`, an id of a font that administrators added, or null for the server's default), and for a database row how its properties are listed (`propertiesDisplay`: `shown`, `collapsed`, `hidden`, null for the reader's own choice; `read_page` of a row returns it); moves; or moves to the trash (from which you can restore it). |
 | `create_database` | A new database with the columns asked for. |
 | `create_database_property`, `update_database_property` | Creates typed properties, including two-way relations, rollups and formulas; renames or updates safe settings and select options; `config.pageVisibility` (`always`, `hideEmpty`, `hide`) sets where a property shows when a row is opened as a page. |
 | `delete_database_property` | Deletes a property no formula or rollup depends on; erasing values needs explicit confirmation. |
@@ -199,13 +201,24 @@ Discovery returns physical nested accessible linked blocks, revision, root count
 
 Reuse exact creation key/settings on retry; matching state is returned without duplication or overwriting. If an initial view exists without its block, list/reconcile first, then use the same key/settings with recoverPending:true and fresh guarded placement. Conflicting/orphan-marked state refuses. No general transaction or indefinite idempotency. Host editor plus source viewer for insertion; local tab editing follows host editor/source reader or source editor/host reader, with host lock enforced. Read-only discovery only; no deletion, arbitrary block writes or relocation (a block is removed with `delete_page_block`, see [dashboard widgets](#dashboard-widgets)). See [placement](#dashboard-layout).
 
+### Daily notes, templates and fonts
+
+`open_daily_note` takes the day as the caller sees it (`YYYY-MM-DD`; the server does not guess a time zone) and returns the page of that day under "Journal" in the personal space, made if needed (the journal too, on first use), from the person's daily-note template if they chose one; a second call returns the same page with `created: false`. Write to it with `append_to_page`. The template choice is a personal setting that tools do not change. `list_daily_notes` takes two days (at most 366 days apart) and creates nothing: a read-only token on an account with no journal yet gets an empty list. A token that does not reach the personal space, and guests, are refused.
+
+`list_templates` returns the ready-made templates, those administrators shared with the server, and template pages of the spaces the token reaches (`galleryEnabled` says whether the gallery is on; template pages of spaces are listed either way). `use_template` makes a new page at the top of a space (`workspaceId`), or fills an existing page (`pageId`) that is empty, unlocked and not a template; a page with content is refused, so nothing is overwritten. Sharing a page as a server template, template files (import and export) and the gallery's administration are not available to tokens.
+
+`update_page` `font` takes `sans`, `serif`, `mono`, `null` (the server's default) or the id of a font added in the administration; an unknown id is refused with the list of the available ones. Changing a font is allowed on a locked page, as in the app. Fonts themselves (adding, removing, the default) stay administrative.
+
 ### Upstream features without a tool
 
-Features integrated from upstream (tracker issue #215). Delivered with the v6.0.0 alignment: the Value block (`metric` widget mode), the chart function, date period and running total (chart tools and `append_database_chart`), and how row properties are listed (`update_page` `propertiesDisplay`, property config `pageVisibility`). Still without a tool:
+Features integrated from upstream (tracker issue #215). Delivered with the v6.0.0 alignment: the Value block (`metric` widget mode), the chart function, date period and running total (chart tools and `append_database_chart`), and how row properties are listed (`update_page` `propertiesDisplay`, property config `pageVisibility`). Delivered for v5.0.0: page fonts, daily notes and the template gallery (see above). Still without a tool:
 
 - Chart title: upstream's `title` attribute is read when `chartTitle` is empty and cleared when the title is edited in the editor; tools only handle `chartTitle`.
-- Per-account choices (properties display by default, naming new pages): personal settings of the signed-in person, not an agent's to change.
-- Features from v5.0.0 without tools: public forms, mini-sites, page fonts, daily notes, block restore, PDF annotations, template gallery (each to be judged for relevance).
+- Per-account choices (properties display by default, naming new pages, the daily-note template): personal settings of the signed-in person, not an agent's to change.
+- Public forms of databases, deliberately not exposed: they open an anonymous write path into a database, and the form's address is a secret. API tokens are refused on the form routes (`/api/databases/:id/form`), like the other public-link routes.
+- Mini-sites, deliberately not exposed: they publish content to anyone (domain, password, end date) and are an administrator's and owner's decision.
+- Block restore, deliberately not exposed: the same result comes from `read_page_version` with `replace_page_section` or `append_to_page`, and the native contract addresses blocks by internal paths an agent cannot read.
+- PDF annotations (highlights), not exposed: reading them was judged of no use, and creating them needs page coordinates an agent cannot compute.
 
 ### Dashboard widgets
 

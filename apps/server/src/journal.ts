@@ -14,10 +14,16 @@ import { toSummary } from "./pages.js";
  * the server doesn't know their time zone, and "today" is the day they see.
  */
 
+/** Id of the user's journal if it exists and they can reach it; nothing is made. */
+export function findJournal(db: Db, userId: string): string | null {
+  const user = db.select({ journalPageId: users.journalPageId }).from(users).where(eq(users.id, userId)).get();
+  return user?.journalPageId && getPageRole(db, userId, user.journalPageId) ? user.journalPageId : null;
+}
+
 /** Id of the user's journal, created (or created again, if it was deleted) in their personal workspace. */
 export function ensureJournal(db: Db, userId: string): string {
-  const user = db.select({ journalPageId: users.journalPageId }).from(users).where(eq(users.id, userId)).get();
-  if (user?.journalPageId && getPageRole(db, userId, user.journalPageId)) return user.journalPageId;
+  const existing = findJournal(db, userId);
+  if (existing) return existing;
   const personal = db
     .select({ id: workspaces.id })
     .from(workspaces)
