@@ -440,7 +440,7 @@ Two blocks show one figure of a database. Both compute it like a table's footer 
 
 The Value block follows the Stat tile's rules for the figure, so the two show the same text for the same settings (a test compares them): all the rows the view's filters keep (a row limit only changes what a table draws), a dash and not 0 when the view has no row or a ratio's divisor is 0, and an explicit message instead of a number when the view is missing, a relation filter cannot be evaluated offline, or a computed value is not ready. Thresholds and the curve read the number as shown (25 for 25 %). The Value block also offers the date calculations (earliest, latest, date range), which the Stat tile does not.
 
-They are different blocks with different settings, and existing pages keep working: nothing is converted. The two are a known duplication of upstream's design and the downstream one; converging on the Value block, then retiring the Stat tile, is tracked in #218.
+They are different blocks with different settings, and existing pages keep working. The overlap comes from upstream's design and the downstream one; the Value block's parity with the Stat tile is tracked in #227.
 
 ## Printing and saving as PDF
 
