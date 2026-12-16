@@ -9,8 +9,8 @@ import { readContent, insertPageBlock, updatePageBlockAttributes, type ProseMirr
 import { requirePageRole } from "../permissions.js";
 import { assertUnlocked } from "../locks.js";
 import { HttpError, notFound, parseBody, requireUser } from "../http.js";
-import { recordAgentVersion } from "../history.js";
-import { widgetConfig, widgetCreate, widgetUpdate, type WidgetConfig, type WidgetKind } from "../dashboard-widget-contract.js";
+import { recordAgentVersion, recordSnapshot } from "../history.js";
+import { widgetConfig, widgetCreate, widgetDelete, widgetUpdate, type WidgetConfig, type WidgetKind } from "../dashboard-widget-contract.js";
 import { pageBlocks, placementTarget, checkNestedRetry, contentRevision, conflict, invalid, type BlockAddress } from "../dashboard-blocks.js";
 
 import { multi, sourceRecords, widgetKind, sourceIds, checkIdentity, nativeId } from "../dashboard-widget-address.js";
@@ -49,6 +49,26 @@ function storedConfig(node: ProseMirrorNode): WidgetConfig {
   }
   if (kind === "progressBar" && data.calculation == null) delete data.calculation;
   return parseBody(widgetConfig, { kind, ...data });
+}
+
+/** Settings that mean the same in another kind of the same family, and the renamed pairs between a stat tile and a value block. */
+const SHARED_FIELDS = ["databaseId", "viewId", "sources", "label", "ratio", "format", "period", "cumulative"];
+const KIND_NOT_LISTED = ["kind", "databaseId", "viewId", "sources"];
+
+/** What a kind change keeps, and the settings (with a value other than the old kind's default) it cannot keep. */
+function planKindChange(current: WidgetConfig, to: WidgetKind): { carried: Record<string, unknown>; carriedNames: string[]; dropped: string[] } {
+  if (multi(current.kind) !== multi(to)) throw invalid(`A ${current.kind} widget cannot become a ${to} widget: they read different sources.`);
+  const old = current as Record<string, unknown>;
+  const target = new Set(fields[to]);
+  const carried: Record<string, unknown> = {};
+  const used = new Set<string>();
+  for (const key of SHARED_FIELDS) if (key in old && target.has(key)) { carried[key] = old[key]; used.add(key); }
+  const pair = (a: string, b: string) => { carried[b] = old[a]; used.add(a); };
+  if (current.kind === "stat" && to === "metric") { pair("calc", "fn"); pair("propertyId", "property"); }
+  if (current.kind === "metric" && to === "stat" && current.mode === "aggregate" && (STAT_CALCS as readonly string[]).includes(current.fn)) { pair("fn", "calc"); pair("property", "propertyId"); }
+  const defaults = widgetConfig.parse(multi(current.kind) ? { kind: current.kind, sources: (current as { sources: unknown }).sources } : { kind: current.kind, databaseId: "x" }) as Record<string, unknown>;
+  const dropped = Object.keys(old).filter(k => !KIND_NOT_LISTED.includes(k) && !used.has(k) && !isDeepStrictEqual(old[k], defaults[k]));
+  return { carried, carriedNames: [...used], dropped };
 }
 
 function nativeAttrs(config: WidgetConfig): Record<string, unknown> {
@@ -224,8 +244,8 @@ export const dashboardWidgetRoutes: FastifyPluginAsync = async (app) => {
     const pageId = req.params.id;
     const input = parseBody(widgetUpdate, req.body);
     host(user.id, pageId, true);
-    if (Object.keys(input.config).length === 1 && !input.legacyPath) throw invalid("Supply a configuration change or explicitly adopt a legacy block.");
     let changed = false;
+    let kindChange: { from: WidgetKind; to: WidgetKind; carried: string[]; dropped: string[] } | null = null;
     await updatePageBlockAttributes(app.collab, db, pageId, doc => {
       host(user.id, pageId, true);
       if (input.expectedRevision !== contentRevision(doc)) throw conflict("Page content changed; list again before updating.");
@@ -245,7 +265,27 @@ export const dashboardWidgetRoutes: FastifyPluginAsync = async (app) => {
       authorizeExisting(user.id, block.node);
       checkIdentity(blocks, block.node);
       const current = storedConfig(block.node);
-      if (current.kind !== input.config.kind) throw invalid("Widget kind cannot change.");
+      const switching = current.kind !== input.config.kind;
+      if (!switching && Object.keys(input.config).length === 1 && !input.legacyPath) throw invalid("Supply a configuration change or explicitly adopt a legacy block.");
+      if (switching) {
+        if (input.legacyPath) throw invalid("Adopt a legacy block first; change its kind in a separate request.");
+        const plan = planKindChange(current, input.config.kind);
+        if (plan.dropped.length && !input.confirmDrop) throw invalid(`Changing the kind drops: ${plan.dropped.join(", ")}. Set confirmDrop: true to accept; the previous content stays in the page history.`);
+        const { kind: _kind, ...patch } = input.config;
+        const to = parseBody(widgetConfig, { kind: input.config.kind, ...plan.carried, ...patch });
+        validate(user.id, to, true);
+        if (to.kind === "progressBar" && to.calculation === null) delete to.calculation;
+        const old = "sources" in current ? sourceRecords(block.node) : [];
+        const node: ProseMirrorNode = {
+          type: to.kind,
+          attrs: { ...nativeAttrs(to), blockId: input.blockId, ...(to.kind === "calendarBlock" ? { id: randomUUID() } : {}),
+            ...("sources" in to ? { sources: to.sources.map(src => ({ ...old.find(o => o.databaseId === src.databaseId), ...src })) } : {}) },
+        };
+        kindChange = { from: current.kind, to: to.kind, carried: plan.carriedNames, dropped: plan.dropped };
+        recordSnapshot(db, pageId, { content: doc, force: true });
+        changed = true;
+        return { path: block.path, node };
+      }
       // A chart restricted to rows linked to its page names a relation of the previous database: drop it with the database.
       const dropHost = current.kind === "chart" && input.config.kind === "chart" && input.config.databaseId !== undefined &&
         input.config.databaseId !== current.databaseId && input.config.hostRelation === undefined;
@@ -268,6 +308,31 @@ export const dashboardWidgetRoutes: FastifyPluginAsync = async (app) => {
       return changed ? { path: block.path, attrs } : null;
     });
     if (changed) record(user.id, pageId);
-    return result(user.id, pageId, input.blockId);
+    return { ...result(user.id, pageId, input.blockId), ...(kindChange ? { kindChange } : {}) };
+  });
+
+  // Removes one native widget. Needs the host editor, not the source: a widget whose source is gone must still be removable.
+  app.post<{ Params: { id: string } }>("/:id/dashboard-widgets/delete", async req => {
+    const user = requireUser(req);
+    const pageId = req.params.id;
+    const input = parseBody(widgetDelete, req.body);
+    host(user.id, pageId, true);
+    let kind: WidgetKind | undefined;
+    await updatePageBlockAttributes(app.collab, db, pageId, doc => {
+      host(user.id, pageId, true);
+      if (input.expectedRevision !== contentRevision(doc)) throw conflict("Page content changed; list again before deleting.");
+      const blocks = pageBlocks(doc);
+      const matches = blocks.filter(b => b.node.attrs?.blockId === input.blockId);
+      if (matches.length !== 1) throw conflict("Widget identity missing or ambiguous; list again.");
+      const block = matches[0]!;
+      kind = widgetKind(block.node);
+      if (!kind) throw invalid("This block is not a native widget.");
+      checkIdentity(blocks, block.node);
+      // Keep the page as it was, so restore_page_version brings the widget back.
+      recordSnapshot(db, pageId, { content: doc, force: true });
+      return { path: block.path, node: null };
+    });
+    record(user.id, pageId);
+    return { deleted: true, blockId: input.blockId, kind, revision: contentRevision(readContent(app.collab, db, pageId)) };
   });
 };

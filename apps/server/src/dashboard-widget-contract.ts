@@ -140,4 +140,10 @@ export const widgetUpdate = z.object({
   expectedRevision: revision.describe("Fresh page revision from list_dashboard_widgets."),
   legacyPath: z.array(z.number().int().min(0)).min(1).max(50).optional().describe("Only to adopt a block without an ID, using its listed zero-based path and a new UUID."),
   config: widgetPatch,
+  confirmDrop: z.boolean().optional().describe("Only when config.kind names another kind: accept dropping the settings the new kind cannot carry (the refusal lists them)."),
+}).strict();
+export const widgetDelete = z.object({
+  blockId: blockKey.describe("Native block ID of the widget to remove, from list_dashboard_widgets."),
+  expectedRevision: revision.describe("Fresh page revision from list_dashboard_widgets."),
+  confirm: z.literal(true).describe("Must be true: the widget leaves the page. The previous content stays in the page history."),
 }).strict();
