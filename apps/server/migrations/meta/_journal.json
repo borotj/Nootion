@@ -491,6 +491,20 @@
       "when": 1797160906749,
       "tag": "0071_pdf_annotations",
       "breakpoints": true
+    },
+    {
+      "idx": 70,
+      "version": "6",
+      "when": 1797363288769,
+      "tag": "0072_page_properties",
+      "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "6",
+      "when": 1797365607016,
+      "tag": "0073_name_new_pages",
+      "breakpoints": true
     }
   ]
 }
