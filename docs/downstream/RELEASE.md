@@ -33,6 +33,8 @@ Keep the existing stable upstream discovery, immutable revision, serialized sync
 
 An upstream migration renumbered after the downstream ones keeps a later journal timestamp than the last downstream migration and gets an `UPSTREAM_EQUIVALENTS` entry in `apps/server/src/db/index.ts` with the upstream file's SHA-256, so data folders from that upstream release upgrade. Startup applies every migration whose timestamp and hash are not recorded, not only those newer than the newest recorded one (Drizzle's own rule would silently skip downstream migrations on a data folder created by a newer upstream image); `upstream-upgrade.test.ts` covers both paths.
 
+Upstream adds features without MCP tools. Each synchronization classifies its new features (tool needed, extension of an existing tool, not relevant) and updates the parity issue (#215) and the list in [MCP](../MCP.md#upstream-features-without-a-tool); the tools follow in a separate delivery, never inside the sync PR.
+
 The fresh scan of the exact image is the only security gate: delivery does not depend on external vendor watch signals or on frozen evidence hashes. The weekly CI scan re-checks the accepted channel (source identity and provenance) with fresh current-source evidence; scheduled runs are best effort, so the owner can run the same check on exact current develop with a CI dispatch (purpose=monitor, expected_sha=<full SHA>); base image and dependency updates arrive through Dependabot. Missing historical reports are not a failed fresh scan or proof of historical acceptance. Failed current checks require review.
 
 ## Consumer verification

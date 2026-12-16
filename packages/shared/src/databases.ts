@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { propertyVisibilitySchema } from "./page-properties.js";
 import type { PageRole } from "./pages.js";
 import { CALC_FUNCTIONS, type CalcFunction, type CalcResult } from "./calculations.js";
 import type { FormulaResult } from "./formula.js";
@@ -157,6 +158,8 @@ export const propertyConfigSchema = z
     formulaFormat: z.enum(["number", "currency", "percent", "percent_ratio"]).optional(),
     /** button: what it does when clicked */
     button: buttonConfigSchema.optional(),
+    /** any type: where it shows in the list of a row opened as a page (see PropertyVisibility); "always" when absent */
+    pageVisibility: propertyVisibilitySchema.optional(),
     /** plugin: the plugin and which of its column types draws and edits the cells. Set at creation. */
     plugin: z.object({ id: z.string().regex(/^[a-z0-9_]{2,40}$/), type: z.string().regex(/^[a-z0-9_]{2,40}$/) }).optional(),
   })
@@ -536,6 +539,8 @@ export const updateViewInput = z.object({
   config: viewConfigSchema.optional(),
   configPatch: viewConfigSchema.strict().optional(),
   position: z.number().int().min(0).optional(),
+  /** Confirms an imported view's current settings, which clears its import warning. Ignored for other views. */
+  markImportReviewed: z.literal(true).optional(),
 }).refine(input => !(input.config !== undefined && input.configPatch !== undefined), "Supply config or configPatch, not both.");
 
 /** Where a linked view is: the page showing the database, and its block's `linkId` there. */

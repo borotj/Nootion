@@ -98,7 +98,7 @@ Pages and database rows have content. It is read and written as **Markdown**, or
 | --- | --- |
 | `GET /api/pages/:id/content` | `{ "id", "title", "markdown", "content" }`. Includes what people are typing right now. |
 | `PUT /api/pages/:id/content` | Replaces the content: `{ "markdown": "…" }` or `{ "content": { "type": "doc", … } }`. The previous content stays in the page's history. |
-| `POST /api/pages/:id/content` | Adds at the end of the page, same body. |
+| `POST /api/pages/:id/content` | Adds at the end of the page, same body. With `"beforeBlankLine": true`, before the empty line kept at the end of the page (and in place of the only line of an empty page). |
 | `GET /api/pages/:id/linked-database-views` | Read authorized linked blocks, local views and content revision without initializing views. |
 | `POST /api/pages/:id/linked-database-views` | Insert a linked database block and initial tab: databaseId, linkId, optional name/type/config/placement. |
 | `POST /api/pages/:id/linked-database-views/tabs` | Add a tab: databaseId, linkId, requestId, name, type, optional config. |
@@ -171,7 +171,7 @@ A database is a page of kind `database`; its rows are pages of kind `row`, with 
 | `POST /api/databases/:id/templates` | Creates an empty row template. |
 | `PUT /api/databases/:id/default-template` | Sets/clears the default row template. |
 | `POST /api/databases/:id/views` | Creates a native view. |
-| `PATCH /api/databases/:id/views/:viewId` | Updates native view settings. Use `configPatch` for an atomic shallow merge or legacy `config` for replacement (mutually exclusive). |
+| `PATCH /api/databases/:id/views/:viewId` | Updates native view settings. Use `configPatch` for an atomic shallow merge or legacy `config` for replacement (mutually exclusive). `markImportReviewed: true` (alone or with other settings, applied last) confirms an imported view's current settings and clears its import warning (`importState` reads `converted`); a no-op for a view that was not imported. Linked views take the same flag on `PATCH /api/pages/:id/linked-database-views/tabs`. |
 | `GET /api/databases/:id/views/:viewId/rows/:rowId/preview?revision=…` | Streams the current selected original raster using fresh private session-scoped database evidence. Not available to API tokens or public pages. |
 | `GET /api/databases/:id/views/:viewId/bodies?rows=a,b` | Bodies of 1 to 10 rows for a list or gallery view whose `bodyPreview` is set: `{ "rows": { "<id>": { "content", "truncated" } \| null } }`, editor JSON read live, cut to `bodyPreviewBlocks` for excerpts, synced blocks inlined only when readable. Missing, trashed, unreadable and other databases' rows answer `null`. |
 | `DELETE /api/databases/:id/views/:viewId` | Removes a native view (REST only). |
