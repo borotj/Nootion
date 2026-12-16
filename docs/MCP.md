@@ -198,6 +198,15 @@ Discovery returns physical nested accessible linked blocks, revision, root count
 
 Reuse exact creation key/settings on retry; matching state is returned without duplication or overwriting. If an initial view exists without its block, list/reconcile first, then use the same key/settings with recoverPending:true and fresh guarded placement. Conflicting/orphan-marked state refuses. No general transaction or indefinite idempotency. Host editor plus source viewer for insertion; local tab editing follows host editor/source reader or source editor/host reader, with host lock enforced. Read-only discovery only; no deletion, arbitrary block writes or relocation. See [placement](#dashboard-layout).
 
+### Upstream features without a tool
+
+Features integrated from upstream that agents cannot use yet (tracker issue #215; each gets a tool, an extension of an existing tool, or a recorded reason):
+
+- Value block (`metric`): not one of the dashboard widget modes below, so discovery omits it; patching other blocks leaves it untouched. The `stat` tile stays the tool-managed counterpart.
+- Chart function (`sum`, `average`, `min`, `max`), date period and running total: chart tools do not expose them; patches only change the supplied fields, so a chart edited by a tool keeps them.
+- Page properties display (always, hide when empty, always hide) and the per-account choices (properties display, naming new pages).
+- Features from v5.0.0 without tools: public forms, mini-sites, page fonts, daily notes, block restore, PDF annotations, template gallery.
+
 ### Dashboard widgets
 
 Discovery returns page revision/root count/canEdit and physical blocks (blockId, path, kind, valid, typed config); legacy blockId may be null. Inaccessible/ambiguous widgets are omitted; invalid authorized config is null with valid:false. No row data, arbitrary attrs, feed credentials or synced traversal. Seven native database modes: databaseRows, progressBar, chart, stat, calendarBlock, upcomingEvents, quoteOfDay. The runtime schemas define allowed fields/defaults; use ordinary source views and property IDs, never local linked views. Null viewId selects first ordinary view; invalid explicit IDs are rejected. Calendar/upcoming use native date-source semantics rather than saved-view filters (date, created or last edited time). No non-database modes.
