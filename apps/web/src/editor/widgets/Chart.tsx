@@ -280,7 +280,7 @@ export function ChartView({ node, updateAttributes, editor, extension }: NodeVie
                 </select>
               </Field>
               <Field label={t("widget.chartTitle")}>
-                <input className={field} value={attrs.chartTitle} maxLength={CHART_TITLE_MAX} placeholder={pageTitle(data.title)} onChange={(e) => updateAttributes({ chartTitle: e.target.value })} />
+                <input className={field} value={display.chartTitle} maxLength={CHART_TITLE_MAX} placeholder={pageTitle(data.title)} onChange={(e) => updateAttributes({ chartTitle: e.target.value, title: "" })} />
               </Field>
               <Field label={t("widget.chartEmptyValues")}>
                 <select className={field} value={display.emptyValues} onChange={(e) => updateAttributes({ emptyValues: e.target.value })}>

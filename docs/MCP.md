@@ -204,6 +204,7 @@ Features integrated from upstream that agents cannot use yet (tracker issue #215
 
 - Value block (`metric`): not one of the dashboard widget modes below, so discovery omits it; patching other blocks leaves it untouched. The `stat` tile stays the tool-managed counterpart.
 - Chart function (`sum`, `average`, `min`, `max`), date period and running total: chart tools do not expose them; patches only change the supplied fields, so a chart edited by a tool keeps them.
+- Chart title: upstream's `title` attribute is read when `chartTitle` is empty and cleared when the title is edited in the editor; tools only handle `chartTitle`.
 - Page properties display (always, hide when empty, always hide) and the per-account choices (properties display, naming new pages).
 - Features from v5.0.0 without tools: public forms, mini-sites, page fonts, daily notes, block restore, PDF annotations, template gallery.
 
