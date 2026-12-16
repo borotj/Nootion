@@ -26,6 +26,7 @@ import { ROWS_BATCH, ShowMoreRows, useShownRows } from "./progressive";
 import { RowBody, hasBody, useRowBodies } from "./RowBodies";
 import { FormatBadge, formatAttrs, useRowFormat, useRowFormats } from "./formatting";
 import { useOpenRow } from "../components/RowPeek";
+import { markNewPage } from "../lib/newPage";
 
 export interface MoreViewProps {
   data: DatabaseData;
@@ -105,6 +106,7 @@ export function useAddRow({ actions, ctx, view, rowHref }: Pick<MoreViewProps, "
   return async (values: Record<string, unknown> = {}) => {
     if (!actions) return;
     const { row } = await actions.addRow.mutateAsync({ ...initialValues(ctx, view.config), ...values } as Parameters<typeof actions.addRow.mutateAsync>[0]);
+    markNewPage(row.id);
     openRow(rowHref(row));
   };
 }
