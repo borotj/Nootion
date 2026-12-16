@@ -19,7 +19,8 @@
     "ignoredBuiltDependencies": ["better-sqlite3"],
     "overrides": {
       "dompurify": "3.5.1",
-      "cross-spawn@>=7.0.0 <7.1.0": "^7.1.0"
+      "cross-spawn@>=7.0.0 <7.1.0": "^7.1.0",
+      "esbuild@<0.25.0": "0.25.12"
     }
   },
   "devDependencies": {
