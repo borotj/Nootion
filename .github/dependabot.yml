@@ -31,3 +31,6 @@ updates:
     target-branch: develop
     schedule:
       interval: monthly
+    groups:
+      cargo-minor-and-patch:
+        update-types: [minor, patch]

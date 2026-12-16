@@ -25,14 +25,14 @@ Apply one policy to complete pnpm production audit and Trivy image reports; no s
 
 ## Dependency advisories under monitoring
 
-Medium Dependabot alerts that are open without a merge-ready fix. They follow the same rule as other medium findings: report and monitor; none is a delivery blocker.
+Medium Dependabot alerts follow the same rule as other medium findings: report and monitor; none is a delivery blocker. Fixed ones are listed for the record.
 
 | Advisory | Disposition |
 | --- | --- |
-| `css-what` 6.2.2 (three advisories, fixed in 8.1.0) | Reached only through the server HTML importer (`node-html-parser` → `css-select`), which parses its own constant selectors; imported documents are data, not selectors. The fix needs a major bump of a transitive dependency. Resolve when `node-html-parser` moves to a fixed `css-select`. |
-| `esbuild` 0.18.20 (fixed in 0.25.0) | Development tooling only (`drizzle-kit` loader); the development server is never started in the image. The production-path copies are already fixed. |
-| `glib` 0.18.5 (fixed in 0.20.0) | Desktop app, Linux GTK bindings only; the unsound iterator is not used by the app's code. Needs a Tauri/gtk-rs major bump; follow upstream Tauri. |
-| `cookie` 0.18.2 (fixed in 0.18.3) | Fixed in the desktop lockfile. |
+| `css-what` (three advisories) | Fixed: `node-html-parser` 9.0.21 uses `css-select` 7 and `css-what` 8.1.0. |
+| `esbuild` 0.18.20 (fixed in 0.25.0) | Fixed: the development-only loader of `drizzle-kit` is overridden to esbuild 0.25.12 (`pnpm.overrides`). Remove the override when `drizzle-kit` drops that loader. |
+| `cookie` 0.18.2 | Fixed in the desktop lockfile (0.18.3). |
+| `glib` 0.18.5 (fixed in 0.20.0) | Open. Desktop app, Linux GTK bindings only; the unsound iterator is not used by the app's code. Needs a Tauri/gtk-rs major bump; follow Tauri releases. |
 
 The reviewed restrictions are bound to the [exact authorized policy merge](https://github.com/borotj/Nootion/pull/68#issuecomment-7344527050), [native independent review](https://github.com/borotj/Nootion/pull/68#pullrequestreview-6150121017) and [verified native publication](https://github.com/borotj/Nootion/actions/runs/46878674882/attempts/1) with complete [audit](https://github.com/borotj/Nootion/actions/runs/46878674882/artifacts/15602611472) and [image evidence](https://github.com/borotj/Nootion/actions/runs/46878674882/artifacts/15600204447). These are not suppressions of future findings.
 
