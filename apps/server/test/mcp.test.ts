@@ -1239,9 +1239,17 @@ describe("MCP server", () => {
     const chart = await invoke("create_dashboard_widget", { pageId: page.id, blockId: randomUUID(), expectedRevision: layout.revision, config: { kind: "chart", databaseId: sales.id, chartType: "column", groupBy: col("Day"), measure: col("Amount") } });
     expect(chart.config).toMatchObject({ fn: "sum", period: "month", cumulative: false });
     layout = await invoke("list_dashboard_widgets", { pageId: page.id });
-    const tuned = await invoke("update_dashboard_widget", { pageId: page.id, blockId: chart.blockId, expectedRevision: layout.revision, config: { kind: "chart", fn: "average", period: "week", cumulative: true } });
-    expect(tuned.config).toMatchObject({ fn: "average", period: "week", cumulative: true, groupBy: col("Day") });
-    expect(await invoke("list_database_charts", { pageId: page.id })).toEqual([expect.objectContaining({ blockId: chart.blockId, fn: "average", period: "week", cumulative: true })]);
+    const tuned = await invoke("update_dashboard_widget", { pageId: page.id, blockId: chart.blockId, expectedRevision: layout.revision, config: { kind: "chart", fn: "sum", period: "week", cumulative: true } });
+    expect(tuned.config).toMatchObject({ fn: "sum", period: "week", cumulative: true, groupBy: col("Day") });
+    expect(await invoke("list_database_charts", { pageId: page.id })).toEqual([expect.objectContaining({ blockId: chart.blockId, fn: "sum", period: "week", cumulative: true })]);
+    // A running total applies to sums: another function with it is refused, in either order.
+    layout = await invoke("list_dashboard_widgets", { pageId: page.id });
+    expect((await call(client, "update_dashboard_widget", { pageId: page.id, blockId: chart.blockId, expectedRevision: layout.revision, config: { kind: "chart", fn: "max" } })).error).toBe(true);
+    const plain = await invoke("update_dashboard_widget", { pageId: page.id, blockId: chart.blockId, expectedRevision: layout.revision, config: { kind: "chart", fn: "average", cumulative: false } });
+    expect(plain.config).toMatchObject({ fn: "average", cumulative: false });
+    layout = await invoke("list_dashboard_widgets", { pageId: page.id });
+    expect((await call(client, "update_dashboard_widget", { pageId: page.id, blockId: chart.blockId, expectedRevision: layout.revision, config: { kind: "chart", cumulative: true } })).error).toBe(true);
+    expect((await call(client, "append_database_chart", { pageId: page.id, databaseId: sales.id, measure: col("Amount"), fn: "min", cumulative: true })).error).toBe(true);
     layout = await invoke("list_dashboard_widgets", { pageId: page.id });
     for (const bad of [{ fn: "median" }, { period: "decade" }, { cumulative: "yes" }]) {
       expect((await call(client, "update_dashboard_widget", { pageId: page.id, blockId: chart.blockId, expectedRevision: layout.revision, config: { kind: "chart", ...bad } })).error).toBe(true);
@@ -1321,8 +1329,13 @@ describe("MCP server", () => {
     // Per row page.
     await invoke("update_page", { pageId: row.id, propertiesDisplay: "collapsed" });
     expect((await boris.get(`/api/pages/${row.id}`)).json().page.propertiesDisplay).toBe("collapsed");
+    // read_page gives it back for a row, so a write can be checked.
+    const readRow = async () => JSON.parse((await call(client, "read_page", { pageId: row.id })).text.split("\n\n")[0]!);
+    expect(await readRow()).toMatchObject({ kind: "row", propertiesDisplay: "collapsed" });
     await invoke("update_page", { pageId: row.id, propertiesDisplay: null });
     expect((await boris.get(`/api/pages/${row.id}`)).json().page.propertiesDisplay).toBeNull();
+    expect(await readRow()).toMatchObject({ propertiesDisplay: null });
+    expect(await call(client, "read_page", { pageId: plain.id }).then(r => JSON.parse(r.text.split("\n\n")[0]!))).not.toHaveProperty("propertiesDisplay");
     expect((await call(client, "update_page", { pageId: plain.id, propertiesDisplay: "hidden" })).error).toBe(true);
     expect((await call(client, "update_page", { pageId: row.id, propertiesDisplay: "folded" })).error).toBe(true);
     schema = await invoke("get_database_schema", { databaseId: db.id });
