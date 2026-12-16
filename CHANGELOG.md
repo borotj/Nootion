@@ -23,6 +23,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- Synchronized with upstream v6.0.0 (includes v5.0.1): two migrations renumbered after the downstream ones (data folders of upstream v4.4.0, v5.0.0 and v6.0.0 upgrade). Stat tile and Value block coexist; chart groups gain upstream's function, date period and running total on top of the downstream chart engine, with `chartTitle` as the title; My account keeps its tabs (diagnostics under Data, row properties and page naming under Profile).
 - Synchronized with upstream v5.0.0: nine migrations renumbered after the downstream ones (data folders of upstream v4.4.0 and v5.0.0 upgrade). Where both sides changed the same screen, the downstream behaviour is kept and the upstream feature is added to it: rows open in the side panel from every view with row formats and row limits, the board keeps its card values and takes the new drag animation, the "Today's note" entry joins the compact sidebar shortcuts, and My account keeps its tabs (the new themes section is in Profile).
 - Startup applies every database migration that is not recorded, by timestamp and hash, instead of only those newer than the newest recorded one. A data folder created by a newer upstream release no longer skips the downstream migrations in silence.
 - My account: the thirteen stacked sections are grouped into four tabs (Profile, Security, Access, Data), one shown at a
@@ -32,6 +33,68 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Sidebar: the shortcuts (Quick capture, Home, Notifications, Tasks, All pages, Graph) sit under a "Shortcuts" heading
   that folds them away, and can show as one row of icons instead of labelled rows. On phones the icons are the default
   (44 px targets, about a fifth of the height); elsewhere the rows stay. Both choices are remembered on the device.
+
+## [6.0.0] - 2026-12-16
+
+### Added
+
+- Value block for dashboards and KPIs (#97): "/value" shows one figure of a database, large. Either a calculation over
+  the rows of a view (count, sum, average, median, min, max, % checked…, the same as a table's footer) or the value of
+  one row's property (a formula or a rollup included). Each tile has a label, an icon, three sizes, a color, and
+  colors by threshold (e.g. red below 0, green from 1,000). With a date column it draws a small curve per day, week,
+  month, quarter or year (as a running total if wanted, for a balance) and the change since the previous period, in
+  green or red (a fall can be good news). Tiles update live as rows change. The demo page and the Budget template show
+  some.
+- The demo page ("Discover Nootion") is now written in German, Spanish and Italian too, not only French and English.
+- Charts: average, minimum or maximum of a column besides the sum, dates grouped by day, week, month, quarter or year,
+  a running total for lines and columns, and a title of their own.
+- Name a page as soon as it's created (#93): a new page opens with the cursor in its title, its text selected (a
+  template's title, for one), from the sidebar, the command palette, the template gallery or a database's new row; the
+  "/page" command opens the subpage it makes too. A personal setting, on by default, in My account > Appearance and
+  in the guided tour.
+- Database pages: hide the properties of a row opened as a page (#98). Each property can be set to *Always show*,
+  *Hide when empty* or *Always hide*, from its name on the page or from its column menu; hidden ones go under
+  "N more properties". My account > Appearance and the guided tour choose how properties show (shown, folded or
+  hidden), and a row's page can choose for everyone from its ⋯ menu. Public pages follow the same choices.
+- Databases: the Properties menu of every view adds a property and opens each property's settings (rename, type,
+  options, delete). Phones, where a table shows as cards without a header, had no way to do it.
+- Drag blocks into a subpage: one block, or several selected ones, dragged by their handle onto the link of a
+  subpage (or of any page) in the editor move to the end of that page. Ctrl+Z brings them back. A page that can't take
+  them (no right to edit it, locked, a database) leaves them where they were and says why.
+- Nextcloud videos in video blocks: paste a Nextcloud public share link and the video plays straight from Nextcloud,
+  for everyone who opens the page, public pages included, with any Nextcloud server. With the Nextcloud plugin on, its
+  button in an empty video block picks a video and copies it into the page. For plugins, `registerFileSource` now
+  receives `accept` ("video/" in a video block).
+- An Android app for Googlebooks (Intel and Arm), published with the Windows, macOS and Linux installers: it connects
+  to Nootion servers like the desktop app, keeps several of them and reopens the last one.
+- The "What's new" window shown after an update is now in your language (French, German, Spanish or Italian), not only
+  in English. Older releases that were never translated stay in English.
+- My account > Diagnostics: the app's last 20 starts on this device (opened, reloaded, back after being unloaded in
+  the background), with the page shown and the last gesture just before. Kept on the device only; a button copies it
+  to attach to a bug report.
+
+### Fixed
+
+- Phones: pull to refresh no longer reloads the app when a finger moves down a little while tapping at the top of the
+  sidebar or of a page (#95).
+- macOS desktop app: confirmations (delete a database column, a view, rows, a comment…) now open in a dialog of
+  the app's own. The macOS window showed no dialog at all and took it as a "Cancel", so the action never happened
+  (#103).
+
+## [5.0.1] - 2026-12-14
+
+### Fixed
+
+- Graph on phones and tablets: two fingers pinch to zoom the graph and one finger drags it, without the page itself
+  zooming (Firefox on Android, installed app included). Lifting a finger during a pinch carries on panning, and a
+  pinch no longer opens the page under a finger (#96).
+- Sidebar on phones: tapping a page or a favorite no longer sometimes reloads the whole app instead of opening it
+  (Firefox on Android, installed app included). On touch screens the rows are no longer dragged, and a link of the
+  app dropped where nothing takes it is no longer opened by the browser. Favorites are put in order with up and
+  down arrows there instead. Pages are still moved from their "…" menu (#95).
+- Databases on phones: the row of view tabs and the toolbar no longer widen the page, which then scrolled sideways;
+  each now scrolls inside its own strip (#94).
+
 ## [5.0.0] - 2026-12-11
 
 ### Added
@@ -968,6 +1031,7 @@ First public version.
 - Markdown (.zip), CSV and JSON export, CSV import, full backup download.
 - Single Docker image (amd64 and arm64), data in `/data`, migrations applied at startup.
 
+[5.0.1]: ../../releases/tag/v5.0.1
 [5.0.0]: ../../releases/tag/v5.0.0
 [4.4.0]: ../../releases/tag/v4.4.0
 [4.3.1]: ../../releases/tag/v4.3.1

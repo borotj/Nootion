@@ -47,6 +47,10 @@ export const UPSTREAM_EQUIVALENTS: Record<string, string[]> = {
   "0070_database_forms": ["ae8de50b741a3034565d8f401b7c0279e366489c0ee538a83ef6574015b755a8"],
   // Upstream v5.0.0 0060_pdf_annotations.
   "0071_pdf_annotations": ["42c45faac0fed6b3c8dff6a8f40a712e2ad81395d27ca638f78e05a9e724a9ac"],
+  // Upstream v6.0.0 0061_page_properties.
+  "0072_page_properties": ["b61970a0c0fffbb448e31a8b83b9cbe0156c994393a5f03a1fd60c7920672fd3"],
+  // Upstream v6.0.0 0062_name_new_pages.
+  "0073_name_new_pages": ["51efbc97dc0f71095f456dfdcae852eef0433d083fdc19e6e807b0ade0330865"],
 };
 
 /**

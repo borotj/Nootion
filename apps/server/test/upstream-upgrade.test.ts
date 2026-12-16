@@ -142,3 +142,39 @@ it("runs the fork's own migrations on a database whose newest migration comes fr
   applyMigrations(db, target);
   expect(recorded(db.$client)).toEqual(before);
 });
+
+it("upgrades a database created by upstream v6.0.0: page properties arrive, the fork's own migrations run, data stays", () => {
+  // Upstream's own migrations: the shared ones up to 0050, the cover search, and every renumbered upstream migration.
+  const upstreamTags = new Set(entries.filter((e) => Number(e.tag.slice(0, 4)) <= 50 || e.tag in UPSTREAM_EQUIVALENTS).map((e) => e.tag));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "upstream-v6-migrations-"));
+  dirs.push(dir);
+  fs.cpSync(migrations, dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "meta/_journal.json"), JSON.stringify({ ...journal, entries: entries.filter((e) => upstreamTags.has(e.tag)) }));
+
+  const db = open();
+  migrate(db, { migrationsFolder: dir });
+  const columns = (table: string) => db.$client.prepare<[], { name: string }>(`SELECT name FROM pragma_table_info('${table}')`).all().map((c) => c.name);
+  expect(columns("pages")).toContain("properties_display");
+  expect(columns("users")).toContain("name_new_pages");
+  expect(tables(db.$client)).not.toContain("bulk_row_receipts");
+  db.$client.prepare("INSERT INTO users (id, email, name, password_hash, created_at) VALUES ('u1', 'a@example.org', 'A', 'x', 0)").run();
+
+  applyMigrations(db, migrations);
+  expect(tables(db.$client)).toContain("bulk_row_receipts");
+  expect(tables(db.$client)).toContain("database_unique_constraints");
+  expect(db.$client.prepare("SELECT name_new_pages, page_properties FROM users WHERE id = 'u1'").get()).toEqual({ name_new_pages: 1, page_properties: "shown" });
+  // Nothing ran twice: every migration of the fork is recorded once.
+  expect(db.$client.prepare("SELECT count(*) AS n FROM __drizzle_migrations").get()).toEqual({ n: entries.length });
+});
+
+it("runs the two v6.0.0 migrations once on a fork database from before them", () => {
+  const folder = upstreamFolder("0071_pdf_annotations");
+  const db = open();
+  migrate(db, { migrationsFolder: folder });
+  expect(db.$client.prepare<[], { name: string }>("SELECT name FROM pragma_table_info('pages')").all().map((c) => c.name)).not.toContain("properties_display");
+  applyMigrations(db, migrations);
+  expect(db.$client.prepare<[], { name: string }>("SELECT name FROM pragma_table_info('pages')").all().map((c) => c.name)).toContain("properties_display");
+  const before = recorded(db.$client);
+  applyMigrations(db, migrations);
+  expect(recorded(db.$client)).toEqual(before);
+});
