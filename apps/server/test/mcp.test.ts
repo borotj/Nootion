@@ -1219,6 +1219,107 @@ describe("MCP server", () => {
     ]));
   });
 
+  it("drives the v6.0.0 chart options and the Value block through the widget tools", async () => {
+    const client = await connect(await token([personal], false));
+    const read = await connect(await token([personal], true));
+    const invoke = async (name: string, args: Record<string, unknown>) => {
+      const result = await call(client, name, args);
+      expect(result.error, result.text).toBe(false);
+      return result.json();
+    };
+    const sales = await invoke("create_database", { spaceId: personal, title: "Synthetic sales", columns: [{ name: "Day", type: "date" }, { name: "Amount", type: "number" }, { name: "Note", type: "text" }] });
+    const other = await invoke("create_database", { spaceId: personal, title: "Synthetic other", columns: [] });
+    const col = (name: string) => sales.columns.find((c: { name: string }) => c.name === name).id;
+    const row = await invoke("add_database_row", { databaseId: sales.id, values: { Amount: 3 } });
+    const foreign = await invoke("add_database_row", { databaseId: other.id, values: {} });
+    const page = await invoke("create_page", { spaceId: personal, title: "Synthetic value page", content: "Intro" });
+    let layout = await invoke("list_dashboard_widgets", { pageId: page.id });
+
+    // Chart options: defaults keep the previous behavior, then each is set and refused when invalid.
+    const chart = await invoke("create_dashboard_widget", { pageId: page.id, blockId: randomUUID(), expectedRevision: layout.revision, config: { kind: "chart", databaseId: sales.id, chartType: "column", groupBy: col("Day"), measure: col("Amount") } });
+    expect(chart.config).toMatchObject({ fn: "sum", period: "month", cumulative: false });
+    layout = await invoke("list_dashboard_widgets", { pageId: page.id });
+    const tuned = await invoke("update_dashboard_widget", { pageId: page.id, blockId: chart.blockId, expectedRevision: layout.revision, config: { kind: "chart", fn: "average", period: "week", cumulative: true } });
+    expect(tuned.config).toMatchObject({ fn: "average", period: "week", cumulative: true, groupBy: col("Day") });
+    expect(await invoke("list_database_charts", { pageId: page.id })).toEqual([expect.objectContaining({ blockId: chart.blockId, fn: "average", period: "week", cumulative: true })]);
+    layout = await invoke("list_dashboard_widgets", { pageId: page.id });
+    for (const bad of [{ fn: "median" }, { period: "decade" }, { cumulative: "yes" }]) {
+      expect((await call(client, "update_dashboard_widget", { pageId: page.id, blockId: chart.blockId, expectedRevision: layout.revision, config: { kind: "chart", ...bad } })).error).toBe(true);
+    }
+
+    // Value block: aggregate with a trend curve and thresholds, then the row mode.
+    const created = await invoke("create_dashboard_widget", { pageId: page.id, blockId: randomUUID(), expectedRevision: layout.revision, config: { kind: "metric", databaseId: sales.id, property: col("Amount"), fn: "sum", label: "Synthetic total", size: "l", dateProp: col("Day"), period: "quarter", rules: [{ op: "gte", value: "10", color: "green" }] } });
+    expect(created.config).toMatchObject({ kind: "metric", mode: "aggregate", property: col("Amount"), fn: "sum", size: "l", color: "blue", cumulative: false, invertTrend: false, period: "quarter", rowId: null });
+    layout = await invoke("list_dashboard_widgets", { pageId: page.id });
+    const patched = await invoke("update_dashboard_widget", { pageId: page.id, blockId: created.blockId, expectedRevision: layout.revision, config: { kind: "metric", cumulative: true, invertTrend: true, icon: "📈", color: "orange" } });
+    expect(patched.config).toMatchObject({ cumulative: true, invertTrend: true, icon: "📈", color: "orange", label: "Synthetic total", rules: [{ op: "gte", value: "10", color: "green" }] });
+    layout = await invoke("list_dashboard_widgets", { pageId: page.id });
+    const asRow = await invoke("update_dashboard_widget", { pageId: page.id, blockId: created.blockId, expectedRevision: layout.revision, config: { kind: "metric", mode: "row", rowId: row.id, property: col("Amount"), dateProp: null } });
+    expect(asRow.config).toMatchObject({ mode: "row", rowId: row.id, property: col("Amount") });
+    layout = await invoke("list_dashboard_widgets", { pageId: page.id });
+    const refused: Record<string, unknown>[] = [
+      { mode: "aggregate", rowId: row.id },
+      { mode: "row", rowId: foreign.id },
+      { mode: "row", rowId: null },
+      { mode: "row", property: null },
+      { mode: "aggregate", rowId: null, fn: "sum", property: col("Note") },
+      { mode: "aggregate", rowId: null, fn: "sum", property: null },
+      { mode: "aggregate", rowId: null, dateProp: col("Amount") },
+      { size: "xl" },
+      { rules: [{ op: "contains", value: "x", color: "green" }] },
+    ];
+    for (const bad of refused) {
+      expect((await call(client, "update_dashboard_widget", { pageId: page.id, blockId: created.blockId, expectedRevision: layout.revision, config: { kind: "metric", ...bad } })).error, JSON.stringify(bad)).toBe(true);
+    }
+    expect((await call(client, "update_dashboard_widget", { pageId: page.id, blockId: created.blockId, expectedRevision: layout.revision, config: { kind: "stat", label: "x" } })).error).toBe(true);
+
+    // A read-only token lists the block and cannot change it.
+    const listed = (await call(read, "list_dashboard_widgets", { pageId: page.id })).json();
+    expect(listed.blocks.find((b: { blockId: string }) => b.blockId === created.blockId)).toMatchObject({ kind: "metric", config: { mode: "row", rowId: row.id } });
+    const names = (await read.listTools()).tools.map((t: { name: string }) => t.name);
+    expect(names).not.toContain("update_dashboard_widget");
+  });
+
+  it("sets how the properties of a row are listed, per page and per property", async () => {
+    const client = await connect(await token([personal], false));
+    const read = await connect(await token([personal], true));
+    const invoke = async (name: string, args: Record<string, unknown>) => {
+      const result = await call(client, name, args);
+      expect(result.error, result.text).toBe(false);
+      return result.json();
+    };
+    const db = await invoke("create_database", { spaceId: personal, title: "Synthetic listing", columns: [{ name: "Note", type: "text" }, { name: "Score", type: "number" }] });
+    const row = await invoke("add_database_row", { databaseId: db.id, values: { Note: "x" } });
+    const plain = await invoke("create_page", { spaceId: personal, title: "Synthetic plain page" });
+    const prop = (name: string) => db.columns.find((c: { name: string }) => c.name === name).id;
+
+    // Per property, any type, config merged with what the property already holds.
+    await invoke("update_database_property", { databaseId: db.id, propertyId: prop("Score"), config: { pageVisibility: "hideEmpty" } });
+    await invoke("update_database_property", { databaseId: db.id, propertyId: prop("Score"), config: { decimals: 2 } });
+    await invoke("update_database_property", { databaseId: db.id, propertyId: prop("Note"), config: { pageVisibility: "hide" } });
+    let schema = await invoke("get_database_schema", { databaseId: db.id });
+    expect(schema.properties.find((p: { name: string }) => p.name === "Score").config).toMatchObject({ pageVisibility: "hideEmpty", decimals: 2 });
+    expect(schema.properties.find((p: { name: string }) => p.name === "Note").config).toMatchObject({ pageVisibility: "hide" });
+    const related = await invoke("create_database_property", { databaseId: db.id, name: "Owner", type: "relation", config: { databaseId: db.id, pageVisibility: "hide" } });
+    expect(related).toBeTruthy();
+    // A relation keeps its fixed target, but its listing can still change.
+    const relId = (await invoke("get_database_schema", { databaseId: db.id })).properties.find((p: { name: string }) => p.name === "Owner").id;
+    await invoke("update_database_property", { databaseId: db.id, propertyId: relId, config: { pageVisibility: "always" } });
+    expect((await call(client, "update_database_property", { databaseId: db.id, propertyId: relId, config: { databaseId: db.id } })).error).toBe(true);
+    expect((await call(client, "update_database_property", { databaseId: db.id, propertyId: prop("Score"), config: { pageVisibility: "sometimes" } })).error).toBe(true);
+    expect((await call(read, "update_database_property", { databaseId: db.id, propertyId: prop("Score"), config: { pageVisibility: "hide" } })).error).toBe(true);
+
+    // Per row page.
+    await invoke("update_page", { pageId: row.id, propertiesDisplay: "collapsed" });
+    expect((await boris.get(`/api/pages/${row.id}`)).json().page.propertiesDisplay).toBe("collapsed");
+    await invoke("update_page", { pageId: row.id, propertiesDisplay: null });
+    expect((await boris.get(`/api/pages/${row.id}`)).json().page.propertiesDisplay).toBeNull();
+    expect((await call(client, "update_page", { pageId: plain.id, propertiesDisplay: "hidden" })).error).toBe(true);
+    expect((await call(client, "update_page", { pageId: row.id, propertiesDisplay: "folded" })).error).toBe(true);
+    schema = await invoke("get_database_schema", { databaseId: db.id });
+    expect(schema.properties).toHaveLength(db.columns.length + 1);
+  });
+
   it("accepts plain attachment IDs for a file cell and refuses IDs of another page", async () => {
     const client = await connect(await token([personal], false));
     const db = (await call(client, "create_database", { spaceId: personal, title: "Synthetic files", columns: [{ name: "Files", type: "file" }] })).json();
