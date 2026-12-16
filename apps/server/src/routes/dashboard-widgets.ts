@@ -57,6 +57,7 @@ const KIND_NOT_LISTED = ["kind", "databaseId", "viewId", "sources"];
 
 /** What a kind change keeps, and the settings (with a value other than the old kind's default) it cannot keep. */
 function planKindChange(current: WidgetConfig, to: WidgetKind): { carried: Record<string, unknown>; carriedNames: string[]; dropped: string[] } {
+  if (to === "stat" && current.kind !== "stat") throw invalid("The stat tile is retired: an existing tile can become a metric (Value) widget, not the reverse.");
   if (multi(current.kind) !== multi(to)) throw invalid(`A ${current.kind} widget cannot become a ${to} widget: they read different sources.`);
   const old = current as Record<string, unknown>;
   const target = new Set(fields[to]);
@@ -65,7 +66,6 @@ function planKindChange(current: WidgetConfig, to: WidgetKind): { carried: Recor
   for (const key of SHARED_FIELDS) if (key in old && target.has(key)) { carried[key] = old[key]; used.add(key); }
   const pair = (a: string, b: string) => { carried[b] = old[a]; used.add(a); };
   if (current.kind === "stat" && to === "metric") { pair("calc", "fn"); pair("propertyId", "property"); }
-  if (current.kind === "metric" && to === "stat" && current.mode === "aggregate" && (STAT_CALCS as readonly string[]).includes(current.fn)) { pair("fn", "calc"); pair("property", "propertyId"); }
   const defaults = widgetConfig.parse(multi(current.kind) ? { kind: current.kind, sources: (current as { sources: unknown }).sources } : { kind: current.kind, databaseId: "x" }) as Record<string, unknown>;
   const dropped = Object.keys(old).filter(k => !KIND_NOT_LISTED.includes(k) && !used.has(k) && !isDeepStrictEqual(old[k], defaults[k]));
   return { carried, carriedNames: [...used], dropped };
@@ -204,6 +204,7 @@ export const dashboardWidgetRoutes: FastifyPluginAsync = async (app) => {
     const user = requireUser(req);
     const pageId = req.params.id;
     const input = parseBody(widgetCreate, req.body);
+    if (input.config.kind === "stat") throw invalid("The stat tile is retired: create a metric (Value) widget instead.");
     host(user.id, pageId, true);
     // Null is an explicit reset on patch, but legacy/create readback omits the optional mode.
     if (input.config.kind === "progressBar" && input.config.calculation === null) delete input.config.calculation;
