@@ -318,7 +318,7 @@ export async function insertPageBlock(collab: Collab, db: Db, pageId: string, no
 /** Patch one physical native element, preserving its Yjs identity, children and all other attributes.
  * Resolve a ProseMirror path inside the same transaction. Text runs can represent multiple
  * ProseMirror children, so use their actual JSON lengths rather than assuming equal indices.
- * A `node` instead of `attrs` replaces the element in place (another kind of leaf block), and a null node removes it,
+ * A `node` instead of `attrs` replaces the element in place (another kind of block), and a null node removes it,
  * in the same transaction; a root or native column left empty gets an empty paragraph, as the editor would keep.
  */
 export async function updatePageBlockAttributes(collab: Collab, db: Db, pageId: string,
@@ -331,8 +331,8 @@ export async function updatePageBlockAttributes(collab: Collab, db: Db, pageId: 
     if ("node" in target) {
       const parent = element.parent;
       if (!(parent instanceof Y.XmlFragment) || (parent instanceof Y.XmlElement && parent.nodeName !== "column") ||
-          parent.toArray().some(item => !(item instanceof Y.XmlElement)) || element.length) {
-        throw new HttpError(409, "conflict", "Only a leaf block of the root or a native column can be replaced; list again.");
+          parent.toArray().some(item => !(item instanceof Y.XmlElement))) {
+        throw new HttpError(409, "conflict", "Only a block of the root or a native column can be replaced or removed; list again.");
       }
       const index = parent.toArray().indexOf(element);
       parent.delete(index, 1);

@@ -10,7 +10,8 @@ import { englishErrorsHeader } from "./i18n.js";
 import type { FilePropertyReadback } from "./databases.js";
 import { viewSettings, viewSettingsError } from "./view-settings.js";
 import { linkedCreate, linkedAdd, linkedUpdate } from "./linked-view-contract.js";
-import { chartDisplayConfig, widgetCreate, widgetDelete, widgetUpdate } from "./dashboard-widget-contract.js";
+import { chartDisplayConfig, widgetCreate, widgetUpdate } from "./dashboard-widget-contract.js";
+import { blockDelete } from "./block-delete-contract.js";
 
 import { columnGroupCreate, columnGroupResize } from "./dashboard-layout-contract.js";
 import { bulkId, bulkIcon, bulkValues, operationId as bulkOperationId, bulkCreateItem, bulkUpdateItem, conflictPolicy, bytes, itemLimitError, issuanceTargets, normalizeOperationId, identityStop, nonRetryableTail, BULK_BUDGET_MS, MAX_BULK_BYTES, MAX_BULK_ROWS, type BulkResult } from "./bulk-row-contract.js";
@@ -732,14 +733,14 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
   );
 
   tool(
-    "delete_dashboard_widget",
+    "delete_page_block",
     {
-      title: "Delete one dashboard widget",
-      description: "Removes one native widget (any of the eight kinds) from a page, addressed by the blockId from list_dashboard_widgets, with a fresh expectedRevision and confirm: true. Refused when the identity is missing or ambiguous, the block is not a native widget, the page is locked or the revision is stale. A column left empty keeps an empty paragraph. The previous content is kept as a page version: undo with restore_page_version. Other block types are not deleted here.",
-      inputSchema: { pageId: id("host page"), ...widgetDelete.shape },
+      title: "Delete one block of a page",
+      description: "Removes exactly one block of the page root or of a native column: a dashboard widget or linked database block (by blockId or linkId), or any other block such as text, a list or an image (by path from list_dashboard_layout). Needs a fresh expectedRevision and confirm: true; refused when the address is missing or ambiguous, the revision is stale or the page is locked. A column group is deleted only when its columns hold nothing but empty paragraphs, a single column or a database page is never deleted here, and a column or page left empty keeps one empty paragraph. The previous content is kept as a page version: undo with restore_page_version.",
+      inputSchema: { pageId: id("page"), ...blockDelete.shape },
       annotations: { ...write, destructiveHint: true },
     },
-    async ({ pageId, ...body }) => json(await call("POST", "/pages/" + encodeURIComponent(pageId) + "/dashboard-widgets/delete", body)),
+    async ({ pageId, ...body }) => json(await call("POST", "/pages/" + encodeURIComponent(pageId) + "/blocks/delete", body)),
   );
 
   tool(

@@ -87,7 +87,7 @@ describe("MCP server", () => {
       "create_dashboard_column_group",
       "resize_dashboard_column_group",
       "update_dashboard_widget",
-      "delete_dashboard_widget",
+      "delete_page_block",
       "create_linked_database_view",
       "add_linked_database_view",
       "update_linked_database_view",
@@ -1220,7 +1220,7 @@ describe("MCP server", () => {
     ]));
   });
 
-  it("changes a widget's kind within its family and deletes a widget with a restorable page version", async () => {
+  it("changes a widget's kind within its family and deletes page blocks with a restorable page version", async () => {
     const client = await connect(await token([personal], false));
     const read = await connect(await token([personal], true));
     const invoke = async (name: string, args: Record<string, unknown>) => {
@@ -1277,17 +1277,19 @@ describe("MCP server", () => {
 
     // Deletion: confirmed, current revision, one native widget, and the page comes back from its history.
     const target = { pageId: page.id, blockId: tile, expectedRevision: (await list()).revision };
-    expect((await call(client, "delete_dashboard_widget", { ...target, confirm: false })).error).toBe(true);
-    expect((await call(client, "delete_dashboard_widget", { ...target, confirm: true, expectedRevision: "stale" })).error).toBe(true);
-    expect((await call(client, "delete_dashboard_widget", { ...target, confirm: true, blockId: randomUUID() })).error).toBe(true);
-    expect((await call(read, "delete_dashboard_widget", { ...target, confirm: true })).error).toBe(true);
+    expect((await call(client, "delete_page_block", { pageId: page.id, expectedRevision: target.expectedRevision, confirm: true })).error).toBe(true);
+    expect((await call(client, "delete_page_block", { ...target, confirm: true, path: [0] })).error).toBe(true);
+    expect((await call(client, "delete_page_block", { ...target, confirm: false })).error).toBe(true);
+    expect((await call(client, "delete_page_block", { ...target, confirm: true, expectedRevision: "stale" })).error).toBe(true);
+    expect((await call(client, "delete_page_block", { ...target, confirm: true, blockId: randomUUID() })).error).toBe(true);
+    expect((await call(read, "delete_page_block", { ...target, confirm: true })).error).toBe(true);
     expect(await find(tile)).toBeDefined();
-    const deleted = await invoke("delete_dashboard_widget", { ...target, confirm: true });
-    expect(deleted).toMatchObject({ deleted: true, blockId: tile, kind: "stat" });
+    const deleted = await invoke("delete_page_block", { ...target, confirm: true });
+    expect(deleted).toMatchObject({ deleted: true, blockId: tile, type: "stat" });
     expect(await find(tile)).toBeUndefined();
     expect((await list()).blocks.map((b: { blockId: string }) => b.blockId).sort()).toEqual([chart, calendar].sort());
     expect((await call(client, "read_page", { pageId: page.id })).text).toContain("Intro");
-    expect((await call(client, "delete_dashboard_widget", { ...target, confirm: true, expectedRevision: (await list()).revision })).error).toBe(true);
+    expect((await call(client, "delete_page_block", { ...target, confirm: true, expectedRevision: (await list()).revision })).error).toBe(true);
     const versions = (await invoke("list_page_versions", { pageId: page.id })).versions;
     const previous = versions.find((v: { agent: string | null }, i: number) => i > 0 && v.agent !== null) ?? versions[1];
     await invoke("restore_page_version", { pageId: page.id, versionId: previous.id });
@@ -1305,10 +1307,40 @@ describe("MCP server", () => {
     await invoke("create_dashboard_widget", { pageId: nested, blockId: inner, expectedRevision: nestedLayout.revision, config: { kind: "databaseRows", databaseId: source.id }, placement: { parentColumnId: columnId, index: 0, expectedRevision: nestedLayout.revision } });
     expect(group.blockId).toBe(groupId);
     const nestedWidgets = await invoke("list_dashboard_widgets", { pageId: nested });
-    await invoke("delete_dashboard_widget", { pageId: nested, blockId: inner, expectedRevision: nestedWidgets.revision, confirm: true });
+    await invoke("delete_page_block", { pageId: nested, blockId: inner, expectedRevision: nestedWidgets.revision, confirm: true });
     const content = (await boris.get(`/api/pages/${nested}/content`)).json().content;
     const column = content.content.flatMap((n: { content?: { attrs?: { blockId?: string }; content?: unknown[] }[] }) => n.content ?? []).find((c: { attrs?: { blockId?: string } }) => c.attrs?.blockId === columnId);
     expect(column.content).toEqual([{ type: "paragraph" }]);
+
+    // Any other block of the root or a column: text by path, a linked database block by linkId; a column alone or a group with content never.
+    const mixed = await boris.createPage(personal, "Synthetic mixed");
+    await writeContent(app.collab, app.db, mixed, { type: "doc", content: [
+      { type: "paragraph", content: [{ type: "text", text: "First line" }] },
+      { type: "paragraph", content: [{ type: "text", text: "Second line" }] },
+    ] });
+    let mixedLayout = await invoke("list_dashboard_layout", { pageId: mixed });
+    const linked = await invoke("create_linked_database_view", { pageId: mixed, databaseId: source.id, linkId: "mixed-link", name: "All" });
+    expect(linked.path).toEqual([2]);
+    mixedLayout = await invoke("list_dashboard_layout", { pageId: mixed });
+    const groupId2 = randomUUID(), columns2 = [randomUUID(), randomUUID()];
+    await invoke("create_dashboard_column_group", { pageId: mixed, blockId: groupId2, columnIds: columns2, expectedRevision: mixedLayout.revision, placement: { index: 3, expectedRevision: mixedLayout.revision } });
+    const rev = async () => (await invoke("list_dashboard_layout", { pageId: mixed })).revision;
+    const del = (extra: Record<string, unknown>) => call(client, "delete_page_block", { pageId: mixed, confirm: true, ...extra });
+    expect((await del({ expectedRevision: await rev(), blockId: columns2[0] })).error).toBe(true);
+    expect((await del({ expectedRevision: await rev(), path: [5] })).error).toBe(true);
+    expect((await del({ expectedRevision: await rev(), path: [0], blockId: groupId2 })).error).toBe(true);
+    expect((await del({ expectedRevision: "stale", path: [0] })).error).toBe(true);
+    expect((await invoke("delete_page_block", { pageId: mixed, confirm: true, expectedRevision: await rev(), path: [1] }))).toMatchObject({ deleted: true, type: "paragraph", path: [1] });
+    expect((await call(client, "read_page", { pageId: mixed })).text).toContain("First line");
+    expect((await call(client, "read_page", { pageId: mixed })).text).not.toContain("Second line");
+    expect((await invoke("delete_page_block", { pageId: mixed, confirm: true, expectedRevision: await rev(), linkId: "mixed-link" }))).toMatchObject({ deleted: true, type: "databaseBlock", linkId: "mixed-link" });
+    expect((await invoke("list_linked_database_views", { pageId: mixed })).blocks).toHaveLength(0);
+    const filled = await invoke("create_dashboard_widget", { pageId: mixed, blockId: randomUUID(), expectedRevision: await rev(), config: { kind: "databaseRows", databaseId: source.id }, placement: { parentColumnId: columns2[0], index: 0, expectedRevision: await rev() } });
+    expect((await del({ expectedRevision: await rev(), blockId: groupId2 })).error).toBe(true);
+    await invoke("delete_page_block", { pageId: mixed, confirm: true, expectedRevision: await rev(), blockId: filled.blockId });
+    expect((await invoke("delete_page_block", { pageId: mixed, confirm: true, expectedRevision: await rev(), blockId: groupId2 }))).toMatchObject({ deleted: true, type: "columns" });
+    expect((await invoke("list_dashboard_layout", { pageId: mixed })).blocks.some((b: { kind: string }) => b.kind === "columns")).toBe(false);
+    expect((await call(read, "delete_page_block", { pageId: mixed, confirm: true, expectedRevision: await rev(), path: [0] })).error).toBe(true);
   });
 
   it("drives the v6.0.0 chart options and the Value block through the widget tools", async () => {

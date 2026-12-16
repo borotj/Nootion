@@ -10,7 +10,7 @@ import { requirePageRole } from "../permissions.js";
 import { assertUnlocked } from "../locks.js";
 import { HttpError, notFound, parseBody, requireUser } from "../http.js";
 import { recordAgentVersion, recordSnapshot } from "../history.js";
-import { widgetConfig, widgetCreate, widgetDelete, widgetUpdate, type WidgetConfig, type WidgetKind } from "../dashboard-widget-contract.js";
+import { widgetConfig, widgetCreate, widgetUpdate, type WidgetConfig, type WidgetKind } from "../dashboard-widget-contract.js";
 import { pageBlocks, placementTarget, checkNestedRetry, contentRevision, conflict, invalid, type BlockAddress } from "../dashboard-blocks.js";
 
 import { multi, sourceRecords, widgetKind, sourceIds, checkIdentity, nativeId } from "../dashboard-widget-address.js";
@@ -309,30 +309,5 @@ export const dashboardWidgetRoutes: FastifyPluginAsync = async (app) => {
     });
     if (changed) record(user.id, pageId);
     return { ...result(user.id, pageId, input.blockId), ...(kindChange ? { kindChange } : {}) };
-  });
-
-  // Removes one native widget. Needs the host editor, not the source: a widget whose source is gone must still be removable.
-  app.post<{ Params: { id: string } }>("/:id/dashboard-widgets/delete", async req => {
-    const user = requireUser(req);
-    const pageId = req.params.id;
-    const input = parseBody(widgetDelete, req.body);
-    host(user.id, pageId, true);
-    let kind: WidgetKind | undefined;
-    await updatePageBlockAttributes(app.collab, db, pageId, doc => {
-      host(user.id, pageId, true);
-      if (input.expectedRevision !== contentRevision(doc)) throw conflict("Page content changed; list again before deleting.");
-      const blocks = pageBlocks(doc);
-      const matches = blocks.filter(b => b.node.attrs?.blockId === input.blockId);
-      if (matches.length !== 1) throw conflict("Widget identity missing or ambiguous; list again.");
-      const block = matches[0]!;
-      kind = widgetKind(block.node);
-      if (!kind) throw invalid("This block is not a native widget.");
-      checkIdentity(blocks, block.node);
-      // Keep the page as it was, so restore_page_version brings the widget back.
-      recordSnapshot(db, pageId, { content: doc, force: true });
-      return { path: block.path, node: null };
-    });
-    record(user.id, pageId);
-    return { deleted: true, blockId: input.blockId, kind, revision: contentRevision(readContent(app.collab, db, pageId)) };
   });
 };
