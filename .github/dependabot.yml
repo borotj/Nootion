@@ -10,6 +10,12 @@ updates:
     groups:
       minor-and-patch:
         update-types: [minor, patch]
+    ignore:
+      # typescript-eslint does not support TypeScript 7 yet; @types/node follows the Node major of the runtime image.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     target-branch: develop
@@ -17,6 +23,11 @@ updates:
       interval: monthly
   - package-ecosystem: docker
     directory: /docker
+    target-branch: develop
+    schedule:
+      interval: monthly
+  - package-ecosystem: cargo
+    directory: /apps/desktop/src-tauri
     target-branch: develop
     schedule:
       interval: monthly

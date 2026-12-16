@@ -18,6 +18,7 @@ import { DatabaseRowsView, FavoritesListView, RecentPagesView, UpcomingEventsVie
 import { TasksListView } from "../tasks/TasksWidget";
 import { ChartView } from "./widgets/Chart";
 import { StatView } from "./widgets/Stat";
+import { MetricView } from "./widgets/Metric";
 import { ClockView, CountdownView, PomodoroView, ProgressView } from "./widgets/Time";
 import { CarouselView, HabitView, QuoteView, WeatherView } from "./widgets/Extra";
 import { chartDisplayDefaults, DRAWING_DEFAULT_HEIGHT, drawingHeight, intlLocale, reminderTime, t, videoSource } from "@nootion/shared";
@@ -329,6 +330,7 @@ export type WidgetName =
   | "databaseRows"
   | "chart"
   | "stat"
+  | "metric"
   | "progressBar"
   | "countdown"
   | "pomodoro"
@@ -401,8 +403,25 @@ export const FavoritesList = widget("favoritesList", FavoritesListView);
 export const TasksList = widget("tasksList", TasksListView, { limit: 5 });
 export const UpcomingEvents = widget("upcomingEvents", UpcomingEventsView, { sources: [], days: 14 });
 export const DatabaseRows = widget("databaseRows", DatabaseRowsView, { databaseId: null, viewId: null, limit: 5 });
-export const Chart = widget("chart", ChartView, { databaseId: null, viewId: null, kind: "bar", groupBy: null, measure: "count", hostRelation: null, ...chartDisplayDefaults });
+export const Chart = widget("chart", ChartView, { databaseId: null, viewId: null, kind: "bar", groupBy: null, measure: "count", hostRelation: null, fn: "sum", period: "month", cumulative: false, title: "", ...chartDisplayDefaults });
 export const Stat = widget("stat", StatView, { databaseId: null, viewId: null, calc: "count_all", propertyId: null, ratio: null, label: "", format: "auto" });
+export const Metric = widget("metric", MetricView, {
+  mode: "aggregate",
+  databaseId: null,
+  viewId: null,
+  rowId: null,
+  property: null,
+  fn: "count_all",
+  label: "",
+  icon: null,
+  size: "m",
+  color: "blue",
+  rules: [],
+  dateProp: null,
+  period: "month",
+  cumulative: false,
+  invertTrend: false,
+});
 export const ProgressBar = widget("progressBar", ProgressView, {
   mode: "year",
   label: "",
@@ -429,6 +448,7 @@ export const WIDGETS = [
   DatabaseRows,
   Chart,
   Stat,
+  Metric,
   ProgressBar,
   Countdown,
   Pomodoro,
