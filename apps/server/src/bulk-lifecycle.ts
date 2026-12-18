@@ -154,7 +154,7 @@ export class BulkLifecycle {
 
   issue(scope: Scope, targets: Target[]) {
     if (this.draining) throw closed();
-    if (!targets.length || targets.length > MAX_BULK_ROWS) throw new HttpError(400, "invalid_input", `Issue 1–${MAX_BULK_ROWS} operation identities.`);
+    if (!targets.length || targets.length > MAX_BULK_ROWS) throw new HttpError(400, "invalid_input", `Issue 1-${MAX_BULK_ROWS} operation identities.`);
     this.rotateIfDue();
     const { sample } = this.clock(this.db, false);
     if (sample - this.generationStart >= ADMISSION_MS) throw closed();

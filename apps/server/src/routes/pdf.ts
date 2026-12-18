@@ -124,7 +124,7 @@ export function quoteBlocks(row: Pick<HighlightRow, "id" | "attachmentId" | "pag
     {
       type: "paragraph",
       content: [
-        { type: "text", text: "— " },
+        { type: "text", text: "- " },
         { type: "text", text: t("pdf.quoteSource", { name: file.filename, page: row.page }), marks: [{ type: "link", attrs: { href } }] },
       ],
     },

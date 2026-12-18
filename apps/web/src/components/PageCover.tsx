@@ -388,7 +388,7 @@ function PhotoSearch({ source, pageId, onPick }: { source: CoverSource; pageId: 
               key={p.id}
               onClick={() => void choose(p)}
               disabled={!!picking}
-              title={[p.alt, `${t("cover.photoBy")} ${p.credit.author}`].filter(Boolean).join(" — ")}
+              title={[p.alt, `${t("cover.photoBy")} ${p.credit.author}`].filter(Boolean).join(" - ")}
               className="group/photo relative h-[4.5rem] overflow-hidden rounded bg-neutral-100 ring-blue-500 hover:ring-2 disabled:cursor-wait dark:bg-neutral-800"
             >
               <img src={p.thumb} alt={p.alt} loading="lazy" referrerPolicy="no-referrer" className="h-full w-full object-cover" />

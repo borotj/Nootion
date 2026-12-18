@@ -19,8 +19,8 @@ Apply one policy to complete pnpm production audit and Trivy image reports; no s
 
 | Component | Evidence and restriction |
 | --- | --- |
-| Tesseract 5.5.2-r0 | Upstream 5.5.3–5.5.5 security fixes; Alpine stable recipe still 5.5.2-r0. Trusted documents and uploaders only; packaged language models only. |
-| System SQLite 3.53.4-r0 | CVE-2026-119371–119379 and 119591 fixed upstream in 3.54.0; embedded SQLite 3.54.1 meets threshold. System backports/reachability not established. No untrusted SQLite imports, SQL or database recovery; trusted inputs only. |
+| Tesseract 5.5.2-r0 | Upstream 5.5.3-5.5.5 security fixes; Alpine stable recipe still 5.5.2-r0. Trusted documents and uploaders only; packaged language models only. |
+| System SQLite 3.53.4-r0 | CVE-2026-119371-119379 and 119591 fixed upstream in 3.54.0; embedded SQLite 3.54.1 meets threshold. System backports/reachability not established. No untrusted SQLite imports, SQL or database recovery; trusted inputs only. |
 | Native-library advisory coverage | Exact 68-APK and 339 Node package identities reviewed, but bundled copies and exhaustive reachability/advisory coverage remain incomplete. Authenticated network-restricted trusted testing only; no additional known risk preapproved. |
 
 ## Dependency advisories under monitoring

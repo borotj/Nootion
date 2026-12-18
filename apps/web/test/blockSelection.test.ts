@@ -29,10 +29,10 @@ const at = (d: Node, index: number) => {
   for (let i = 0; i < index; i++) pos += d.child(i).nodeSize;
   return pos;
 };
-/** The text of each block of the page, "—" for a divider. */
+/** The text of each block of the page, "-" for a divider. */
 const texts = (d: Node) => {
   const out: string[] = [];
-  d.forEach((n) => out.push(n.type.name === "horizontalRule" ? "—" : n.type.name === "bulletList" ? `[${n.textContent}]` : n.textContent));
+  d.forEach((n) => out.push(n.type.name === "horizontalRule" ? "-" : n.type.name === "bulletList" ? `[${n.textContent}]` : n.textContent));
   return out;
 };
 const stateOf = (d: Node, from: number, to: number) => {

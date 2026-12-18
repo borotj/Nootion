@@ -306,7 +306,7 @@ export function activate(nootion) {
             T.database,
             databaseId,
             setDatabaseId,
-            databases && databases.map((d) => ({ id: d.id, name: `${d.icon ? `${d.icon} ` : ""}${d.title || "—"}` })),
+            databases && databases.map((d) => ({ id: d.id, name: `${d.icon ? `${d.icon} ` : ""}${d.title || "-"}` })),
           ),
           select(T.dateColumn, propertyId, setPropertyId, databaseId ? columns : [], { disabled: !databaseId }),
           select(T.calendar, calendarId, setCalendarId, calendars),
@@ -378,7 +378,7 @@ export function activate(nootion) {
     return h(
       "div",
       { className: "gc-box", "data-gcal-sync": "" },
-      h(Head, null, fmt(T.synced, { database: sync.databaseTitle || "—", calendar: sync.calendarName })),
+      h(Head, null, fmt(T.synced, { database: sync.databaseTitle || "-", calendar: sync.calendarName })),
       h("div", { className: "gc-sub", style: { marginTop: 4 } }, fmt(T.details, { column: sync.propertyName, events: sync.events, owner: sync.ownerName })),
       h("div", { className: "gc-sub", "data-gcal-last": "" }, sync.lastSync ? fmt(T.lastSync, { when: ago(sync.lastSync) }) : T.never),
       (sync.error || error) && h("div", { className: "gc-error" }, sync.error ?? error),

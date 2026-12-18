@@ -24,7 +24,7 @@ Human-first GitHub. Use existing issue/PR templates and native reviews. Keep iss
 
 Preserve native functional, authorization, security and provenance coverage. Use deterministic synthetic fixtures and existing helpers; avoid sleeps and redundant execution. Remove tests only when the behavior is retained or the guarantee is obsolete. Benchmarks and one-time acceptance workloads are opt-in (e.g. `pnpm --filter @nootion/server bench:bulk`); never bypass rate limiting or add benchmark thresholds to required PR checks.
 
-Normal successful PR CI, first executed job to final required gate, excluding and separately reporting initial queue: upstream reference ~180s, median <=210s, p95 <=270s. Justify 240–270s with measurements; investigate recurring excess rather than skip controls. For material workflow/test changes report exact source/run/attempt, event, sample size, cache state, job/step durations, queue and outliers; compare test jobs with upstream and separate delivery timing. Small-sample percentiles are provisional. Prefer comparable cold/warm runs.
+Normal successful PR CI, first executed job to final required gate, excluding and separately reporting initial queue: upstream reference ~180s, median <=210s, p95 <=270s. Justify 240-270s with measurements; investigate recurring excess rather than skip controls. For material workflow/test changes report exact source/run/attempt, event, sample size, cache state, job/step durations, queue and outliers; compare test jobs with upstream and separate delivery timing. Small-sample percentiles are provisional. Prefer comparable cold/warm runs.
 
 ### Duration guard (#190)
 

@@ -107,7 +107,7 @@ export function LibraryPage() {
                 <td className="hidden max-w-0 truncate px-3 py-1.5 text-neutral-500 md:table-cell">
                   {[p.workspaceName ?? t("workspace.personal"), ...p.path.map(pageTitle)].join(" / ")}
                 </td>
-                <td className="hidden truncate px-3 py-1.5 text-neutral-500 sm:table-cell">{p.createdByName ?? "—"}</td>
+                <td className="hidden truncate px-3 py-1.5 text-neutral-500 sm:table-cell">{p.createdByName ?? "-"}</td>
                 <td className="px-3 py-1.5 text-right whitespace-nowrap text-neutral-500 tabular-nums">
                   {dateFmt().format(new Date(sort === "created" ? p.createdAt : p.updatedAt))}
                 </td>
