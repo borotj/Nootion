@@ -443,7 +443,7 @@ function StepEditor({
             {field(
               t("button.database"),
               <Select className="w-full" value={step.databaseId} onChange={(e) => onChange({ ...step, databaseId: e.target.value, values: {} })}>
-                <option value="">—</option>
+                <option value="">-</option>
                 {(databases.data ?? []).map((d) => (
                   <option key={d.id} value={d.id}>
                     {d.icon && <>{pageIcon(d.icon)} </>}
@@ -473,7 +473,7 @@ function StepEditor({
           <TemplateFree>
             {field(
               t("button.parent"),
-              <PagePicker value={step.parentId} emptyLabel={pageId ? t("button.thisPage") : "—"} onChange={(parentId) => onChange({ ...step, parentId })} />,
+              <PagePicker value={step.parentId} emptyLabel={pageId ? t("button.thisPage") : "-"} onChange={(parentId) => onChange({ ...step, parentId })} />,
             )}
             {field(
               t("button.template"),
@@ -501,7 +501,7 @@ function StepEditor({
       return (
         <div className="space-y-2">
           <TemplateFree>
-            {field(t("button.openPage"), <PagePicker value={pagePath} emptyLabel="—" onChange={(id) => onChange({ ...step, url: id ? `/page/${id}` : "" })} />)}
+            {field(t("button.openPage"), <PagePicker value={pagePath} emptyLabel="-" onChange={(id) => onChange({ ...step, url: id ? `/page/${id}` : "" })} />)}
           </TemplateFree>
           {field(
             t("button.orLink"),

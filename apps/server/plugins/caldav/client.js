@@ -305,7 +305,7 @@ export function activate(nootion) {
             T.database,
             databaseId,
             setDatabaseId,
-            databases && databases.map((d) => ({ id: d.id, name: `${d.icon ? `${d.icon} ` : ""}${d.title || "—"}` })),
+            databases && databases.map((d) => ({ id: d.id, name: `${d.icon ? `${d.icon} ` : ""}${d.title || "-"}` })),
           ),
           select(T.dateColumn, propertyId, setPropertyId, databaseId ? columns : [], { disabled: !databaseId }),
           select(T.calendar, calendarId, (id) => pickCalendar(calendars?.find((c) => c.id === id)), calendars),
@@ -379,7 +379,7 @@ export function activate(nootion) {
     return h(
       "div",
       { className: "cd-box", "data-caldav-sync": "" },
-      h(Head, null, fmt(T.synced, { database: sync.databaseTitle || "—", calendar: sync.calendarName })),
+      h(Head, null, fmt(T.synced, { database: sync.databaseTitle || "-", calendar: sync.calendarName })),
       h(
         "div",
         { className: "cd-sub", style: { marginTop: 4 } },

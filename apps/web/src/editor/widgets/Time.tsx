@@ -167,8 +167,8 @@ export function ProgressView({ node, updateAttributes, editor, extension }: Node
                   </Field>
                   {calculation && <Field label={t("widget.progressUnit")}>
                     <select className={field} value={calculation.unit} onChange={e => updateAttributes({ checkbox: null, calculation: { ...calculation, unit: e.target.value } })}>
-                      <option value="ratio">0–1</option>
-                      <option value="percent">0–100 %</option>
+                      <option value="ratio">0-1</option>
+                      <option value="percent">0-100 %</option>
                     </select>
                   </Field>}
                 </>

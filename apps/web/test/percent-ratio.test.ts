@@ -10,7 +10,7 @@ describe("formula number formats", () => {
     expect(formatNumber(0.25, numberFormatOf(formula("percent_ratio")))).toMatch(/^25\s?%$/);
     expect(formatCalc({ kind: "number", value: 0.5 }, formula("percent_ratio"))).toMatch(/^50\s?%$/);
   });
-  it("keeps the 0–100 scale of percent formulas and percent columns", () => {
+  it("keeps the 0-100 scale of percent formulas and percent columns", () => {
     expect(formatNumber(25, numberFormatOf(formula("percent")))).toMatch(/^25\s?%$/);
     expect(formatNumber(25, percent)).toMatch(/^25\s?%$/);
     expect(formatNumber(0.25, numberFormatOf(formula()))).toBe("0.25");

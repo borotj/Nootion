@@ -241,7 +241,7 @@ const queryInput = z.object({
   groupBy: z.string().min(1).max(200).optional(),
   /** One calculation over all the filtered rows, as a table's column calculation: answers `{ total, calc }`, no rows. */
   calc: z.object({ propertyId: z.string().min(1).max(200).nullable().default(null), fn: z.enum(CALC_FUNCTIONS) }).optional(),
-  /** 1–5 column calculations over the filtered rows: per group with `groupBy`, plus a total over the distinct rows. */
+  /** 1-5 column calculations over the filtered rows: per group with `groupBy`, plus a total over the distinct rows. */
   measures: z.array(z.object({ propertyId: z.string().min(1).max(200), fn: z.enum(CALC_FUNCTIONS) }).strict()).min(1).max(5).optional(),
 });
 

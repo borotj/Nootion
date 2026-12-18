@@ -66,7 +66,7 @@ describe("recurring templates", () => {
     await app.recurrences.tick(new Date(due.getTime() + 120_000));
     const rows = (await boris.post(`/api/databases/${db}/query`, {})).json().rows;
     expect(rows).toHaveLength(1);
-    expect(rows[0].title).toMatch(/^Liste — sam\. /);
+    expect(rows[0].title).toMatch(/^Liste - sam\. /);
     expect(rows[0].values[day].start).toBe(due.toISOString().slice(0, 10));
     const after = (await boris.get(`/api/pages/${tpl}/recurrence`)).json().recurrence;
     expect(new Date(after.nextRunAt).getTime() - due.getTime()).toBe(7 * 86_400_000);
@@ -88,7 +88,7 @@ describe("recurring templates", () => {
     await app.recurrences.tick(new Date(new Date(recurrence.nextRunAt).getTime() + 1000));
     const children = (await boris.get(`/api/workspaces/${ws}/pages`)).json().pages.filter((p: { parentId: string }) => p.parentId === meetings);
     expect(children).toHaveLength(1);
-    expect(children[0].title).toMatch(/^Réunion d'équipe — /);
+    expect(children[0].title).toMatch(/^Réunion d'équipe - /);
     expect((await boris.get(`/api/pages/${children[0].id}/content`)).json().markdown).toContain("Ordre du jour");
 
     // Paused: no next run. The parent gone: the next run says why it failed.

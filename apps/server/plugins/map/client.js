@@ -387,7 +387,7 @@ export function activate(nootion) {
                   "select",
                   { className: "mp-input", value: picked, onChange: (e) => setPicked(e.target.value) },
                   h("option", { value: "" }, T.choose),
-                  dbs.map((d) => h("option", { key: d.id, value: d.id }, `${isEmoji(d.icon) ? `${d.icon} ` : ""}${d.title || "—"}`)),
+                  dbs.map((d) => h("option", { key: d.id, value: d.id }, `${isEmoji(d.icon) ? `${d.icon} ` : ""}${d.title || "-"}`)),
                 ),
                 h("button", { type: "button", className: "mp-btn", disabled: !picked, onClick: () => setData({ databaseId: picked }) }, T.use),
               ),
@@ -556,7 +556,7 @@ export function activate(nootion) {
         el.appendChild(n);
         return n;
       };
-      add("b", null, `${isEmoji(p.icon) ? `${p.icon} ` : ""}${p.title || "—"}`);
+      add("b", null, `${isEmoji(p.icon) ? `${p.icon} ` : ""}${p.title || "-"}`);
       if (p.address) add("div", "mp-addr", p.address);
       const meta = add("div", "mp-meta");
       const st = statusOf(p.status);
@@ -787,7 +787,7 @@ export function activate(nootion) {
                 h(
                   "button",
                   { key: o.kind === "place" ? `p${o.p.id}` : `r${i}`, type: "button", role: "option", "data-active": i === active, onClick: () => choose(o) },
-                  o.kind === "place" ? `📍 ${o.p.title || "—"}` : o.r.name,
+                  o.kind === "place" ? `📍 ${o.p.title || "-"}` : o.r.name,
                   h("small", null, o.kind === "place" ? o.p.address ?? o.p.country ?? "" : o.r.label),
                 ),
               ),
@@ -905,7 +905,7 @@ export function activate(nootion) {
                       "button",
                       { type: "button", className: "mp-item", onClick: () => flyTo(p) },
                       h("span", { className: "mp-dot", style: { background: pinColor(st?.color) }, title: st?.name }),
-                      h("span", { className: "mp-name" }, `${isEmoji(p.icon) ? `${p.icon} ` : ""}${p.title || "—"}`, p.country && h("small", null, p.country)),
+                      h("span", { className: "mp-name" }, `${isEmoji(p.icon) ? `${p.icon} ` : ""}${p.title || "-"}`, p.country && h("small", null, p.country)),
                       h("span", { className: "mp-dist" }, distanceText(d)),
                     ),
                   );

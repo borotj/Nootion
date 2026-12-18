@@ -296,7 +296,7 @@ export function activate(nootion) {
       suites: optionsOf(cases.properties, set.cases.suite),
       priorities: optionsOf(cases.properties, set.cases.priority),
       cases: cases.rows.map((r) => ({ id: r.id, title: r.title, suite: r.values[set.cases.suite] ?? null, priority: r.values[set.cases.priority] ?? null })),
-      products: products.rows.map((r) => ({ id: r.id, title: r.title || "—" })),
+      products: products.rows.map((r) => ({ id: r.id, title: r.title || "-" })),
       runs: runs.rows.map((r) => ({ id: r.id, title: r.title, status: r.values[set.runs.status] ?? null })),
     };
   }
@@ -345,7 +345,7 @@ export function activate(nootion) {
       suites,
       priorities: optionsOf(cases.properties, set.cases.priority),
       statuses: optionsOf(results.properties, set.results.status),
-      products: products.rows.filter((r) => productIds.has(r.id)).map((r) => ({ id: r.id, title: r.title || "—" })),
+      products: products.rows.filter((r) => productIds.has(r.id)).map((r) => ({ id: r.id, title: r.title || "-" })),
       cases: caseList,
       results: mine.map((r) => resultOut(set, r, results.people)),
     };
@@ -410,7 +410,7 @@ export function activate(nootion) {
         [set.runs.started]: { start: new Date().toISOString().slice(0, 10) },
       },
     });
-    await addResults(user, set, row.id, caseRows, productRows.map((r) => ({ id: r.id, title: r.title || "—" })), []);
+    await addResults(user, set, row.id, caseRows, productRows.map((r) => ({ id: r.id, title: r.title || "-" })), []);
     return row.id;
   }
 

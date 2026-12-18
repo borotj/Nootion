@@ -103,7 +103,7 @@ function shownCell(prop: DatabaseProperty, row: DatabaseRow, data: DatabaseData)
     return { text: format(n), number: n, format };
   }
   if (prop.type === "checkbox") return { text: value === true ? "✓" : "✗", number: value === true ? 1 : 0, format: null };
-  return { text: formatValue(prop, value, data.people) || "–", number: null, format: null };
+  return { text: formatValue(prop, value, data.people) || "-", number: null, format: null };
 }
 
 /** The shown number glides to its new value when the data changes, so that a live update can be seen. */
@@ -201,7 +201,7 @@ export function MetricView({ node, updateAttributes, editor, extension }: NodeVi
   const shown: Shown | null = useMemo(() => {
     if (!data || guard === "loading" || guard === "invalid") return null;
     if (a.mode === "row") return row && prop ? shownCell(prop, row, data) : null;
-    if (guard === "unavailable") return { text: "—", number: null, format: null, unavailable: true };
+    if (guard === "unavailable") return { text: "-", number: null, format: null, unavailable: true };
     return (
       aggregateShown(data, rows, { property: prop?.id ?? null, fn: a.fn, ratio, format }) ??
       shownCalc(metricCalc(data, rows, prop?.id ?? null, prop ? a.fn : "count_all"), prop, data)

@@ -189,7 +189,7 @@ const schemaConfig = propertyConfigSchema.pick({
   prefix: z.string().trim()
     .refine((value) => propertyConfigSchema.shape.prefix.safeParse(value).success, "Invalid unique ID prefix.")
     .optional()
-    .describe("Unique ID prefix: 0–20 Unicode letters, numbers or underscores after trimming; empty is allowed. Validated by the server."),
+    .describe("Unique ID prefix: 0-20 Unicode letters, numbers or underscores after trimming; empty is allowed. Validated by the server."),
 });
 const configKeys: Partial<Record<PropertyType, readonly string[]>> = {
   number: ["decimals"], currency: ["currency", "decimals"], percent: ["decimals", "showAs"],
@@ -511,7 +511,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     "aggregate_database",
     {
       title: "Count and measure rows by value",
-      description: "Counts the rows matching filters (or a view) per value of one property, without returning rows. Multi-valued cells (multi-select, person, relation) count once per value; empty cells form a null group; computed values are grouped by their result. At most 500 groups, largest first; `truncated` says when more exist. Optional `measures` (1–5 column calculations such as sum, average, min, max or count_empty over a property that suits them) add `measures` to each group and a `totals` row over the distinct matching rows (a row in several groups counts once there, so the groups can add up to more than the total); empty cells are left out of numeric measures, `count_empty` counts them. Without `groupBy`, only `totals` is returned.",
+      description: "Counts the rows matching filters (or a view) per value of one property, without returning rows. Multi-valued cells (multi-select, person, relation) count once per value; empty cells form a null group; computed values are grouped by their result. At most 500 groups, largest first; `truncated` says when more exist. Optional `measures` (1-5 column calculations such as sum, average, min, max or count_empty over a property that suits them) add `measures` to each group and a `totals` row over the distinct matching rows (a row in several groups counts once there, so the groups can add up to more than the total); empty cells are left out of numeric measures, `count_empty` counts them. Without `groupBy`, only `totals` is returned.",
       inputSchema: {
         databaseId: id("database"),
         groupBy: z.string().min(1).max(200).optional().describe("Property ID or name. Required unless `measures` is given."),
@@ -1009,7 +1009,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     {
       title: "Set row covers in bulk",
       description:
-        "Sets the page cover of up to 100 existing rows of one database, each from an image already attached to that row (`attachmentId`) or from a public http/https address (`url`, downloaded on the server and attached to the row first). An address follows the rules of import_images_from_urls (public hosts only, redirects checked, PNG/JPEG/GIF/WebP/AVIF read from the bytes, size limit, optional administrator host list); a cover accepts the same types. `coverPosition` (0 top to 100 bottom, default 50 when the cover changes) chooses the part shown. `operationKey` (1–64 characters) names the intent per row: retrying an item with the same key never downloads twice. One row once per call. Each item uses your rights on its row: a locked row, a row of another database or one you cannot edit is refused for that item only. Statuses: `applied`, `replayed` (the row already had this cover), `rejected`, `failed`, `not_attempted`. A replaced cover keeps its file (delete_attachment removes it).",
+        "Sets the page cover of up to 100 existing rows of one database, each from an image already attached to that row (`attachmentId`) or from a public http/https address (`url`, downloaded on the server and attached to the row first). An address follows the rules of import_images_from_urls (public hosts only, redirects checked, PNG/JPEG/GIF/WebP/AVIF read from the bytes, size limit, optional administrator host list); a cover accepts the same types. `coverPosition` (0 top to 100 bottom, default 50 when the cover changes) chooses the part shown. `operationKey` (1-64 characters) names the intent per row: retrying an item with the same key never downloads twice. One row once per call. Each item uses your rights on its row: a locked row, a row of another database or one you cannot edit is refused for that item only. Statuses: `applied`, `replayed` (the row already had this cover), `rejected`, `failed`, `not_attempted`. A replaced cover keeps its file (delete_attachment removes it).",
       inputSchema: {
         databaseId: bulkId,
         items: z
@@ -1551,28 +1551,28 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
 
   tool("issue_bulk_operation_ids", {
     title: "Issue bounded bulk operation identities",
-    description: "Issue 1–100 nonrenewable V2 identities for newly intended operations after fresh list_databases(includeBulkContract=true) discovery. Persist the exact identity and request before dispatch. Never issue a replacement for an uncertain previous mutation.",
+    description: "Issue 1-100 nonrenewable V2 identities for newly intended operations after fresh list_databases(includeBulkContract=true) discovery. Persist the exact identity and request before dispatch. Never issue a replacement for an uncertain previous mutation.",
     inputSchema: { databaseId: bulkId, targets: issuanceTargets },
     annotations: write,
   }, async ({ databaseId, targets }) => json(await call("POST", "/databases/" + encodeURIComponent(databaseId) + "/bulk-operation-ids", { targets })), true);
 
   tool("add_database_rows", {
     title: "Add database rows (bounded bulk)",
-    description: "Create 1–100 rows in one database. Obtain V2 operationIds from issue_bulk_operation_ids and retain them across retries; legacy UUIDs are replay-only. Sequential partial success; never blindly repeat indeterminate items. Values use native property IDs or names. Optional icon (emoji; null for none) and Markdown; bounded payload.",
+    description: "Create 1-100 rows in one database. Obtain V2 operationIds from issue_bulk_operation_ids and retain them across retries; legacy UUIDs are replay-only. Sequential partial success; never blindly repeat indeterminate items. Values use native property IDs or names. Optional icon (emoji; null for none) and Markdown; bounded payload.",
     inputSchema: { databaseId: bulkId, items: z.array(bulkCreateItem).min(1).max(MAX_BULK_ROWS) },
     annotations: write,
   }, async (args, signal) => bulkRows(args, "create", signal), true);
 
   tool("update_database_rows", {
     title: "Update database rows (bounded bulk)",
-    description: "Patch 1–100 existing rows in one database. Default requires each expectedRevision from query_database(includeRowRevision=true); use unconditional_patch explicitly only when intended. Optional icon (emoji; omitted keeps it, null clears it). Use server-issued V2 identities for new intents and reuse exact identities for retries; legacy UUIDs are replay-only.",
+    description: "Patch 1-100 existing rows in one database. Default requires each expectedRevision from query_database(includeRowRevision=true); use unconditional_patch explicitly only when intended. Optional icon (emoji; omitted keeps it, null clears it). Use server-issued V2 identities for new intents and reuse exact identities for retries; legacy UUIDs are replay-only.",
     inputSchema: { databaseId: bulkId, items: z.array(bulkUpdateItem).min(1).max(MAX_BULK_ROWS), conflictPolicy: conflictPolicy.optional() },
     annotations: write,
   }, async (args, signal) => bulkRows(args, "update", signal), true);
 
   tool("upsert_database_rows", {
     title: "Create or update database rows by a unique key (bounded bulk)",
-    description: "For 1–100 items, finds the row that holds the key of one unique constraint (see set_database_unique_constraints; `constraintId` from get_database_schema) and updates it, or creates the row when there is none. An item's `values` must give every column of the constraint; the key is matched with the constraint's own rules (trim, case, select by option; an empty key column never matches, and the item is rejected). Per item: `created`, `updated`, `unchanged` (the stored values already are these: nothing is written, no new revision), or `rejected` with a code (`empty_key`, `ambiguous_key` when several rows hold the key, `not_editable`, `locked`, validation codes). Items run in order, so a later item with the same key updates the row an earlier one created. No operation identities or receipts: the constraint is the guard, so repeating a run or a call that stopped is safe and an identical source reports `unchanged`. Sequential partial success with the bulk limits and a 15-second soft budget; no whole-batch transaction. Omitted cells stay unchanged, null clears; optional `icon`. A write counts as two native requests for the rate limit, an unchanged item as one.",
+    description: "For 1-100 items, finds the row that holds the key of one unique constraint (see set_database_unique_constraints; `constraintId` from get_database_schema) and updates it, or creates the row when there is none. An item's `values` must give every column of the constraint; the key is matched with the constraint's own rules (trim, case, select by option; an empty key column never matches, and the item is rejected). Per item: `created`, `updated`, `unchanged` (the stored values already are these: nothing is written, no new revision), or `rejected` with a code (`empty_key`, `ambiguous_key` when several rows hold the key, `not_editable`, `locked`, validation codes). Items run in order, so a later item with the same key updates the row an earlier one created. No operation identities or receipts: the constraint is the guard, so repeating a run or a call that stopped is safe and an identical source reports `unchanged`. Sequential partial success with the bulk limits and a 15-second soft budget; no whole-batch transaction. Omitted cells stay unchanged, null clears; optional `icon`. A write counts as two native requests for the rate limit, an unchanged item as one.",
     inputSchema: {
       databaseId: bulkId,
       constraintId: z.string().min(1).max(64).describe("A unique constraint of the database (get_database_schema: uniqueConstraints)."),

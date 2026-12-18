@@ -23,7 +23,7 @@ export function formatProp(data: DatabaseData, propertyId: string | null): Datab
 
 /** The tile's text: the calculation in its column's format, or as a number or a percentage when chosen. */
 export function statText(value: StatTileValue, format: StatFormat, data: DatabaseData, propertyId: string | null): string {
-  if (value.kind === "empty" || value.kind === "unavailable") return "—";
+  if (value.kind === "empty" || value.kind === "unavailable") return "-";
   const n = value.kind === "ratio" ? value.value : value.result.kind === "percent" ? value.result.value / 100 : value.result.value;
   if (format === "percent" || (format === "auto" && value.kind === "value" && value.result.kind === "percent")) {
     return numberFormat({ style: "percent", maximumFractionDigits: 1 }).format(n);
@@ -48,7 +48,7 @@ export interface AggregateSettings {
   format: StatFormat;
 }
 
-const dash: Shown = { text: "—", number: null, format: null };
+const dash: Shown = { text: "-", number: null, format: null };
 
 /**
  * The figure of an aggregate Value block when it must read like a Stat tile: a ratio of two calculations, a chosen number
@@ -78,7 +78,7 @@ export function aggregateShown(data: DatabaseData, rows: DatabaseRow[], a: Aggre
 
 /** A calculation of the Value block in its own display: the property's format, a rollup's target for rollups. */
 export function shownCalc(result: CalcResult | null, prop: DatabaseProperty | null, data: DatabaseData): Shown {
-  if (!result) return { text: "–", number: null, format: null };
+  if (!result) return { text: "-", number: null, format: null };
   const fmtProp = prop?.type === "rollup" ? (data.rollupTargets[prop.id] ?? null) : prop;
   const format = (n: number) => formatCalc({ ...result, value: n } as CalcResult, fmtProp);
   if (result.kind === "date") return { text: formatCalc(result, fmtProp), number: null, format: null };

@@ -176,8 +176,8 @@ export function PdfViewer({
     if (!pdf) return;
     const href = new URL(pdfHighlightPath(pdf.pageId, pdf.attachmentId, h.id), location.origin).href;
     const source = t("pdf.quoteSource", { name: pdf.filename, page: h.page });
-    const html = `<blockquote><p>${escapeHtml(h.text)}</p></blockquote><p>— <a href="${escapeHtml(href)}">${escapeHtml(source)}</a></p>`;
-    const plain = `« ${h.text} »\n— ${source} (${href})`;
+    const html = `<blockquote><p>${escapeHtml(h.text)}</p></blockquote><p>- <a href="${escapeHtml(href)}">${escapeHtml(source)}</a></p>`;
+    const plain = `« ${h.text} »\n- ${source} (${href})`;
     try {
       await navigator.clipboard.write([
         new ClipboardItem({ "text/html": new Blob([html], { type: "text/html" }), "text/plain": new Blob([plain], { type: "text/plain" }) }),
@@ -608,7 +608,7 @@ function QuoteDialog({ highlight, filename, onClose }: { highlight: PdfHighlight
       <blockquote className="mb-3 line-clamp-4 border-l-2 border-neutral-300 pl-3 text-sm text-neutral-600 dark:border-neutral-600 dark:text-neutral-300">
         {highlight.text}
       </blockquote>
-      <p className="mb-3 text-xs text-neutral-500">— {t("pdf.quoteSource", { name: filename, page: highlight.page })}</p>
+      <p className="mb-3 text-xs text-neutral-500">- {t("pdf.quoteSource", { name: filename, page: highlight.page })}</p>
       {done ? (
         <div className="space-y-4 text-sm" data-pdf-quoted>
           <p>{t("pdf.quoted")}</p>

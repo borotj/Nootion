@@ -60,7 +60,7 @@ export function createRecurrences(app: FastifyInstance) {
       timeZone: "UTC",
     });
     const name = template.title.trim() || tIn(locale, "common.untitled");
-    const title = `${name} — ${label}`;
+    const title = `${name} - ${label}`;
     if (template.kind === "row" && template.parentId) {
       const values = rule.dateProperty ? { [rule.dateProperty]: { start: date, end: null } } : {};
       const made = await call<{ row: { id: string } }>(author.id, locale, "POST", `/databases/${template.parentId}/rows`, { templateId: template.id, values });

@@ -867,7 +867,7 @@ function DateRangeValue({ value, onChange, compact }: { value: ViewFilter["value
       }`}
     >
       <div className="text-[10px] uppercase tracking-wide text-neutral-400">{label}</div>
-      <div className={`truncate ${day ? "" : "text-neutral-400"}`}>{day ? dateLabel(day) : "—"}</div>
+      <div className={`truncate ${day ? "" : "text-neutral-400"}`}>{day ? dateLabel(day) : "-"}</div>
     </div>
   );
   return (

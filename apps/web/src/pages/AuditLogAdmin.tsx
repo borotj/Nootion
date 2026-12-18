@@ -112,7 +112,7 @@ function Target({ e }: { e: AuditEvent }) {
     const text = t(key, { id: id ?? "" });
     return <span>{text === key ? target.label : text}</span>;
   }
-  const label = target.label || (target.type === "page" || target.type === "form" ? t("common.untitled") : "—");
+  const label = target.label || (target.type === "page" || target.type === "form" ? t("common.untitled") : "-");
   const linkable = (target.type === "page" || target.type === "form") && target.id && e.action !== "page.deleted";
   return linkable ? (
     <Link

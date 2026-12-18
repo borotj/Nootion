@@ -68,16 +68,16 @@ describe("Value block parity with the Stat tile", () => {
   });
 
   it("shows a dash, never 0, for a source without rows or a ratio over a zero divisor", () => {
-    expect(valueText([], null, "count_all", null, "auto")).toBe("—");
+    expect(valueText([], null, "count_all", null, "auto")).toBe("-");
     expect(valueText([], "amount", "sum", null, "auto")).toBe(statTextOf([], { calc: "sum", propertyId: "amount" }, null, "auto"));
     const noneChecked = [row("1", { done: false }), row("2", { done: false })];
     const divisor = { calc: "checked", propertyId: "done" } as StatMeasure;
-    expect(valueText(noneChecked, null, "count_all", divisor, "auto")).toBe("—");
-    expect(statTextOf(noneChecked, { calc: "count_all", propertyId: null }, divisor, "auto")).toBe("—");
+    expect(valueText(noneChecked, null, "count_all", divisor, "auto")).toBe("-");
+    expect(statTextOf(noneChecked, { calc: "count_all", propertyId: null }, divisor, "auto")).toBe("-");
   });
 
   it("flags a figure that cannot be computed", () => {
-    expect(aggregateShown(data, rows, { property: "missing", fn: "sum", ratio: null, format: "number" })).toMatchObject({ text: "—", unavailable: true });
+    expect(aggregateShown(data, rows, { property: "missing", fn: "sum", ratio: null, format: "number" })).toMatchObject({ text: "-", unavailable: true });
     expect(aggregateShown(data, rows, { property: "amount", fn: "sum", ratio: { calc: "sum", propertyId: "missing" }, format: "auto" })).toMatchObject({ unavailable: true });
   });
 

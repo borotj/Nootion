@@ -131,7 +131,7 @@ export function CalendarGrid({
   const title =
     mode === "month"
       ? a.toLocaleDateString(intlLocale(), { month: "long", year: "numeric" })
-      : `${dateOf(days[0]!).toLocaleDateString(intlLocale(), { day: "numeric", month: "short" })} – ${dateOf(days[6]!).toLocaleDateString(intlLocale(), { day: "numeric", month: "short", year: "numeric" })}`;
+      : `${dateOf(days[0]!).toLocaleDateString(intlLocale(), { day: "numeric", month: "short" })} - ${dateOf(days[6]!).toLocaleDateString(intlLocale(), { day: "numeric", month: "short", year: "numeric" })}`;
   const weekdays = days.slice(0, 7).map((d) => dateOf(d).toLocaleDateString(intlLocale(), { weekday: "short" }));
   const btn = "rounded p-1 text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800";
   const seg = (on: boolean) =>
@@ -236,7 +236,7 @@ export function CalendarGrid({
                     <span className={goesOn ? undefined : "max-sm:line-clamp-3 max-sm:break-words"}>
                       {isFirst && entry.startTime && (
                         <span className="mr-1 tabular-nums opacity-70">
-                          {!goesOn && entry.endTime ? `${entry.startTime}–${entry.endTime}` : entry.startTime}
+                          {!goesOn && entry.endTime ? `${entry.startTime}-${entry.endTime}` : entry.startTime}
                         </span>
                       )}
                       {!isFirst && <span className="mr-0.5 opacity-50">↳</span>}

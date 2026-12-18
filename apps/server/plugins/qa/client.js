@@ -383,7 +383,7 @@ export function activate(nootion) {
             "select",
             { className: "qa-input", style: { width: "auto" }, value: resume, onChange: (e) => setResume(e.target.value) },
             h("option", { value: "" }, T.choose),
-            set.runs.map((r) => h("option", { key: r.id, value: r.id }, r.title || "—")),
+            set.runs.map((r) => h("option", { key: r.id, value: r.id }, r.title || "-")),
           ),
           h(Button, { type: "button", variant: "ghost", disabled: !resume, onClick: () => onStarted(resume, null) }, "→"),
         ),
@@ -647,14 +647,14 @@ export function activate(nootion) {
     for (const c of shown) {
       if (data.suites.length && c.suite !== suite) {
         suite = c.suite;
-        rows.push(h("div", { key: `s-${suite}`, className: "qa-suite" }, optionOf(data.suites, suite)?.name ?? "—"));
+        rows.push(h("div", { key: `s-${suite}`, className: "qa-suite" }, optionOf(data.suites, suite)?.name ?? "-"));
       }
       const prio = optionOf(data.priorities, c.priority);
       rows.push(
           h(
             "div",
             { key: c.id, className: "qa-c", title: c.title },
-            c.deleted ? h("span", { style: { opacity: 0.6 } }, c.title, ` (${T.deleted})`) : h("a", { className: "qa-case", href: pageUrl(c.id) }, c.title || "—"),
+            c.deleted ? h("span", { style: { opacity: 0.6 } }, c.title, ` (${T.deleted})`) : h("a", { className: "qa-case", href: pageUrl(c.id) }, c.title || "-"),
             prio && h("span", { className: "qa-tag", style: { background: OPTION_COLORS[prio.color] ?? OPTION_COLORS.gray } }, prio.name),
           ),
           ...columns.map((p) => {
@@ -700,7 +700,7 @@ export function activate(nootion) {
       h(
         Head,
         null,
-        h("span", { className: "qa-title" }, data.run.title || "—"),
+        h("span", { className: "qa-title" }, data.run.title || "-"),
         data.run.version && h("span", { className: "qa-sub" }, data.run.version),
         h("span", { className: `qa-badge ${data.run.status === "done" ? "done" : ""}` }, data.run.status === "done" ? T.done : T.open),
         h("a", { className: "qa-link", href: pageUrl(data.run.id), style: { marginLeft: "auto" } }, "↗"),

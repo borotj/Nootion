@@ -200,7 +200,7 @@ function FormFieldInput({ field, value, onChange }: { field: FormField; value: u
         <label className="block">
           {label}
           <Select className="w-full py-2" value={text} required={field.required} onChange={(e) => onChange(e.target.value)}>
-            <option value="">—</option>
+            <option value="">-</option>
             {(field.options ?? []).map((o) => (
               <option key={o} value={o}>
                 {o}
@@ -214,7 +214,7 @@ function FormFieldInput({ field, value, onChange }: { field: FormField; value: u
         <label className="block">
           {label}
           <Select className="w-full py-2" value={text} required={field.required} onChange={(e) => onChange(e.target.value)}>
-            <option value="">—</option>
+            <option value="">-</option>
             {(users.data ?? []).map((u) => (
               <option key={u.id} value={u.id}>
                 {u.name}

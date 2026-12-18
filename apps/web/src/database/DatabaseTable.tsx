@@ -524,7 +524,7 @@ export function TableView({
                     {fn ? (
                       <>
                         <span className="truncate text-neutral-400">{calcShort(fn)}</span>
-                        <span className="font-medium tabular-nums text-neutral-800 dark:text-neutral-200">{result ? formatCalc(result, calcFormatProp(data, c.prop)) : "—"}</span>
+                        <span className="font-medium tabular-nums text-neutral-800 dark:text-neutral-200">{result ? formatCalc(result, calcFormatProp(data, c.prop)) : "-"}</span>
                       </>
                     ) : (
                       <span className="opacity-0 group-hover/calc:opacity-100">{t("table.calculate")}</span>

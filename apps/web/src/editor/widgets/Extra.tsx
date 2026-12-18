@@ -371,7 +371,7 @@ export function QuoteView({ node, updateAttributes, editor, extension }: NodeVie
         <figure key={text} className={`${box} relative animate-[nt-fade-in_400ms_ease-out] pl-10`} data-quote>
           <span className="absolute top-1 left-3 font-serif text-5xl leading-none text-neutral-200 dark:text-neutral-700">“</span>
           <p className="text-lg leading-relaxed text-pretty">{text}</p>
-          {by && <figcaption className="mt-2 text-sm text-neutral-500">— {by}</figcaption>}
+          {by && <figcaption className="mt-2 text-sm text-neutral-500">- {by}</figcaption>}
         </figure>
       )}
       {settings.panel(
@@ -392,7 +392,7 @@ export function QuoteView({ node, updateAttributes, editor, extension }: NodeVie
           {data && (
             <Field label={t("widget.quoteAuthor")}>
               <select className={field} value={authorProp?.id ?? ""} onChange={(e) => updateAttributes({ authorProp: e.target.value || null })}>
-                <option value="">—</option>
+                <option value="">-</option>
                 {data.properties
                   .filter((p) => p.type === "text" || p.type === "select" || p.type === "status")
                   .map((p) => (
