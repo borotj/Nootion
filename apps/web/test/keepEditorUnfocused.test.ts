@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type React from "react";
 import { focusOnOpen, keepEditorUnfocused } from "../src/lib/mobile";
 
 /**
