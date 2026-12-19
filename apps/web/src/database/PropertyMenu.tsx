@@ -41,6 +41,7 @@ import { ButtonEditor } from "../buttons/ButtonEditor";
 import { newOption, statusGroupLabel } from "./OptionPicker";
 import { askConfirm } from "../lib/confirm";
 import { visibilityLabel } from "./propertyVisibility";
+import { focusOnOpen } from "../lib/mobile";
 
 /** Settings of a column: name, type, type options, hide, delete. */
 export function PropertyMenu({
@@ -76,7 +77,7 @@ export function PropertyMenu({
   return (
     <div className="space-y-2 p-1">
       <input
-        autoFocus
+        autoFocus={focusOnOpen()}
         aria-label={t("property.name")}
         value={name}
         onChange={(e) => setName(e.target.value)}

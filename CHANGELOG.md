@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- On a phone or tablet, pressing a button, a link or a checkbox in any block of a page or of a row's body (view bar buttons such as Properties, Format or Templates, button blocks, widgets, synced blocks…) no longer opens the keyboard: one guard on the editor replaces the one on database and calendar blocks. The menus for picking from a list (add filter, select options, view menu, property menu, relation picker, linked view picker, row menu) no longer focus their text field when they open on a touch screen; tapping the field does.
 - On a phone or tablet, pressing a button ("Show more", "Show all"), a link or a checkbox inside a database or calendar block of a page no longer opens the keyboard: the focus is no longer handed to the page's editor around the block.
 - On a phone or tablet, tapping a card, row or event of a database or calendar block inside a page no longer moves the focus to the page's editor: the keyboard no longer opens and text is no longer selected behind the panel that the tap opens.
 - API tokens (and so agents) can no longer create, change, remove or read the public form of a database through `/api/databases/:id/form`: managing a public link is for people.

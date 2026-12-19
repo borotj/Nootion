@@ -34,7 +34,7 @@ import { BlockSelection, BlockSelectionKeys, blockRange } from "./blockSelection
 import { SelectionSync } from "./selectionSync";
 import { MoveToPage } from "./moveToPage";
 import { BlockFlash, EditTracking, findBlockById, findTaskByRank, flashBlock } from "./blockAttrs";
-import { useIsTouch } from "../lib/mobile";
+import { keepEditorUnfocused, useIsTouch } from "../lib/mobile";
 import type { CommentThread } from "@nootion/shared";
 import { CommentHighlights, selectionAnchor, setCommentHighlights } from "../comments/highlights";
 import type { DraftAnchor } from "../comments/CommentsPanel";
@@ -356,7 +356,7 @@ function CollabEditor({
       )}
       {waiting && <SkeletonLines count={5} className="pt-1" />}
       {/* Shown once its content is there, fading in (the animation plays again when it stops being hidden). */}
-      <EditorContent editor={editor} className={waiting ? "hidden" : "nt-fade"} />
+      <EditorContent editor={editor} className={waiting ? "hidden" : "nt-fade"} onMouseDown={keepEditorUnfocused} />
     </div>
   );
 }

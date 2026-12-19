@@ -41,6 +41,7 @@ import { useUserDirectory } from "../lib/queries";
 import { dbKey, useDatabase, viewMutationKey } from "./hooks";
 import { useOnline } from "../lib/api";
 import { pageTitle } from "../lib/tree";
+import { focusOnOpen } from "../lib/mobile";
 
 /**
  * Filters of a view. Simple filters are chips above the rows, one column each, all applied;
@@ -394,7 +395,7 @@ export function AddFilterMenu({
   return (
     <Popover anchor={anchor} onClose={onClose} width={260}>
       <input
-        autoFocus
+        autoFocus={focusOnOpen()}
         value={query}
         onChange={(e) => {
           setQuery(e.target.value);
