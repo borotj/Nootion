@@ -5,7 +5,6 @@ import { EditorContent, useEditor } from "@tiptap/react";
 import type { JSONContent } from "@tiptap/core";
 import { BODY_PREVIEW_BATCH, t, type ClientPluginInfo, type DatabaseRow, type DatabaseViewInfo, type RowBodyPreview } from "@nootion/shared";
 import { api, useOnline } from "../lib/api";
-import { keepEditorUnfocused } from "../lib/mobile";
 import { baseExtensions } from "../editor/extensions";
 import { usePlugins } from "../plugins/registry";
 
@@ -92,7 +91,7 @@ function BodyEditor({ rowId, content, excerpt, className, plugins }: { rowId: st
   return (
     <InsideRowBody.Provider value>
       <div className={className} data-row-body={excerpt ? "excerpt" : "full"}>
-        <EditorContent editor={editor} onMouseDown={keepEditorUnfocused} />
+        <EditorContent editor={editor} />
       </div>
     </InsideRowBody.Provider>
   );
