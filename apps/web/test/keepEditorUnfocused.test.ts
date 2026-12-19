@@ -3,22 +3,17 @@ import type React from "react";
 import { focusOnOpen, keepEditorUnfocused } from "../src/lib/mobile";
 
 /**
- * A press inside an editor, with the parts of the DOM the handler reads: `region` is what the target sits in
- * (a non-editable block, or the editable text of the page), `field` is the text field found above the target, if any
- * (inside the block or in the editor around it), and `inEditor` tells whether the target is in the editor.
+ * A press inside an editor, with the parts of the DOM the handler reads. `region` is what the target sits in (a
+ * non-editable block, or the editable text of the page); `field` is the text field found above the target, if any:
+ * inside the block, or the editor around it, which is a contenteditable too and is above every block.
  */
-function press(opts: { coarse: boolean; region?: "block" | "text"; field?: "inside" | "outside" | null; inEditor?: boolean }) {
+function press(opts: { coarse: boolean; region?: "block" | "text"; field?: "inside" | "editor" | null }) {
   vi.stubGlobal("window", { matchMedia: () => ({ matches: opts.coarse }) });
   const field = {};
-  const region = { getAttribute: () => (opts.region === "text" ? "true" : "false") };
-  const target = { closest: (selector: string) => (selector === "[contenteditable]" ? region : opts.field ? field : null) };
+  const block = { getAttribute: () => (opts.region === "text" ? "true" : "false"), contains: (el: unknown) => opts.field === "inside" && el === field };
+  const target = { closest: (selector: string) => (selector === "[contenteditable]" ? block : opts.field ? field : null) };
   const preventDefault = vi.fn();
-  const event = {
-    target,
-    currentTarget: { contains: (el: unknown) => (el === target ? opts.inEditor !== false : opts.field === "inside" && el === field) },
-    preventDefault,
-  } as unknown as React.MouseEvent;
-  keepEditorUnfocused(event);
+  keepEditorUnfocused({ target, currentTarget: {}, preventDefault } as unknown as MouseEvent);
   return preventDefault;
 }
 
@@ -34,15 +29,11 @@ describe("keepEditorUnfocused", () => {
   });
 
   it("is not stopped by the editor around the block, which is a contenteditable too", () => {
-    expect(press({ coarse: true, field: "outside" })).toHaveBeenCalled();
+    expect(press({ coarse: true, field: "editor" })).toHaveBeenCalled();
   });
 
   it("leaves the text of the page alone", () => {
     expect(press({ coarse: true, region: "text", field: null })).not.toHaveBeenCalled();
-  });
-
-  it("leaves a press coming from a menu rendered outside the editor alone", () => {
-    expect(press({ coarse: true, field: null, inEditor: false })).not.toHaveBeenCalled();
   });
 
   it("does nothing with a mouse", () => {

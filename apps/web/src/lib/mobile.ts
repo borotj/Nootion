@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 
 function useMedia(query: string): boolean {
   const media = window.matchMedia(query);
@@ -23,19 +23,33 @@ export const useIsTouch = () => useMedia("(hover: none) and (pointer: coarse)");
  * to the editor around the block, buttons, links and checkboxes included (Safari does not focus them, so the focus
  * goes to the nearest focusable ancestor). The press is part of the tap, so the phone opens its keyboard and selects
  * text under whatever the tap opens. The click still happens.
+ *
+ * A native listener on purpose: a block is rendered through a React portal, whose events bubble to the component
+ * that renders the editor's portals, not to the element around the editor, so a React handler there never sees them.
  */
 const TEXT_ENTRY = "textarea, select, [contenteditable='true'], input:not([type='checkbox'], [type='radio'], [type='button'], [type='submit'], [type='reset'])";
 
-export function keepEditorUnfocused(e: React.MouseEvent) {
+export function keepEditorUnfocused(e: MouseEvent) {
   if (!window.matchMedia("(pointer: coarse)").matches) return;
   const target = e.target as HTMLElement;
-  // From a menu or popover rendered outside the editor (React still delivers it here): not ours.
-  if (!e.currentTarget.contains(target)) return;
   // Only inside a block: the text of the page is the editor's own.
-  if (target.closest?.("[contenteditable]")?.getAttribute("contenteditable") !== "false") return;
+  const block = target.closest?.("[contenteditable]");
+  if (block?.getAttribute("contenteditable") !== "false") return;
+  // A text field of the block takes the focus; the editor around it is a contenteditable too, so it doesn't count.
   const field = target.closest?.(TEXT_ENTRY);
-  if (field && e.currentTarget.contains(field)) return;
+  if (field && block.contains(field)) return;
   e.preventDefault();
+}
+
+/** Ref for the element around an editor: applies `keepEditorUnfocused` to the presses inside it. */
+export function useKeepEditorUnfocused() {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    el?.addEventListener("mousedown", keepEditorUnfocused);
+    return () => el?.removeEventListener("mousedown", keepEditorUnfocused);
+  }, []);
+  return ref;
 }
 
 /**
