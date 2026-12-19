@@ -66,6 +66,7 @@ import { boardGroupProp } from "./BoardView";
 import type { useDatabaseActions } from "./hooks";
 import { api } from "../lib/api";
 import { askConfirm } from "../lib/confirm";
+import { focusOnOpen } from "../lib/mobile";
 
 type Actions = ReturnType<typeof useDatabaseActions>;
 
@@ -568,7 +569,7 @@ function ViewMenu({
   return (
     <div>
       <input
-        autoFocus
+        autoFocus={focusOnOpen()}
         aria-label={t("view.name")}
         value={name}
         onChange={(e) => setName(e.target.value)}

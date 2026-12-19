@@ -12,6 +12,7 @@ import { IconPanel, remember } from "../components/IconPicker";
 import type { useDatabaseActions } from "./hooks";
 import { useOpenRow } from "../components/RowPeek";
 import { askConfirm } from "../lib/confirm";
+import { focusOnOpen } from "../lib/mobile";
 
 type Actions = ReturnType<typeof useDatabaseActions>;
 
@@ -156,7 +157,7 @@ export function RowMenu({
       <div role="menu" aria-label={t("rowMenu.label")} data-row-menu>
         <input
           ref={search}
-          autoFocus
+          autoFocus={focusOnOpen()}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {

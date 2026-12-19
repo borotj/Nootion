@@ -7,6 +7,7 @@ import { useDatabaseList, type useDatabaseActions } from "./hooks";
 import { usePluginPropertyTypes } from "../plugins/registry";
 import { pageTitle } from "../lib/tree";
 import { pageIcon } from "../lib/icons";
+import { focusOnOpen } from "../lib/mobile";
 
 type Actions = ReturnType<typeof useDatabaseActions>;
 
@@ -151,7 +152,7 @@ function RelationSetup({ data, onCreate }: { data: DatabaseData; onCreate: (data
     <div>
       <div className="px-2 py-1 text-xs text-neutral-500">{t("relation.which")}</div>
       <input
-        autoFocus
+        autoFocus={focusOnOpen()}
         value={query}
         onChange={(e) => setQuery(e.target.value)}
         placeholder={t("relation.search")}

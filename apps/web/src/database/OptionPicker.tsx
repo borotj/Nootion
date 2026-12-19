@@ -4,6 +4,7 @@ import { OPTION_COLORS, STATUS_GROUPS, orderedOptions, statusGroupOf, type Datab
 import { OPTION_CLASSES } from "./format";
 import { t } from "@nootion/shared";
 import { randomId } from "../lib/browser";
+import { focusOnOpen } from "../lib/mobile";
 
 /** An option's pill; a status shows a dot before its name, like Notion, filled as the work advances. */
 export function OptionChip({ option, status }: { option: SelectOption; status?: boolean }) {
@@ -51,7 +52,7 @@ export function OptionPicker({
   return (
     <div>
       <input
-        autoFocus
+        autoFocus={focusOnOpen()}
         value={query}
         onChange={(e) => setQuery(e.target.value)}
         onKeyDown={async (e) => {
