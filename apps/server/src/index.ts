@@ -31,6 +31,8 @@ purgeExpiredSessions(db);
 void cleanOrphanFiles(db, config.dataDir).catch((err) => app.log.warn({ err }, "Couldn't remove orphan files"));
 purgeOrphanViews(db);
 purgeOldAuditEvents(db);
+// sweepUnusedAttachments (attachment-uses.ts) is deliberately not scheduled: a file uploaded without being placed in
+// a page must not disappear on its own. Files are deleted on request only.
 purgeUploadTickets(db);
 purgeDownloadTickets(db);
 setInterval(

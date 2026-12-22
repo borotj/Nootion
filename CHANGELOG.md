@@ -5,6 +5,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Changed
+
+- Synchronized with upstream v6.2.0 (includes v6.0.1 and v6.1.0). One migration renumbered after the downstream ones (data folders of upstream v6.1.0 and v6.2.0 upgrade). Unlike upstream, attached files that nothing shows are not deleted on their own after 7 days: they are deleted on request only. A column is dragged with a mouse or a pen, not by touch. The view search looks in every row of a linked view.
+
 ### Fixed
 
 - On a phone or tablet, pressing a button, a link or a checkbox in any block of a page or of a row's body (view bar buttons such as Properties, Format or Templates, button blocks, widgets, synced blocks…) no longer opens the keyboard: one guard on the editor replaces the one on database and calendar blocks. The menus for picking from a list (add filter, select options, view menu, property menu, relation picker, linked view picker, row menu) no longer focus their text field when they open on a touch screen; tapping the field does.
@@ -42,6 +46,102 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Sidebar: the shortcuts (Quick capture, Home, Notifications, Tasks, All pages, Graph) sit under a "Shortcuts" heading
   that folds them away, and can show as one row of icons instead of labelled rows. On phones the icons are the default
   (44 px targets, about a fifth of the height); elsewhere the rows stay. Both choices are remembered on the device.
+
+## [6.2.0] - 2026-12-22
+
+### Added
+
+- Spreadsheet-style keyboard in tables (#125): arrow keys move from cell to cell (Ctrl/Cmd + arrow to the edge),
+  Home and End along the row, Enter or F2 edits, Enter saves and Escape cancels without leaving the cell. Typing a
+  letter starts editing the cell with it, or searches the options of a select, multi-select or status cell. Space or
+  Enter ticks a checkbox and presses a button. The table is a single Tab stop: Tab walks along the row, then on to the
+  next one.
+- Fill cells by dragging: a small blue handle at the bottom right of a cell copies its value to the cells it is
+  pulled over, up or down the column, as in a spreadsheet. The cells to fill are outlined, Escape gives up. Every
+  column you can type in has one; computed columns don't.
+- Search a view (#126): a magnifier in the toolbar of every database view filters its rows as you type, on top of the
+  view's filters and sort, in every layout and on phones. It looks in the title, text, URL, e-mail and phone columns and
+  the names of the options chosen; every word must match, case and accents ignored. The search isn't saved in the view.
+- Reorder the options of a select, multi-select or status column (#123): up and down arrows and a grip in the column
+  settings, and on a computer a grip on each option of a cell's menu. The new order shows everywhere (cell menus, board
+  groups, filters), and cells keep their option. A status option dragged onto another category joins it.
+
+- Android app: a **Switch server** button, in the sidebar, on the sign-in page and in the command palette, goes back to
+  the list of servers. Before, only the system back button did. The server picker of the Android app now speaks only of
+  servers.
+
+### Changed
+
+- Moving a table column is smooth: the whole column lifts and follows the pointer, the others slide aside to show where
+  it will land, and it glides into place on release. The table scrolls along near its edges and Escape puts the column
+  back. Nothing moves when the system asks to reduce motion. A column can now be dropped in the last place too.
+- Option menus of select, multi-select and status cells (#122): the options already chosen are listed first, the arrow
+  keys move through the options down to "Create", and Enter ticks the highlighted one or creates what was typed. The
+  search field no longer runs the spellchecker or autocorrect.
+- The search field of a cell's menu stays against the cell when the menu opens above it, on the bottom rows (#124).
+- Administration has one page per section (#121), each with its own address (`/admin/sso`, `/admin/backups`…) to
+  bookmark or send. `/admin` opens on Users, and old links (`/admin#sso`) lead to the new page.
+
+### Fixed
+
+- Android app: the page no longer goes under the status bar or the navigation bar (#127). Since Android 15, the header
+  sat under the clock and the bottom of pages under the navigation buttons.
+- Image viewer on touch screens: pinching an image away from its centre keeps the pinched spot between the fingers,
+  instead of sliding the image away (#120).
+
+### Security
+
+- Several access checks of the server were tightened, around guests and API tokens, desktop sync, live editing, the
+  first setup and single sign-on. Updating is recommended.
+- Single sign-on finds and creates accounts from the `email` claim only, no longer from sign-in names such as
+  `preferred_username` or `upn`. A provider that sends no `email` claim still signs in accounts already linked to it,
+  but no longer makes new ones (see [docs/SSO.md](docs/SSO.md)).
+- A connected app (an AI assistant, for example) that does nothing for 90 days has to be allowed again.
+
+## [6.1.0] - 2026-12-18
+
+### Added
+
+- Rename a PDF from its preview (#112): a pencil next to its name, in the block and in the full-screen view, renames
+  the file (the name it downloads under) and the title of the blocks that show it, in every page you can edit. A
+  block given a title of its own keeps it. Enter saves, Escape cancels; an empty name is refused and the extension
+  stays. Scripts can do it too: `PATCH /api/attachments/:id` with `{ "filename" }`.
+- Delete attached files (#115): **Delete file** in the menu of an image, video, audio, PDF or file block, and a button next
+  to each file of a file cell, remove the file from the server along with the block (or from the cell), after a
+  confirmation. Refused while another page, a cover, a template… still shows the file: the message says where. Files
+  nothing shows any more (deleted blocks, emptied cells, images dropped before they were placed) are deleted on
+  their own after 7 days, unless an older version of a page still shows them. Scripts can do it too:
+  `DELETE /api/attachments/:id`.
+- Audio block (#116): `/audio`, or a sound uploaded, dropped or pasted in a page, plays in the page with play/pause,
+  seek, time, volume and a speed button (1× to 2×), plus a download button. MP3, M4A, WAV, OGG, Opus, AAC and FLAC,
+  whatever name the browser gives them; a sound sent without a type is recognized by its extension. `.m4a` and
+  `.wav` files are now served inline, by parts, instead of downloading. Sounds already in file blocks play there too.
+  Imports turn audio blocks from other tools, `<audio>` tags and sounds linked alone on their line into audio blocks.
+
+### Fixed
+
+- Phones and tablets: tapping a link in an editable page opens it (#110), as a click does on a computer: a page of the
+  site in the app, another site in a new tab, an attached file in its viewer. Before, the tap put the caret in the
+  link and opened the keyboard. A long press still puts the caret in the link to edit it.
+- Image viewer on touch screens (#108): two fingers zoom the image (up to 6×) instead of the whole page, one finger
+  moves it once zoomed, a double tap zooms on that spot or back out, and a swipe down closes the viewer. A tap on an
+  image opens it (on an editable page, a first tap selects it and a second one opens it).
+- Images open full screen on locked pages too (#109): a click on an image of a locked page could open nothing.
+- PDF preview on phones (#114): two fingers zoom the pages (50 % to 300 %) around the pinched spot, and the zoom − and +
+  buttons are shown on small screens.
+- Opening a PDF or an image full screen takes the caret out of the page (#111): the phone's keyboard no longer stays
+  over the preview, and typing no longer writes into the page behind it (Safari, Firefox and the macOS app too).
+- Links to attached files (`/api/attachments/…`) open like the file's block (#113): a PDF in the viewer, an image in
+  the image viewer, other files downloaded. Before, they sent the app back to the home page and broke Back (in the
+  installed app especially), or opened the browser's sign-in page from the desktop app.
+- An uploaded page icon in an inline link to a page is aligned with the text again (#106).
+
+## [6.0.1] - 2026-12-16
+
+### Fixed
+
+- Docker image: the 6.0.0 image was never published, because its build crashed while emulating arm64. Each platform
+  is now built on a machine of its own kind, and 6.0.1 brings the image for both amd64 and arm64.
 
 ## [6.0.0] - 2026-12-16
 

@@ -51,6 +51,8 @@ export const UPSTREAM_EQUIVALENTS: Record<string, string[]> = {
   "0072_page_properties": ["b61970a0c0fffbb448e31a8b83b9cbe0156c994393a5f03a1fd60c7920672fd3"],
   // Upstream v6.0.0 0062_name_new_pages.
   "0073_name_new_pages": ["51efbc97dc0f71095f456dfdcae852eef0433d083fdc19e6e807b0ade0330865"],
+  // Upstream v6.1.0 0063_unused_attachments.
+  "0074_unused_attachments": ["114ac650d2a7bff2d44290169818b8d054d6d2de435f4e97619bada4c9bcdbc6"],
 };
 
 /**

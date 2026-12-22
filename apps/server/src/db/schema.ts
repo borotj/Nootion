@@ -446,6 +446,16 @@ export const downloadTickets = sqliteTable(
   },
   (t) => [index("download_tickets_user_idx").on(t.userId), index("download_tickets_db_idx").on(t.databaseId)],
 );
+/**
+ * Attached files that nothing showed at the last sweep (attachment-uses.ts), and since when: one still unused after
+ * a grace period is deleted, row and file. One used again leaves this table.
+ */
+export const attachmentUnused = sqliteTable("attachment_unused", {
+  attachmentId: text("attachment_id")
+    .primaryKey()
+    .references(() => attachments.id, { onDelete: "cascade" }),
+  since: integer("since", { mode: "timestamp_ms" }).notNull(),
+});
 
 export const databaseProperties = sqliteTable(
   "database_properties",

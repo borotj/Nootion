@@ -29,7 +29,8 @@ The connection then shows in **My account › API tokens** as a *connected app*.
 once. Signing in again from Claude asks you again.
 
 Behind the scenes this is OAuth 2.1 with PKCE and dynamic client registration: Claude registers itself, gets a code
-once you allow it, and exchanges it for an access token that lasts an hour and that it renews by itself.
+once you allow it, and exchanges it for an access token that lasts an hour and that it renews by itself. A connected
+app that makes no request for 90 days is disconnected: it has to be allowed again.
 
 ## Connecting Claude Code or another agent
 
@@ -213,6 +214,7 @@ Reuse exact creation key/settings on retry; matching state is returned without d
 
 Features integrated from upstream (tracker issue #215). Delivered with the v6.0.0 alignment: the Value block (`metric` widget mode), the chart function, date period and running total (chart tools and `append_database_chart`), and how row properties are listed (`update_page` `propertiesDisplay`, property config `pageVisibility`). Delivered for v5.0.0: page fonts, daily notes and the template gallery (see above). Still without a tool:
 
+- From v6.1.0 and v6.2.0, to be classified in the follow-up delivery (#215): renaming an attached file and searching the rows of a view have no tool yet; audio files are not accepted by `upload_attachment` (use `create_upload_url`). Keyboard navigation, fill by dragging, column dragging and the Administration pages are interface only.
 - Chart title: upstream's `title` attribute is read when `chartTitle` is empty and cleared when the title is edited in the editor; tools only handle `chartTitle`.
 - Per-account choices (properties display by default, naming new pages, the daily-note template): personal settings of the signed-in person, not an agent's to change.
 - Public forms of databases, deliberately not exposed: they open an anonymous write path into a database, and the form's address is a secret. API tokens are refused on the form routes (`/api/databases/:id/form`), like the other public-link routes.
