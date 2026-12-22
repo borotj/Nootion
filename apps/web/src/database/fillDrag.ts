@@ -5,8 +5,11 @@ import { COMPUTED_TYPES, type CellValue, type PropertyType } from "@nootion/shar
  * down its column, and on release the cells passed over take that cell's value.
  */
 
-/** Whether a column's cells can be copied down: not those the database computes itself. */
-export const canFill = (type: PropertyType) => !COMPUTED_TYPES.includes(type);
+/**
+ * Whether a column's cells can be copied down: not those the database computes itself, nor files (a row's cell only
+ * takes files attached to that row).
+ */
+export const canFill = (type: PropertyType) => type !== "file" && !COMPUTED_TYPES.includes(type);
 
 /**
  * The rows filled when the handle of `from` is dropped on `to`, among the rows shown in that order: those from the

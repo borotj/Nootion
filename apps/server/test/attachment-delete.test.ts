@@ -175,6 +175,15 @@ describe("deleting an attached file", () => {
     expect(row(file)).toBeUndefined();
   });
 
+  it("keeps a file of a locked page, even when deleted from another page that shows it", async () => {
+    const file = await upload(boris, page);
+    const other = await boris.createPage(ws, "Autre");
+    await writeContent(app.collab, app.db, other, doc(pdf(file)));
+    expect((await boris.patch(`/api/pages/${page}`, { locked: true })).statusCode).toBe(200);
+    expect((await remove(boris, file, other)).statusCode).toBe(423);
+    expect(row(file)).toBeDefined();
+  });
+
   it("needs an editor of the file's page, and an unlocked page", async () => {
     const file = await upload(boris, page);
     await writeContent(app.collab, app.db, page, doc(pdf(file)));

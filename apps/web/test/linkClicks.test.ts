@@ -12,7 +12,7 @@ type Props = {
 
 const plugin = (navigate: ((path: string) => void) | null = null) => {
   const ext = LinkClicks.configure({ navigate });
-  const plugins = (ext.config.addProseMirrorPlugins as () => { props: Props }[]).call({ options: { navigate }, name: "linkClicks" });
+  const plugins = (ext.config.addProseMirrorPlugins as unknown as () => { props: Props }[]).call({ options: { navigate }, name: "linkClicks" });
   return plugins[0]!.props;
 };
 

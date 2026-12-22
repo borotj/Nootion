@@ -116,6 +116,8 @@ export const attachmentRoutes: FastifyPluginAsync = async (app) => {
     if (!a) throw notFound();
     const { page: own } = requirePageRole(db, user.id, a.pageId, "editor");
     const from = req.query.page ? requirePageRole(db, user.id, req.query.page, "editor").page : own;
+    // The page that owns the file is changed too: its lock holds, whatever page the request comes from.
+    assertUnlocked(own);
     assertUnlocked(from);
     const uses = attachmentUses(db, app.collab, a.id, { except: req.query.page ? from.id : null, history: false });
     if (uses.pageIds.size || uses.elsewhere) {

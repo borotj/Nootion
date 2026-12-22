@@ -121,14 +121,15 @@ export function DatabaseViews(props: ViewProps) {
   const viewRows = useMemo(() => slice ? data.rows : !online && hasRelationIdentityFilters(view?.config)
     ? null : applyViewOrUnavailable(ctx, view?.config ?? {}), [slice, data.rows, ctx, view?.config, online]);
   // The words of the view bar's search box. Rows added while searching stay shown, though they don't match yet.
-  const [search, setSearch] = useState<{ query: string; known: Set<string> }>({ query: "", known: new Set() });
+  // `known` is null until every row of the view is there: rows the server had not sent yet are not new ones.
+  const [search, setSearch] = useState<{ query: string; known: Set<string> | null }>({ query: "", known: null });
   const onSearch = (query: string) =>
-    setSearch((s) => ({ query, known: s.query.trim() || !query.trim() ? s.known : new Set(data.rows.map((r) => r.id)) }));
+    setSearch((s) => ({ query, known: !query.trim() ? null : (s.known ?? (data.slice ? null : new Set(data.rows.map((r) => r.id)))) }));
   const searching = !!search.query.trim();
   const rows = useMemo(() => {
     if (!viewRows || !search.query.trim()) return viewRows;
     const found = new Set(searchRows(viewRows, data.properties, search.query).map((r) => r.id));
-    return viewRows.filter((r) => found.has(r.id) || !search.known.has(r.id));
+    return viewRows.filter((r) => found.has(r.id) || (!!search.known && !search.known.has(r.id)));
   }, [viewRows, data.properties, search]);
   const requestRef = useRef(request);
   requestRef.current = request;
@@ -137,6 +138,9 @@ export function DatabaseViews(props: ViewProps) {
   useEffect(() => {
     if (partial) requestRef.current(Infinity);
   }, [partial]);
+  useEffect(() => {
+    if (searching && !data.slice && !search.known) setSearch((s) => ({ ...s, known: new Set(data.rows.map((r) => r.id)) }));
+  }, [searching, data.slice, search.known, data.rows]);
   const total = slice?.total ?? (whole ? rows?.length : undefined);
   const grouped = !!slice?.groups;
   const remote = useMemo(() => (total !== undefined && !searching ? { total, grouped, request: (n: number) => requestRef.current(n) } : null), [total, grouped, searching]);
@@ -907,6 +911,8 @@ export function TableView({
                 style={{ width: widthOf(c), ...motion.style }}
                 // Touch scrolls the table: a column moves with a mouse or a pen only.
                 onPointerDown={(e) => e.pointerType !== "touch" && startColumnDrag(e, i)}
+                // In a page, the block around the view must not start a drag of its own, which would cancel this one.
+                onMouseDown={(e) => structure && e.preventDefault()}
                 className={`relative shrink-0 select-none border-r border-neutral-200 dark:border-neutral-800 ${motion.className}`}
               >
                 <button
