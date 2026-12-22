@@ -309,8 +309,10 @@ Deleting a block leaves its file on the server, so that undoing brings it back. 
 **Delete file** in the menu of an image, video, audio, PDF or file block (the dots on its left), or the crossed-out file next
 to a file in a database cell, and confirm: the file is deleted along with the block, or taken out of the cell. It is
 refused while another page, a page in the trash, a cover or a template still shows the file, and the message names
-the pages you can see. Older versions of the page then show the file missing. Files that nothing shows
-any more (blocks deleted, cells emptied) are kept: nothing is deleted on its own.
+the pages you can see. Older versions of the page then show the file missing. Files that nothing has shown for 7 days
+(blocks deleted, cells emptied, images dropped before they were placed) are deleted on their own, unless an older
+version of a page still shows them. The server's [`UNUSED_FILES_DAYS`](DEPLOYMENT.md) setting changes this delay or
+turns the cleanup off.
 
 ## Audio block
 
