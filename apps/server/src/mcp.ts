@@ -968,7 +968,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     "upload_attachment",
     {
       title: "Upload an attachment",
-      description: "Attaches up to 1 MiB of base64-encoded file bytes to a page or database row. Accepts PNG, JPEG, GIF, WebP, PDF, plain text and audio (MP3, M4A, AAC, Ogg, WAV, WebM, FLAC). Returns the attachment ID and SHA-256. No URL or local path input. Use update_database_row to associate the ID with a file property.",
+      description: "Attaches up to 1 MiB of base64-encoded file bytes to a page or database row. Accepts PNG, JPEG, GIF, WebP, PDF, plain text and audio (MP3, M4A, AAC, Ogg, WAV, WebM, FLAC). Returns the attachment ID and SHA-256. No URL or local path input. Use update_database_row to associate the ID with a file property. A file left unplaced (not in content, a file cell or a cover) is deleted after a delay (7 days by default).",
       inputSchema: { pageId: id("page"), filename: z.string().min(1).max(255), mimeType: z.enum(attachmentMimeTypes), insertIntoPage: z.boolean().optional().describe("Also add the file to the end of the page: an image block for an image, a player for a sound, a link otherwise. Default false."), data: z.string().min(4).max(4 * Math.ceil(MAX_ATTACHMENT_UPLOAD / 3)) },
       annotations: write,
     },
@@ -979,7 +979,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     "create_upload_url",
     {
       title: "Create a single-use upload URL",
-      description: "Returns a short-lived, single-use URL for sending one file of up to the server's upload limit to a page or database row, for files too large for upload_attachment. The caller sends it from where the file is: curl -F file=@PATH URL. The response holds the attachment and its SHA-256; a failed or repeated attempt needs a new URL. Treat the URL as a secret.",
+      description: "Returns a short-lived, single-use URL for sending one file of up to the server's upload limit to a page or database row, for files too large for upload_attachment. The caller sends it from where the file is: curl -F file=@PATH URL. The response holds the attachment and its SHA-256; a failed or repeated attempt needs a new URL. A file left unplaced (not in content, a file cell or a cover) is deleted after a delay (7 days by default). Treat the URL as a secret.",
       inputSchema: { pageId: id("page"), expiresInSeconds: z.number().int().min(30).max(900).optional().describe("Default 300."), insertIntoPage: z.boolean().optional().describe("Also add the file to the end of the page once uploaded. Default false.") },
       annotations: write,
     },
@@ -1019,7 +1019,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     {
       title: "Set row covers in bulk",
       description:
-        "Sets the page cover of up to 100 existing rows of one database, each from an image already attached to that row (`attachmentId`) or from a public http/https address (`url`, downloaded on the server and attached to the row first). An address follows the rules of import_images_from_urls (public hosts only, redirects checked, PNG/JPEG/GIF/WebP/AVIF read from the bytes, size limit, optional administrator host list); a cover accepts the same types. `coverPosition` (0 top to 100 bottom, default 50 when the cover changes) chooses the part shown. `operationKey` (1-64 characters) names the intent per row: retrying an item with the same key never downloads twice. One row once per call. Each item uses your rights on its row: a locked row, a row of another database or one you cannot edit is refused for that item only. Statuses: `applied`, `replayed` (the row already had this cover), `rejected`, `failed`, `not_attempted`. A replaced cover keeps its file (delete_attachment removes it).",
+        "Sets the page cover of up to 100 existing rows of one database, each from an image already attached to that row (`attachmentId`) or from a public http/https address (`url`, downloaded on the server and attached to the row first). An address follows the rules of import_images_from_urls (public hosts only, redirects checked, PNG/JPEG/GIF/WebP/AVIF read from the bytes, size limit, optional administrator host list); a cover accepts the same types. `coverPosition` (0 top to 100 bottom, default 50 when the cover changes) chooses the part shown. `operationKey` (1-64 characters) names the intent per row: retrying an item with the same key never downloads twice. One row once per call. Each item uses your rights on its row: a locked row, a row of another database or one you cannot edit is refused for that item only. Statuses: `applied`, `replayed` (the row already had this cover), `rejected`, `failed`, `not_attempted`. A replaced cover's file, if nothing else shows it, is deleted after a delay (7 days by default), or at once with delete_attachment.",
       inputSchema: {
         databaseId: bulkId,
         items: z
@@ -1049,7 +1049,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     {
       title: "Delete an attachment",
       description:
-        "Deletes a file attached to a page or database row, for good. Refused while any page still uses it (as its cover, in its content or in a file cell, trashed pages included): the error names them. Saved page versions are not checked. A locked page refuses it.",
+        "Deletes a file attached to a page or database row, for good. Refused while anything still shows it (a page's cover, content or file cell, trashed pages included, a template, a site image…): the error names the pages. Saved page versions are not checked. A file nothing shows is also deleted by the server after a delay (7 days by default). A locked page refuses it.",
       inputSchema: { pageId: id("page or row"), attachmentId: id("attachment") },
       annotations: { ...write, destructiveHint: true },
     },
@@ -1122,7 +1122,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     {
       title: "Update a page",
       description:
-        "Changes a page's title, icon, cover or font, and, for a database row, how its properties are listed above its content. A cover is an image attachment of this page (upload it first with upload_attachment or create_upload_url) or a built-in gradient; null removes it and keeps the file (delete_attachment deletes it).",
+        "Changes a page's title, icon, cover or font, and, for a database row, how its properties are listed above its content. A cover is an image attachment of this page (upload it first with upload_attachment or create_upload_url) or a built-in gradient; null removes it; a file nothing shows any more is deleted after a delay (7 days by default), or at once with delete_attachment.",
       inputSchema: {
         pageId: id("page"),
         title: z.string().max(500).optional(),

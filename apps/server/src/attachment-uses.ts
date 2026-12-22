@@ -166,12 +166,12 @@ export function removeFileBlocks(parent: Y.XmlFragment | Y.XmlElement, id: strin
 let sweeping: Promise<number> | null = null;
 
 /**
- * Deletes the files nothing has shown for UNUSED_GRACE (a block deleted, a cell emptied, an image dropped before it
+ * Deletes the files nothing has shown for `grace` (a block deleted, a cell emptied, an image dropped before it
  * was placed): their row, then their file. Each pass notes the files it finds unused, and forgets those used again.
  * One pass at a time. Files of spaces kept in sync with a server (desktop app) are left to that server, which sees
  * every page that may show them.
  */
-export function sweepUnusedAttachments(db: Db, collab: Collab | null, dataDir: string, now = new Date()): Promise<number> {
+export function sweepUnusedAttachments(db: Db, collab: Collab | null, dataDir: string, now = new Date(), grace = UNUSED_GRACE): Promise<number> {
   sweeping ??= (async () => {
     const synced = db
       .select({ ws: syncLinks.workspaceId })
@@ -197,7 +197,7 @@ export function sweepUnusedAttachments(db: Db, collab: Collab | null, dataDir: s
       const old = tx
         .select({ id: attachmentUnused.attachmentId })
         .from(attachmentUnused)
-        .where(lte(attachmentUnused.since, new Date(now.getTime() - UNUSED_GRACE)))
+        .where(lte(attachmentUnused.since, new Date(now.getTime() - grace)))
         .all()
         .map((r) => r.id)
         .filter((id) => !used.has(id) && !isFileBusy(id));
@@ -215,6 +215,9 @@ export function sweepUnusedAttachments(db: Db, collab: Collab | null, dataDir: s
   });
   return sweeping;
 }
+
+/** Forgets what earlier sweeps noted: with the sweep off, a file may come back into use and leave it again unseen. */
+export const forgetUnused = (db: Db) => void db.delete(attachmentUnused).run();
 
 /** Since when nothing shows a file, as the last sweep saw; null for a file in use. */
 export const unusedSince = (db: Db, id: string) =>

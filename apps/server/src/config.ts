@@ -43,6 +43,8 @@ export interface Config {
   uploadUrlLimit?: number;
   /** Uploads per minute accepted on single-use addresses, per client address (UPLOAD_RATE_LIMIT, default 30). */
   uploadRatePerMinute?: number;
+  /** Days an attached file nothing shows any more is kept before it is deleted (UNUSED_FILES_DAYS, default 7); null: never. */
+  unusedFilesDays?: number | null;
   bulkRetentionDays?: number;
   bulkMaintenance?: boolean;
 }
@@ -98,6 +100,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     files: s3SettingsFromEnv(env),
     uploadUrlLimit: limit(env, "UPLOAD_URLS_MAX", 20, 1000),
     uploadRatePerMinute: limit(env, "UPLOAD_RATE_LIMIT", 30, 10_000),
+    unusedFilesDays: /^(off|false|no|0)$/i.test(env.UNUSED_FILES_DAYS?.trim() ?? "") ? null : limit(env, "UNUSED_FILES_DAYS", 7, 3650),
     bulkRetentionDays: Number(env.BULK_RECEIPT_RETENTION_DAYS ?? 90),
     bulkMaintenance: env.BULK_RECEIPT_MAINTENANCE === "true",
   };
