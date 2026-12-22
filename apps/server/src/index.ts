@@ -3,6 +3,7 @@ import { buildApp } from "./app.js";
 import { purgeExpiredSessions } from "./auth/sessions.js";
 import { purgeOldAuditEvents } from "./audit.js";
 import { cleanOrphanFiles } from "./attachments.js";
+import { forgetUnused, sweepUnusedAttachments } from "./attachment-uses.js";
 import { fileStore } from "./files.js";
 import { purgeUploadTickets } from "./upload-urls.js";
 import { purgeDownloadTickets } from "./database-transfer.js";
@@ -31,8 +32,16 @@ purgeExpiredSessions(db);
 void cleanOrphanFiles(db, config.dataDir).catch((err) => app.log.warn({ err }, "Couldn't remove orphan files"));
 purgeOrphanViews(db);
 purgeOldAuditEvents(db);
-// sweepUnusedAttachments (attachment-uses.ts) is deliberately not scheduled: a file uploaded without being placed in
-// a page must not disappear on its own. Files are deleted on request only.
+// Files nothing shows any more (deleted blocks, emptied cells): noted at each pass, deleted after a grace period.
+const unusedDays = config.unusedFilesDays;
+if (unusedDays) {
+  const sweepFiles = () =>
+    void sweepUnusedAttachments(db, app.collab, config.dataDir, new Date(), unusedDays * 24 * 60 * 60 * 1000)
+      .then((n) => n && app.log.info(`Deleted ${n} attached file(s) no longer used`))
+      .catch((err) => app.log.warn({ err }, "Couldn't delete unused attached files"));
+  setTimeout(sweepFiles, 60_000).unref();
+  setInterval(sweepFiles, 6 * 60 * 60 * 1000).unref();
+} else forgetUnused(db);
 purgeUploadTickets(db);
 purgeDownloadTickets(db);
 setInterval(

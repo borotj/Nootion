@@ -1,6 +1,6 @@
 import type { FastifyPluginAsync } from "fastify";
 import { eq, inArray, like } from "drizzle-orm";
-import { attachmentReferences, countFileBlocks, listAttachments, renameFileBlocks, sendAttachment, storeAttachment } from "../attachments.js";
+import { countFileBlocks, listAttachments, renameFileBlocks, sendAttachment, storeAttachment } from "../attachments.js";
 import { attachments, pages } from "../db/schema.js";
 import { fileStore, isFileBusy } from "../files.js";
 import { HttpError, notFound, parseBody, requireUser } from "../http.js";
@@ -29,21 +29,28 @@ export const attachmentRoutes: FastifyPluginAsync = async (app) => {
     return storeAttachment(app, { pageId: req.params.id, userId: user.id, file, insert: req.query.insert === "true" });
   });
 
-  // Deletes a file for good, once no page uses it any more: not its cover, its content or a file cell, in the trash too.
+  // Deletes a file for good, once nothing shows it any more (pages in the trash and open ones included). Older versions
+  // of pages don't count.
   app.delete<{ Params: { id: string; attachmentId: string } }>("/pages/:id/attachments/:attachmentId", async (req) => {
     const user = requireUser(req);
     const { page } = requirePageRole(db, user.id, req.params.id, "editor");
     const a = db.select().from(attachments).where(eq(attachments.id, req.params.attachmentId)).get();
     if (!a || a.pageId !== page.id) throw notFound();
     assertUnlocked(page);
-    const users = attachmentReferences(db, a.id);
-    if (users.length) {
+    const uses = attachmentUses(db, app.collab, a.id, { history: false });
+    if (uses.pageIds.size) {
       // Only pages the user can see are named.
-      const seen = users.filter((p) => atLeast(getPageRole(db, user.id, p.id, { includeTrashed: true }), "viewer"));
+      const seen = db
+        .select({ id: pages.id, title: pages.title })
+        .from(pages)
+        .where(inArray(pages.id, [...uses.pageIds]))
+        .all()
+        .filter((p) => atLeast(getPageRole(db, user.id, p.id, { includeTrashed: true }), "viewer"));
       const names = seen.map((p) => `"${p.title}" (${p.id})`);
-      if (seen.length < users.length) names.push(t("error.attachmentInUseHidden"));
-      throw new HttpError(409, "attachment_in_use", t("error.attachmentInUse", { count: users.length, pages: names.join(", ") }));
+      if (seen.length < uses.pageIds.size) names.push(t("error.attachmentInUseHidden"));
+      throw new HttpError(409, "attachment_in_use", t("error.attachmentInUse", { count: uses.pageIds.size, pages: names.join(", ") }));
     }
+    if (uses.elsewhere) throw new HttpError(409, "attachment_in_use", t("error.fileInUseElsewhere"));
     db.delete(attachments).where(eq(attachments.id, a.id)).run();
     // A file still being written is left to the orphan cleaner.
     if (!isFileBusy(a.id)) await fileStore(dataDir).remove(a.id).catch((err) => req.log.warn({ err }, "Couldn't remove a deleted file"));

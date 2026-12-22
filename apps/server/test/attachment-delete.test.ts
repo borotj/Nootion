@@ -3,11 +3,13 @@ import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { eq } from "drizzle-orm";
-import { readContent, writeContent, type ProseMirrorNode } from "../src/collab.js";
-import { attachments, pages, pageSnapshots } from "../src/db/schema.js";
+import * as Y from "yjs";
+import { CONTENT_FIELD, readContent, writeContent, type ProseMirrorNode } from "../src/collab.js";
+import { attachments, pages, pageSnapshots, serverTemplates } from "../src/db/schema.js";
+import { loadConfig } from "../src/config.js";
 import { fileStore } from "../src/files.js";
 import { recordSnapshot } from "../src/history.js";
-import { sweepUnusedAttachments, UNUSED_GRACE, unusedSince } from "../src/attachment-uses.js";
+import { forgetUnused, sweepUnusedAttachments, UNUSED_GRACE, unusedSince } from "../src/attachment-uses.js";
 import { Client, inviteUser, makeApp, setupAdmin } from "./helpers.js";
 
 let app: FastifyInstance;
@@ -234,4 +236,57 @@ describe("sweeping unused files", () => {
     expect(unusedSince(app.db, back)).toBeNull();
     expect(row(back) && row(inHistory) && row(cover)).toBeTruthy();
   });
+
+  it("waits for the configured delay", async () => {
+    const dropped = await upload(boris, page);
+    const day = 24 * 3_600_000;
+    const sweep = (at: number) => sweepUnusedAttachments(app.db, app.collab, app.config.dataDir, later(at), 30 * day);
+    expect(await sweep(0)).toBe(0);
+    expect(await sweep(29 * day)).toBe(0);
+    expect(await sweep(31 * day)).toBe(1);
+    expect(row(dropped)).toBeUndefined();
+  });
+
+  it("starts the delay again after the sweep was off", async () => {
+    const dropped = await upload(boris, page);
+    await sweepUnusedAttachments(app.db, app.collab, app.config.dataDir);
+    forgetUnused(app.db);
+    expect(unusedSince(app.db, dropped)).toBeNull();
+    expect(await sweepUnusedAttachments(app.db, app.collab, app.config.dataDir, later(UNUSED_GRACE * 2))).toBe(0);
+  });
+
+  it("reads the delay from UNUSED_FILES_DAYS", () => {
+    const days = (v?: string) => loadConfig({ APP_SECRET: "synthetic-secret-value", UNUSED_FILES_DAYS: v }).unusedFilesDays;
+    expect(days()).toBe(7);
+    expect(days("30")).toBe(30);
+    expect([days("off"), days("0"), days("false")]).toEqual([null, null, null]);
+    for (const wrong of ["-1", "1.5", "soon", "3651"]) expect(() => days(wrong)).toThrow("UNUSED_FILES_DAYS");
+  });
+});
+
+describe("deleting through the page's own route", () => {
+  const drop = (id: string) => boris.delete(`/api/pages/${page}/attachments/${id}`);
+
+  it("is refused while something outside pages shows the file", async () => {
+    const file = await upload(boris, page);
+    app.db.insert(serverTemplates).values({ id: crypto.randomUUID(), name: "Synthetic", data: { content: doc(pdf(file)) }, contents: [] }).run();
+    const res = await drop(file);
+    expect(res.statusCode, res.body).toBe(409);
+    expect(res.json().error).toBe("attachment_in_use");
+    expect(row(file)).toBeDefined();
+  });
+
+  it("is refused while a page being edited shows it, saved or not", async () => {
+    const file = await upload(boris, page);
+    const connection = await app.collab.openDirectConnection(page);
+    await connection.transact((d) => {
+      const image = new Y.XmlElement("image");
+      image.setAttribute("src", url(file));
+      d.getXmlFragment(CONTENT_FIELD).insert(0, [image]);
+    });
+    app.db.update(pages).set({ contentJson: null }).where(eq(pages.id, page)).run();
+    expect((await drop(file)).statusCode).toBe(409);
+    await connection.disconnect();
+  });
+
 });
