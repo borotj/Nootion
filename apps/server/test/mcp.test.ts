@@ -1516,6 +1516,9 @@ describe("MCP server", () => {
     const renamed = await ok("rename_attachment", { attachmentId, filename: "interview" });
     expect([renamed.attachment.filename, renamed.blocks]).toEqual(["interview.mp3", 1]);
     expect((await block()).name).toBe("interview.mp3");
+    const activity = (await boris.get("/api/tokens/activity")).json();
+    expect(JSON.stringify(activity)).toMatch(new RegExp(`"action":"file.rename","pageId":"${pageId}"`));
+    expect((await call(client, "rename_attachment", { attachmentId, filename: "bad\u202ename" })).error).toBe(true);
 
     const readOnly = await connect(await token([personal], true));
     expect((await call(readOnly, "query_database", { databaseId: db.id, search: "sample" })).json().total).toBe(2);

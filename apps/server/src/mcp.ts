@@ -1066,7 +1066,10 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
       inputSchema: { attachmentId: id("attachment"), filename: z.string().min(1).max(1000) },
       annotations: { ...write, idempotentHint: true },
     },
-    async ({ attachmentId, filename }) => json(await call("PATCH", `/attachments/${encodeURIComponent(attachmentId)}`, { filename })),
+    async ({ attachmentId, filename }) => {
+      if (/[\x00-\x1f\x7f"\\/\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(filename)) throw new ApiError("Invalid attachment filename.");
+      return json(await call("PATCH", `/attachments/${encodeURIComponent(attachmentId)}`, { filename }));
+    },
   );
 
   tool(

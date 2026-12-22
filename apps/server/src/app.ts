@@ -87,7 +87,7 @@ import { mcpRoutes } from "./mcp.js";
 import { pageSectionRoutes } from "./routes/page-sections.js";
 import { pageBlockRoutes } from "./routes/page-blocks.js";
 import { ACT_AS_HEADER, INTERNAL_HEADER, INTERNAL_SECRET } from "./internal.js";
-import { publicLinks, users } from "./db/schema.js";
+import { attachments, publicLinks, users } from "./db/schema.js";
 import { eq } from "drizzle-orm";
 import { buttonRoutes, publicFormRoutes } from "./routes/buttons.js";
 import { databaseFormRoutes, publicDatabaseFormRoutes } from "./routes/database-forms.js";
@@ -367,6 +367,8 @@ export async function buildApp(opts: {
     const params = req.params as { id?: string; rowId?: string; pageId?: string };
     // The page changed, or the one made (named in the answer).
     let pageId = params.rowId ?? params.pageId ?? params.id ?? null;
+    // A renamed file is logged on its page (the address only names the file).
+    if (action === "file.rename") pageId = opts.db.select({ pageId: attachments.pageId }).from(attachments).where(eq(attachments.id, params.id!)).get()?.pageId ?? null;
     // A comment thread names its page in the answer.
     if (action.startsWith("comment.") && !params.pageId && typeof payload === "string") {
       try {
