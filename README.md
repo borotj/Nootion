@@ -425,7 +425,7 @@ on a phone, offline use and imports.
 - Attached files in the data folder, or in S3-compatible storage (AWS S3, MinIO, Garage, Backblaze B2, Cloudflare
   R2…) for larger instances. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#attached-files-in-s3-compatible-storage).
 - Attached files deleted for good from the menu of their block or from a file cell, refused while another page still
-  shows them; in this fork, nothing is deleted on its own.
+  shows them; files nothing shows any more are deleted on their own after 7 days (a delay you can change or turn off).
 - Hardened by default: security headers and a content security policy, sign-in attempts limited, requests to
   addresses people type (webhooks, link previews) kept away from the server's own network, and a people directory
   limited to those one works with. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#securing-your-instance).
