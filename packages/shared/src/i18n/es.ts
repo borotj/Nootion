@@ -87,6 +87,7 @@ export const es: Catalogue = {
   "activity.database.update": "modificó la base de datos",
   "activity.empty": "Nada por ahora.",
   "activity.file.upload": "añadió un archivo a",
+  "activity.file.rename": "cambió el nombre de un archivo de",
   "activity.file.delete": "eliminó un archivo de",
   "activity.gone": "una página eliminada",
   "activity.page.create": "creó",

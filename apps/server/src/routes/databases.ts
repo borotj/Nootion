@@ -21,7 +21,7 @@ import {
   type DatabaseSummary,
   type PropertyConfig,
   type PropertyType,
-  applyView,
+  applyView, searchRows,
   allViewFilters,
   mergeViewConfig,
   isRelationIdentityOperator,
@@ -238,6 +238,8 @@ const queryInput = z.object({
   includeRowRevision: z.boolean().optional(),
   includeFileProperties: z.boolean().optional(),
   columns: z.array(z.string().min(1).max(200)).min(1).max(100).optional(),
+  /** Words to find in the filtered rows, as a view's search box does. */
+  search: z.string().max(200).optional(),
   groupBy: z.string().min(1).max(200).optional(),
   /** One calculation over all the filtered rows, as a table's column calculation: answers `{ total, calc }`, no rows. */
   calc: z.object({ propertyId: z.string().min(1).max(200).nullable().default(null), fn: z.enum(CALC_FUNCTIONS) }).optional(),
@@ -575,7 +577,7 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
     }
     const { related, rollupTargets } = enrichRows(db, properties, all, canRead, !!relationIdentityTargets);
     const people = collectPeople(db, properties, all, rollupTargets);
-    const rows = applyView({ properties, rows: all, people, related, rollupTargets, me: user.id, relationIdentityTargets }, {
+    const filtered = applyView({ properties, rows: all, people, related, rollupTargets, me: user.id, relationIdentityTargets }, {
       filters,
       filterMode: input.filterMode ?? view?.config.filterMode,
       filterGroup,
@@ -583,6 +585,7 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
       simpleFilters,
       sorts,
     });
+    const rows = input.search ? searchRows(filtered, properties, input.search) : filtered;
     if (input.calc) {
       // Null when there is no row, or when the column cannot compute it (a refusal, below).
       if (input.calc.propertyId === null) {

@@ -101,6 +101,7 @@ describe("MCP server", () => {
       "upload_attachment",
       "create_upload_url",
       "delete_attachment",
+      "rename_attachment",
       "import_images_from_urls",
       "open_daily_note",
       "use_template",
@@ -315,7 +316,7 @@ describe("MCP server", () => {
       const client = await connect(await token([personal], readOnly));
       try {
         const { tools } = await client.listTools();
-        expect(tools).toHaveLength(readOnly ? 22 : 68);
+        expect(tools).toHaveLength(readOnly ? 22 : 69);
         for (const tool of tools) checkPatterns(tool.inputSchema, tool.name);
         for (const name of ["read_page", "query_database"]) {
           const schema = tools.find(t => t.name === name)!.inputSchema;
@@ -1483,6 +1484,46 @@ describe("MCP server", () => {
     expect(native.row.values[fileProp]).toEqual([{ id: b.id, name: "b.txt" }, { id: a.id, name: "renamed.txt" }]);
     expect((await call(client, "update_database_row", { databaseId: db.id, rowId: row.id, values: { Files: [foreign.id] } })).error).toBe(true);
     expect((await call(client, "update_database_row", { databaseId: db.id, rowId: row.id, values: { Files: ["not-an-id"] } })).error).toBe(true);
+  });
+
+  it("searches rows, renames a file and uploads a sound", async () => {
+    const client = await connect(await token([personal], false));
+    const ok = async (name: string, args: Record<string, unknown>) => {
+      const result = await call(client, name, args);
+      expect(result.error, result.text).toBe(false);
+      return result.json();
+    };
+    const db = await ok("create_database", { spaceId: personal, title: "Synthetic search", columns: [{ name: "Note", type: "text" }, { name: "Kind", type: "select", options: ["Alpha", "Beta"] }] });
+    for (const [title, Note, Kind] of [["Éclair", "first sample", "Alpha"], ["Second", "another sample", "Beta"], ["Third", "nothing", "Beta"]])
+      await ok("add_database_row", { databaseId: db.id, values: { [db.columns[0].name]: title, Note, Kind } });
+    const found = await ok("query_database", { databaseId: db.id, search: "SAMPLE", limit: 1 });
+    expect([found.total, found.rows.length, Boolean(found.nextCursor)]).toEqual([2, 1, true]);
+    expect((await ok("query_database", { databaseId: db.id, search: "eclair alpha" })).rows.map((r: { title: string }) => r.title)).toEqual(["Éclair"]);
+    const filtered = await ok("query_database", { databaseId: db.id, search: "sample", filters: [{ column: "Kind", operator: "is", value: "Beta" }] });
+    expect(filtered.rows.map((r: { title: string }) => r.title)).toEqual(["Second"]);
+
+    const pageId = await boris.createPage(personal, "Synthetic files");
+    const sound = Buffer.concat([Buffer.from("ID3"), Buffer.alloc(32)]).toString("base64");
+    const audio = await ok("upload_attachment", { pageId, filename: "memo.mp3", mimeType: "audio/mpeg", data: sound, insertIntoPage: true });
+    const bad = await call(client, "upload_attachment", { pageId, filename: "memo.wav", mimeType: "audio/wav", data: sound });
+    expect(bad.error).toBe(true);
+    const content = async () => (await boris.get(`/api/pages/${pageId}/content`)).json().content.content as { type: string; attrs: Record<string, unknown> }[];
+    expect((await content()).find((n) => n.type === "audio")?.attrs).toMatchObject({ src: audio.url, name: "memo.mp3" });
+    await writeContent(app.collab, app.db, pageId, { type: "doc", content: [{ type: "fileAttachment", attrs: { url: audio.url, name: "memo.mp3", size: audio.size, mimeType: "audio/mpeg" } }] });
+    const block = async () => (await content()).find((n) => n.type === "fileAttachment")!.attrs;
+
+    const attachmentId = audio.id;
+    const renamed = await ok("rename_attachment", { attachmentId, filename: "interview" });
+    expect([renamed.attachment.filename, renamed.blocks]).toEqual(["interview.mp3", 1]);
+    expect((await block()).name).toBe("interview.mp3");
+
+    const readOnly = await connect(await token([personal], true));
+    expect((await call(readOnly, "query_database", { databaseId: db.id, search: "sample" })).json().total).toBe(2);
+    const elsewhere = await connect(await token([team], false));
+    expect((await call(elsewhere, "rename_attachment", { attachmentId, filename: "moved" })).error).toBe(true);
+    expect((await boris.patch(`/api/pages/${pageId}`, { locked: true })).statusCode).toBe(200);
+    expect((await call(client, "rename_attachment", { attachmentId, filename: "locked" })).error).toBe(true);
+    expect((await block()).name).toBe("interview.mp3");
   });
 
   it("reads exact ordered file membership and safely reconciles single and guarded bulk writes", async () => {
