@@ -238,7 +238,7 @@ async function checkSchemaTarget(call: Call, type: PropertyType, config: Propert
 
 const MAX_ATTACHMENT_UPLOAD = 1024 * 1024;
 const MAX_ATTACHMENT_CHUNK = 256 * 1024;
-const attachmentMimeTypes = ["image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf", "text/plain"] as const;
+const attachmentMimeTypes = ["image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf", "text/plain", "audio/mpeg", "audio/mp4", "audio/aac", "audio/ogg", "audio/wav", "audio/webm", "audio/flac"] as const;
 type AttachmentMime = (typeof attachmentMimeTypes)[number];
 const sha256 = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 
@@ -251,6 +251,14 @@ function decodeAttachment(data: string, mimeType: AttachmentMime) {
     : mimeType === "image/gif" ? starts("474946383761") || starts("474946383961")
     : mimeType === "image/webp" ? starts("52494646") && bytes.subarray(8, 12).toString("ascii") === "WEBP"
     : mimeType === "application/pdf" ? starts("255044462d")
+    // MP3: an ID3 tag, or a frame header (11 sync bits, layer III). AAC: an ADTS frame header.
+    : mimeType === "audio/mpeg" ? starts("494433") || (bytes[0] === 0xff && (bytes[1]! & 0xe6) === 0xe2)
+    : mimeType === "audio/aac" ? bytes[0] === 0xff && (bytes[1]! & 0xf6) === 0xf0
+    : mimeType === "audio/mp4" ? bytes.subarray(4, 8).toString("ascii") === "ftyp"
+    : mimeType === "audio/ogg" ? starts("4f676753")
+    : mimeType === "audio/wav" ? starts("52494646") && bytes.subarray(8, 12).toString("ascii") === "WAVE"
+    : mimeType === "audio/webm" ? starts("1a45dfa3")
+    : mimeType === "audio/flac" ? starts("664c6143")
     : !bytes.includes(0) && Buffer.from(bytes.toString("utf8"), "utf8").equals(bytes);
   if (!matches) throw new ApiError("Attachment bytes do not match the declared file type.");
   return bytes;
@@ -479,6 +487,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
           .max(5)
           .optional(),
         viewId: z.string().optional().describe("Use a view's filters and sorts instead."),
+        search: z.string().max(200).optional().describe("Only rows where every word is found in the title, a text, URL, email or phone cell, or a chosen option's name, ignoring case and accents, as a view's search box. Applied after the filters; total counts the matches."),
         limit: z.number().int().min(1).max(200).optional(),
         cursor: z.string().optional().describe("nextCursor from the previous page. It resumes after the last row returned, even if rows were added or removed before it."),
         columns: z.array(z.string().min(1).max(200)).min(1).max(100).optional().describe("Only these properties (IDs or names) in the values; the title is always included."),
@@ -487,12 +496,13 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
       },
       annotations: read,
     },
-    async ({ databaseId, filters, filterMode, sorts, viewId, limit, cursor, columns, includeRowRevision, includeFileProperties }) => {
+    async ({ databaseId, filters, filterMode, sorts, viewId, search, limit, cursor, columns, includeRowRevision, includeFileProperties }) => {
       const res = await call<QueryAnswer>("POST", `/databases/${encodeURIComponent(databaseId)}/query`, {
         ...(filters ? { filters: filters.map((f) => ({ propertyId: f.column, operator: f.operator, value: f.value ?? null })) } : {}),
         ...(filterMode ? { filterMode } : {}),
         ...(sorts ? { sorts: sorts.map((s) => ({ propertyId: s.column, direction: s.direction })) } : {}),
         ...(viewId ? { viewId } : {}),
+        ...(search ? { search } : {}),
         limit: limit ?? 50,
         ...(cursor ? { cursor } : {}),
         ...(columns ? { columns } : {}),
@@ -958,8 +968,8 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     "upload_attachment",
     {
       title: "Upload an attachment",
-      description: "Attaches up to 1 MiB of base64-encoded file bytes to a page or database row. Returns the attachment ID and SHA-256. No URL or local path input. Use update_database_row to associate the ID with a file property.",
-      inputSchema: { pageId: id("page"), filename: z.string().min(1).max(255), mimeType: z.enum(attachmentMimeTypes), insertIntoPage: z.boolean().optional().describe("Also add the file to the end of the page: an image block for an image, a link otherwise. Default false."), data: z.string().min(4).max(4 * Math.ceil(MAX_ATTACHMENT_UPLOAD / 3)) },
+      description: "Attaches up to 1 MiB of base64-encoded file bytes to a page or database row. Accepts PNG, JPEG, GIF, WebP, PDF, plain text and audio (MP3, M4A, AAC, Ogg, WAV, WebM, FLAC). Returns the attachment ID and SHA-256. No URL or local path input. Use update_database_row to associate the ID with a file property.",
+      inputSchema: { pageId: id("page"), filename: z.string().min(1).max(255), mimeType: z.enum(attachmentMimeTypes), insertIntoPage: z.boolean().optional().describe("Also add the file to the end of the page: an image block for an image, a player for a sound, a link otherwise. Default false."), data: z.string().min(4).max(4 * Math.ceil(MAX_ATTACHMENT_UPLOAD / 3)) },
       annotations: write,
     },
     async ({ pageId, filename, mimeType, data, insertIntoPage }) => json(await transfer.upload(pageId, filename, mimeType, data, insertIntoPage)),
@@ -1045,6 +1055,21 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     },
     async ({ pageId, attachmentId }) =>
       json(await call("DELETE", `/pages/${encodeURIComponent(pageId)}/attachments/${encodeURIComponent(attachmentId)}`)),
+  );
+
+  tool(
+    "rename_attachment",
+    {
+      title: "Rename an attachment",
+      description:
+        "Renames an attached file: the name it downloads under, and the title of the file blocks that show it under its old name, in pages you can edit (locked pages keep the old title, as do audio blocks and blocks given their own title). The extension is kept, and added back when left out. File cells keep the name they display (change it with update_database_row). Needs edit access to the file's unlocked page. Returns the attachment and the number of blocks renamed.",
+      inputSchema: { attachmentId: id("attachment"), filename: z.string().min(1).max(1000) },
+      annotations: { ...write, idempotentHint: true },
+    },
+    async ({ attachmentId, filename }) => {
+      if (/[\x00-\x1f\x7f"\\/\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(filename)) throw new ApiError("Invalid attachment filename.");
+      return json(await call("PATCH", `/attachments/${encodeURIComponent(attachmentId)}`, { filename }));
+    },
   );
 
   tool(

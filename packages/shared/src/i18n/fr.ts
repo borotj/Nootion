@@ -86,6 +86,7 @@ export const fr: Messages = {
   "activity.database.update": "a modifié la base",
   "activity.empty": "Rien pour l'instant.",
   "activity.file.upload": "a ajouté un fichier à",
+  "activity.file.rename": "a renommé un fichier de",
   "activity.file.delete": "a supprimé un fichier de",
   "activity.gone": "une page supprimée",
   "activity.page.create": "a créé",

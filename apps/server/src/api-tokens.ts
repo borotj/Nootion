@@ -107,7 +107,8 @@ const ALLOWED: [methods: string, path: RegExp][] = [
   ["GET", /^\/api\/workspaces$/],
   ["GET", /^\/api\/workspaces\/[^/]+\/pages$/],
   ["GET", /^\/api\/search$/],
-  ["GET", /^\/api\/attachments\/[^/]+$/],
+  // Reading a file, or renaming it (an editor of its page); deleting goes through the route under its page.
+  ["GET PATCH", /^\/api\/attachments\/[^/]+$/],
   ["GET POST", /^\/api\/pages\/[^/]+\/attachments$/],
   ["DELETE", /^\/api\/pages\/[^/]+\/attachments\/[^/]+$/],
   ["POST", /^\/api\/pages\/[^/]+\/upload-urls$/],
@@ -183,6 +184,7 @@ const ACTIONS: Record<string, AgentAction> = {
   "POST /api/pages/:id/linked-database-views/tabs": "database.update",
   "PATCH /api/pages/:id/linked-database-views/tabs": "database.update",
   "POST /api/pages/:id/attachments": "file.upload",
+  "PATCH /api/attachments/:id": "file.rename",
   "DELETE /api/pages/:id/attachments/:attachmentId": "file.delete",
   "POST /api/pages/:pageId/comments": "comment.add",
   "POST /api/comments/threads/:threadId/replies": "comment.add",

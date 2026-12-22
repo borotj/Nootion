@@ -12,7 +12,7 @@ import { appendContent, readContent, type ProseMirrorNode } from "./collab.js";
 import { recordAgentVersion } from "./history.js";
 import { parseMarkdown } from "./markdown-in.js";
 import { assertUnlocked, assertUnlockedId } from "./locks.js";
-import { attachmentIdFromUrl, t } from "@nootion/shared";
+import { attachmentIdFromUrl, isPlayableAudio, t } from "@nootion/shared";
 import { fileStore, isFileBusy, streamToTemp } from "./files.js";
 
 export type AttachmentRow = typeof attachments.$inferSelect;
@@ -278,7 +278,9 @@ export async function storeAttachment(
     // Stored and shown, or neither: a failed insertion (or a lock set meanwhile) leaves no orphan to retry around.
     try {
       assertUnlockedId(app.db, pageId);
-      await appendToPage(app, pageId, userId, attachmentMarkdown(row));
+      // A sound goes in as an audio block, which plays it; Markdown would only leave a link.
+      if (isPlayableAudio(row.mimeType, row.filename)) await appendDocToPage(app, pageId, userId, [{ type: "audio", attrs: { src: `/api/attachments/${row.id}`, name: row.filename } }]);
+      else await appendToPage(app, pageId, userId, attachmentMarkdown(row));
     } catch (error) {
       app.db.delete(attachments).where(eq(attachments.id, id)).run();
       await store.remove(id).catch(() => undefined);

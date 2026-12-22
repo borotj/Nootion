@@ -85,6 +85,7 @@ export const en = {
   "activity.database.update": "changed the database",
   "activity.empty": "Nothing yet.",
   "activity.file.upload": "added a file to",
+  "activity.file.rename": "renamed a file of",
   "activity.file.delete": "removed a file from",
   "activity.gone": "a deleted page",
   "activity.page.create": "created",
