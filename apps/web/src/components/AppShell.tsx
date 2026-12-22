@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useMatch, useNavigate, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, LogOut, Plus, Settings, Share2, Trash2, Users, User, Download, Search, Star, X, RefreshCw, FileUp, ChevronUp, ChevronDown } from "lucide-react";
+import { AlertTriangle, LogOut, Plus, Settings, Share2, Trash2, Users, User, Download, Search, Star, X, RefreshCw, FileUp, ChevronUp, ChevronDown, ArrowLeftRight } from "lucide-react";
 import { createPortal } from "react-dom";
+import { switchServerAction } from "../lib/nativeApp";
 import { FileImportDialog } from "./FileImport";
 import { disablePush, useReminderNotifications, useReminders } from "../lib/reminders";
 import { useCommentNotifications } from "../comments/queries";
@@ -93,6 +94,8 @@ export function AppShell() {
     navigate("/login", { replace: true });
   }
 
+  // In the Android app, which has no menu bar to go back to its server picker.
+  const switchServer = switchServerAction();
   const syncLinks = useDesktopSync().data;
   const syncError = syncLinks?.find((l) => l.lastError)?.lastError;
   useAppActions({ capture: () => setCapturing(true), dailyNote: () => void openDailyNote(), newSpace: () => setCreatingWorkspace(true), hasSync: !!syncLinks });
@@ -209,6 +212,15 @@ export function AppShell() {
               </span>
             )}
           </NavLink>
+        )}
+        {switchServer && (
+          <button
+            onClick={switchServer}
+            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-neutral-200/50 dark:hover:bg-neutral-800/60"
+            data-switch-server
+          >
+            <ArrowLeftRight size={16} /> {t("auth.switchServer")}
+          </button>
         )}
         <button
           onClick={logout}

@@ -3,6 +3,109 @@
 Traduzione delle note di versione di [CHANGELOG.md](../CHANGELOG.md), mostrata nella finestra «Novità di Nootion» dopo un
 aggiornamento. Una versione assente da questo file viene mostrata in inglese.
 
+## [6.2.0] - 2026-12-22
+
+### Added
+
+- Tastiera come in un foglio di calcolo nelle tabelle (#125): le frecce passano da una cella all'altra (Ctrl/Cmd +
+  freccia fino al bordo), Inizio e Fine lungo la riga, Invio o F2 modifica, Invio salva ed Esc annulla senza lasciare la
+  cella. Digitare una lettera inizia a modificare la cella con essa, o cerca tra le opzioni di una cella di selezione,
+  selezione multipla o stato. Spazio o Invio spunta una casella e preme un pulsante. La tabella è un unico punto di
+  tabulazione: Tab avanza lungo la riga e poi passa alla successiva.
+- Riempire le celle trascinando: una piccola maniglia blu in basso a destra di una cella copia il suo valore nelle celle
+  su cui viene trascinata, in su o in giù lungo la colonna, come in un foglio di calcolo. Le celle da riempire sono
+  evidenziate da un bordo, Esc annulla. Ogni colonna in cui si può scrivere ne ha una; quelle calcolate no.
+- Cercare in una vista (#126): una lente nella barra degli strumenti di ogni vista di database filtra le righe mentre si
+  digita, oltre ai filtri e all'ordinamento della vista, in ogni disposizione e sul telefono. Cerca nel titolo, nelle
+  colonne di testo, URL, e-mail e telefono e nei nomi delle opzioni scelte; ogni parola deve essere trovata, senza
+  badare a maiuscole e accenti. La ricerca non viene salvata nella vista.
+- Riordinare le opzioni di una colonna di selezione, selezione multipla o stato (#123): frecce su e giù e una maniglia
+  nelle impostazioni della colonna, e sul computer una maniglia su ogni opzione del menu di una cella. Il nuovo ordine
+  vale ovunque (menu delle celle, gruppi della bacheca, filtri) e le celle conservano la loro opzione. Un'opzione di
+  stato trascinata in un'altra categoria vi passa.
+
+- App Android: un pulsante **Cambia server**, nella barra laterale, nella pagina di accesso e nella palette dei comandi,
+  riporta all'elenco dei server. Prima lo faceva solo il tasto indietro del sistema. La scelta del server dell'app
+  Android ora parla solo di server.
+
+### Changed
+
+- Spostare una colonna di una tabella è fluido: l'intera colonna si solleva e segue il puntatore, le altre si scostano
+  per mostrare dove verrà posata, e al rilascio scivola al suo posto. La tabella scorre vicino ai bordi ed Esc rimette
+  la colonna al suo posto. Niente si muove quando il sistema chiede di ridurre le animazioni. Ora una colonna può anche
+  essere posata all'ultimo posto.
+- Menu delle celle di selezione, selezione multipla e stato (#122): le opzioni già scelte sono in cima, le frecce
+  scorrono le opzioni fino a «Crea», e Invio spunta quella evidenziata o crea quanto digitato. Il campo di ricerca non
+  usa più il correttore né la correzione automatica.
+- Il campo di ricerca del menu di una cella resta vicino alla cella quando il menu si apre sopra, nelle ultime righe
+  (#124).
+- L'amministrazione ha una pagina per sezione (#121), ognuna con il suo indirizzo (`/admin/sso`, `/admin/backups`…) da
+  salvare nei preferiti o inviare. `/admin` si apre sugli utenti, e i vecchi link (`/admin#sso`) portano alla nuova
+  pagina.
+
+### Fixed
+
+- App Android: la pagina non finisce più sotto la barra di stato né sotto la barra di navigazione (#127). Da Android 15,
+  l'intestazione stava sotto l'ora e il fondo delle pagine sotto i pulsanti di navigazione.
+- Visualizzatore di immagini sugli schermi touch: pizzicare un'immagine lontano dal centro tiene il punto pizzicato tra
+  le dita, invece di far scivolare via l'immagine (#120).
+
+### Security
+
+- Diversi controlli di accesso del server sono stati rafforzati, riguardo agli ospiti e ai token API, alla
+  sincronizzazione dell'app desktop, alla modifica in tempo reale, alla prima installazione e al single sign-on.
+  L'aggiornamento è consigliato.
+- Il single sign-on trova e crea gli account solo a partire dal claim `email`, non più dai nomi di accesso come
+  `preferred_username` o `upn`. Un provider che non invia `email` continua a far accedere gli account già collegati, ma
+  non ne crea più di nuovi.
+- Un'app collegata (un assistente IA, per esempio) che non fa nulla per 90 giorni deve essere autorizzata di nuovo.
+
+## [6.1.0] - 2026-12-18
+
+### Added
+
+- Rinominare un PDF dalla sua anteprima (#112): una matita accanto al nome, nel blocco e a schermo intero, rinomina il
+  file (il nome con cui si scarica) e il titolo dei blocchi che lo mostrano, in tutte le pagine che puoi modificare. Un
+  blocco con un titolo proprio lo mantiene. Invio salva, Esc annulla; un nome vuoto viene rifiutato e l'estensione
+  resta.
+- Eliminare i file allegati (#115): **Elimina file** nel menu di un blocco immagine, video, audio, PDF o file, e un
+  pulsante accanto a ogni file di una cella File, tolgono il file dal server insieme al blocco (o dalla cella), dopo una
+  conferma. È rifiutato finché un'altra pagina, una copertina, un modello… mostra ancora il file: il messaggio dice dove.
+  I file che niente mostra più (blocchi eliminati, celle svuotate, immagini rilasciate prima di essere posizionate)
+  vengono eliminati da soli dopo 7 giorni, a meno che una versione precedente di una pagina li mostri ancora.
+- Blocco audio (#116): `/audio`, o un suono caricato, rilasciato o incollato in una pagina, si ascolta nella pagina con
+  riproduci/pausa, barra di avanzamento, durata, volume, un pulsante di velocità (da 1× a 2×) e un pulsante per
+  scaricarlo. MP3, M4A, WAV, OGG, Opus, AAC e FLAC. I suoni già presenti in blocchi file si ascoltano anche lì, e le
+  importazioni da altri strumenti, i tag `<audio>` e i suoni collegati da soli sulla loro riga diventano blocchi audio.
+
+### Fixed
+
+- Telefoni e tablet: toccare un link in una pagina modificabile lo apre (#110), come un clic sul computer (una pagina
+  del sito nell'app, un altro sito in una nuova scheda, un file allegato nel suo visualizzatore). Prima il tocco metteva
+  il cursore nel link e apriva la tastiera. Una pressione prolungata mette ancora il cursore per modificare il link.
+- Visualizzatore di immagini su schermi touch (#108): due dita ingrandiscono l'immagine (fino a 6×) e non più l'intera
+  pagina, un dito la sposta quando è ingrandita, un doppio tocco ingrandisce quel punto o torna indietro, e uno
+  scorrimento verso il basso chiude il visualizzatore. Toccare un'immagine la apre (in una pagina modificabile, un primo
+  tocco la seleziona e un secondo la apre).
+- Le immagini si aprono a schermo intero anche nelle pagine bloccate (#109): un clic poteva non aprire nulla.
+- Anteprima PDF sul telefono (#114): due dita ingrandiscono le pagine (dal 50 % al 300 %) attorno al punto pizzicato, e i
+  pulsanti di zoom − e + sono mostrati sugli schermi piccoli.
+- Aprire un PDF o un'immagine a schermo intero toglie il cursore dalla pagina (#111): la tastiera del telefono non resta
+  più sopra l'anteprima, e ciò che si digita non modifica più la pagina dietro (anche in Safari, Firefox e nell'app
+  macOS).
+- I link ai file allegati (`/api/attachments/…`) si aprono come il blocco del file (#113): un PDF nel visualizzatore,
+  un'immagine nel visualizzatore di immagini, gli altri file vengono scaricati. Prima riportavano l'app alla home e
+  rompevano il tasto Indietro (soprattutto nell'app installata), o aprivano la pagina di accesso del browser dall'app
+  desktop.
+- L'icona caricata di una pagina è di nuovo allineata al testo in un link a quella pagina (#106).
+
+## [6.0.1] - 2026-12-16
+
+### Fixed
+
+- Immagine Docker: l'immagine della 6.0.0 non è mai stata pubblicata, perché la sua build si bloccava emulando arm64.
+  Ogni piattaforma viene ora costruita su una macchina del suo tipo, e la 6.0.1 porta l'immagine per amd64 e arm64.
+
 ## [6.0.0] - 2026-12-16
 
 ### Added

@@ -24,7 +24,7 @@ import { configureFileStore, fileStore } from "./files.js";
 import { DEFAULT_TRUST_PROXY, type Config } from "./config.js";
 import type { Db } from "./db/index.js";
 import { findSessionUser, SESSION_COOKIE } from "./auth/sessions.js";
-import { HttpError, notFound } from "./http.js";
+import { HttpError, notFound, requestPath } from "./http.js";
 import { guestForbidden, guestRefused, guestsAllowed, isGuest } from "./guests.js";
 import { withRequestLocale } from "./i18n.js";
 import { t } from "@nootion/shared";
@@ -289,8 +289,10 @@ export async function buildApp(opts: {
       const policy = opts.config.contentSecurityPolicy === false ? [] : CONTENT_SECURITY_POLICY;
       reply.header("content-security-policy", [...policy, ...(frames ? [`frame-ancestors ${frames}`] : [])].join("; "));
     }
+    // The path as the router reads it (escapes decoded): the checks below must see the route that will answer.
+    const routePath = requestPath(req.url);
     // CSRF: browsers always send Origin on cross-site mutations; reject those not coming from the app itself.
-    if (!SAFE_METHODS.has(req.method) && req.url.startsWith("/api/") && !APP_ENDPOINTS.test(req.url.split("?")[0]!)) {
+    if (!SAFE_METHODS.has(req.method) && routePath.startsWith("/api/") && !APP_ENDPOINTS.test(routePath)) {
       const origin = req.headers.origin;
       if (origin && origin !== opts.config.appUrl && origin !== `${req.protocol}://${req.host}`) {
         throw new HttpError(
@@ -302,14 +304,15 @@ export async function buildApp(opts: {
     }
     // Personal API tokens ("Authorization: Bearer nt_…"), for scripts and other apps.
     // (SCIM has its own token, checked by its routes.)
-    const bearer = req.url.startsWith("/api/") && !req.url.startsWith(SCIM_PATH) ? /^Bearer\s+(\S+)$/i.exec(req.headers.authorization ?? "")?.[1] : undefined;
+    const bearer =
+      routePath.startsWith("/api/") && !routePath.startsWith(SCIM_PATH) ? /^Bearer\s+(\S+)$/i.exec(req.headers.authorization ?? "")?.[1] : undefined;
     if (bearer) {
       const say = (key: "error.badToken" | "error.tokenNotAllowed" | "error.tokenReadOnly" | "error.tooManyRequests") =>
         withRequestLocale(req, () => t(key));
       const found = findTokenUser(opts.db, bearer);
       if (!found) throw new HttpError(401, "bad_token", say("error.badToken"));
       req.user = found.user;
-      const refusal = tokenRefusal(found.scope, req.method, req.url);
+      const refusal = tokenRefusal(found.scope, req.method, routePath);
       if (refusal) throw new HttpError(403, `token_${refusal}`, say(refusal === "read_only" ? "error.tokenReadOnly" : "error.tokenNotAllowed"));
       const allowed = tokenLimiter(found.scope.tokenId);
       if (allowed !== true) {
@@ -399,14 +402,16 @@ export async function buildApp(opts: {
   // When access may have been taken away, drop live editing sessions: clients reconnect at once
   // and go through the permission check again.
   const ACCESS_CHANGES = [
-    /^\/api\/pages\/[^/]+\/shares/,
+    /^\/api\/pages\/[^/]+\/(group-)?shares/,
     /^\/api\/pages\/[^/]+(\/permanent)?$/,
     /^\/api\/workspaces\/[^/]+(\/members.*|\/content)?$/,
     /^\/api\/admin\/users\//,
+    // A group taken off a page, a person out of a group, a group deleted.
+    /^\/api\/admin\/groups(\/|$)/,
   ];
   app.addHook("onResponse", async (req, reply) => {
     if (SAFE_METHODS.has(req.method) || reply.statusCode >= 400) return;
-    const url = req.url.split("?")[0];
+    const url = requestPath(req.url);
     const accountDeleted = req.method === "DELETE" && url === "/api/auth/me";
     if (!accountDeleted && !ACCESS_CHANGES.some((r) => r.test(url))) return;
     if (req.method === "PATCH" && url.startsWith("/api/pages/")) return; // title/icon edits
@@ -416,7 +421,7 @@ export async function buildApp(opts: {
   // the background (it has to be listed).
   app.addHook("onSend", async (req, reply, payload) => {
     if (req.method !== "DELETE" || reply.statusCode >= 400) return payload;
-    const url = req.url.split("?")[0];
+    const url = requestPath(req.url);
     if (url !== "/api/auth/me" && !ACCESS_CHANGES.some((r) => r.test(url))) return payload;
     const cleaning = cleanOrphanFiles(opts.db, opts.config.dataDir).catch((err) => req.log.warn({ err }, "Couldn't remove the files of deleted pages"));
     if (fileStore(opts.config.dataDir).kind === "folder") await cleaning;

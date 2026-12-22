@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
+import * as Y from "yjs";
 import fs from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
@@ -11,7 +12,7 @@ import { appendContent, readContent, type ProseMirrorNode } from "./collab.js";
 import { recordAgentVersion } from "./history.js";
 import { parseMarkdown } from "./markdown-in.js";
 import { assertUnlocked, assertUnlockedId } from "./locks.js";
-import { t } from "@nootion/shared";
+import { attachmentIdFromUrl, t } from "@nootion/shared";
 import { fileStore, isFileBusy, streamToTemp } from "./files.js";
 
 export type AttachmentRow = typeof attachments.$inferSelect;
@@ -29,10 +30,43 @@ const INLINE_TYPES = new Set([
   "application/pdf",
   "video/mp4",
   "video/webm",
+  // Sounds, under the names browsers and systems give them (".m4a" is "audio/mp4" or "audio/x-m4a", ".wav"
+  // "audio/wav", "audio/x-wav" or "audio/wave"…), so that audio blocks play them instead of downloading them.
   "audio/mpeg",
+  "audio/mp3",
   "audio/ogg",
+  "audio/opus",
+  "audio/mp4",
+  "audio/x-m4a",
+  "audio/aac",
+  "audio/wav",
+  "audio/x-wav",
+  "audio/wave",
+  "audio/webm",
+  "audio/flac",
   "text/plain",
 ]);
+
+/** Sound files by the end of their name, for those a browser sends without a type ("application/octet-stream"). */
+const AUDIO_EXTENSIONS: Record<string, string> = {
+  mp3: "audio/mpeg",
+  m4a: "audio/mp4",
+  aac: "audio/aac",
+  ogg: "audio/ogg",
+  oga: "audio/ogg",
+  opus: "audio/ogg",
+  wav: "audio/wav",
+  weba: "audio/webm",
+  flac: "audio/flac",
+};
+
+/** The type an uploaded file is kept under: the browser's, or a sound's own when the browser gave none. */
+export function uploadedMimeType(mimeType: string | undefined, filename: string): string {
+  const given = (mimeType ?? "").trim();
+  if (given && given !== "application/octet-stream") return given;
+  const ext = /\.([a-z0-9]+)$/i.exec(filename)?.[1]?.toLowerCase();
+  return (ext && AUDIO_EXTENSIONS[ext]) || "application/octet-stream";
+}
 
 /**
  * Sends an attached file. A `range` header ("bytes=0-1023") gets that part only, so that videos can be played from
@@ -235,9 +269,9 @@ export async function storeAttachment(
     await fs.promises.rm(tmp.file, { force: true });
     throw tooLarge();
   }
-  const mimeType = file.mimetype || "application/octet-stream";
-  const size = await store.putFile(id, tmp.file, mimeType);
   const filename = (file.filename || "file").replace(/[\\/\r\n]/g, "_").slice(0, 255);
+  const mimeType = uploadedMimeType(file.mimetype, filename);
+  const size = await store.putFile(id, tmp.file, mimeType);
   const row = app.db.insert(attachments).values({ id, pageId, filename, mimeType, size, createdBy: userId }).returning().get();
   app.extractor.wake();
   if (insert) {
@@ -300,4 +334,27 @@ export function listAttachments(db: Db, pageId: string) {
     .orderBy(attachments.createdAt)
     .all()
     .map((a) => ({ id: a.id, filename: a.filename, mimeType: a.mimeType, size: a.size, url: `/api/attachments/${a.id}`, createdAt: a.createdAt.toISOString() }));
+}
+
+/**
+ * The file blocks of a page's content that show an attached file under the name `name` (the blocks whose title
+ * follows the file's name: one given a title of its own keeps it when the file is renamed).
+ */
+export function countFileBlocks(node: ProseMirrorNode, attachmentId: string, name: string): number {
+  const own = node.type === "fileAttachment" && attachmentIdFromUrl(node.attrs?.url) === attachmentId && node.attrs?.name === name ? 1 : 0;
+  return own + (node.content ?? []).reduce((n, c) => n + countFileBlocks(c, attachmentId, name), 0);
+}
+
+/** Gives the file blocks counted by countFileBlocks the file's new name, in a page's collaborative document. */
+export function renameFileBlocks(parent: Y.XmlFragment | Y.XmlElement, attachmentId: string, from: string, to: string): number {
+  let renamed = 0;
+  for (const child of parent.toArray()) {
+    if (!(child instanceof Y.XmlElement)) continue;
+    if (child.nodeName === "fileAttachment" && attachmentIdFromUrl(child.getAttribute("url")) === attachmentId && child.getAttribute("name") === from) {
+      child.setAttribute("name", to);
+      renamed++;
+    }
+    renamed += renameFileBlocks(child, attachmentId, from, to);
+  }
+  return renamed;
 }

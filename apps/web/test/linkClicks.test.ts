@@ -2,7 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EditorView } from "@tiptap/pm/view";
 import { LinkClicks } from "../src/editor/linkClicks";
 
-type Props = { handleClick?: unknown; handleDOMEvents?: { click?: (view: EditorView, event: MouseEvent) => boolean } };
+const openAttachmentLink = vi.hoisted(() => vi.fn());
+vi.mock("../src/lib/attachmentLinks", () => ({ openAttachmentLink }));
+
+type Props = {
+  handleClick: (view: EditorView, pos: number, event: MouseEvent) => boolean;
+  handleDOMEvents: { click: (view: EditorView, event: MouseEvent) => boolean; touchend: unknown };
+};
 
 const plugin = (navigate: ((path: string) => void) | null = null) => {
   const ext = LinkClicks.configure({ navigate });
@@ -55,17 +61,15 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("text links in the editable editor", () => {
-  // A tap on a touch screen does not reach ProseMirror's handleClick (it ignores the mouse events that follow a touch),
-  // but always produces a DOM click: that is where the link must be opened.
-  it("opens on the DOM click event, not on ProseMirror's handleClick", () => {
-    const props = plugin();
-    expect(props.handleClick).toBeUndefined();
-    expect(typeof props.handleDOMEvents?.click).toBe("function");
+  // A tap does not reach ProseMirror's handleClick (it ignores the mouse events that follow a touch): it is read
+  // from the touch events. A mouse click is handled by handleClick.
+  it("handles taps from the touch events", () => {
+    expect(typeof plugin().handleDOMEvents.touchend).toBe("function");
   });
 
   it("opens another site in a new tab", () => {
     const c = click("https://example.org/");
-    expect(plugin().handleDOMEvents!.click!(c.view, c.event)).toBe(true);
+    expect(plugin().handleClick(c.view, 0, c.event)).toBe(true);
     expect(open).toHaveBeenCalledWith("https://example.org/", "_blank", "noopener,noreferrer");
     expect(c.prevented()).toBe(true);
   });
@@ -73,7 +77,7 @@ describe("text links in the editable editor", () => {
   it("navigates inside the app for a link to this site", () => {
     const navigate = vi.fn();
     const c = click("https://notes.example.org/page/2?x=1#top");
-    expect(plugin(navigate).handleDOMEvents!.click!(c.view, c.event)).toBe(true);
+    expect(plugin(navigate).handleClick(c.view, 0, c.event)).toBe(true);
     expect(navigate).toHaveBeenCalledWith("/page/2?x=1#top");
     expect(open).not.toHaveBeenCalled();
   });
@@ -81,7 +85,7 @@ describe("text links in the editable editor", () => {
   it("opens a new tab on Ctrl+click even for this site", () => {
     const navigate = vi.fn();
     const c = click("https://notes.example.org/page/2", { ctrl: true });
-    plugin(navigate).handleDOMEvents!.click!(c.view, c.event);
+    plugin(navigate).handleClick(c.view, 0, c.event);
     expect(navigate).not.toHaveBeenCalled();
     expect(open).toHaveBeenCalled();
   });
@@ -89,21 +93,21 @@ describe("text links in the editable editor", () => {
   it("opens a new tab on Cmd+click even for this site", () => {
     const navigate = vi.fn();
     const c = click("https://notes.example.org/page/2", { meta: true });
-    plugin(navigate).handleDOMEvents!.click!(c.view, c.event);
+    plugin(navigate).handleClick(c.view, 0, c.event);
     expect(navigate).not.toHaveBeenCalled();
     expect(open).toHaveBeenCalled();
   });
 
   it.each(["mailto:someone@example.org", "tel:+10000000000"])("opens %s", (href) => {
     const c = click(href);
-    expect(plugin().handleDOMEvents!.click!(c.view, c.event)).toBe(true);
+    expect(plugin().handleClick(c.view, 0, c.event)).toBe(true);
     expect(open).toHaveBeenCalledWith(href, "_blank", "noopener,noreferrer");
   });
 
   it("opens a link even when the editor's own selection is stale", () => {
     const c = click("https://example.org/");
     (c.view as unknown as { state: { selection: { empty: boolean } } }).state.selection.empty = false;
-    expect(plugin().handleDOMEvents!.click!(c.view, c.event)).toBe(true);
+    expect(plugin().handleClick(c.view, 0, c.event)).toBe(true);
   });
 
   it.each([
@@ -115,14 +119,21 @@ describe("text links in the editable editor", () => {
     ["a block drawn by its own component", { nonEditable: true }],
   ])("leaves %s alone", (_name, opts) => {
     const c = click("https://example.org/", opts);
-    expect(plugin().handleDOMEvents!.click!(c.view, c.event)).toBe(false);
+    expect(plugin().handleClick(c.view, 0, c.event)).toBe(false);
     expect(open).not.toHaveBeenCalled();
     expect(c.prevented()).toBe(false);
   });
 
+  it("opens a link to an attached file in the app, on a locked page too", () => {
+    const c = click("https://notes.example.org/api/attachments/00000000-0000-4000-8000-000000000000", { editable: false });
+    expect(plugin().handleDOMEvents.click(c.view, c.event)).toBe(true);
+    expect(openAttachmentLink).toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+  });
+
   it("ignores links that are not http, mailto or tel", () => {
     const c = click("javascript:alert(1)");
-    expect(plugin().handleDOMEvents!.click!(c.view, c.event)).toBe(false);
+    expect(plugin().handleClick(c.view, 0, c.event)).toBe(false);
     expect(open).not.toHaveBeenCalled();
   });
 });
