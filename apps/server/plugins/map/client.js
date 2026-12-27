@@ -140,11 +140,11 @@ const CSS = `
 .mp-input { box-sizing: border-box; border: 1px solid rgba(128,128,128,.4); border-radius: 6px; padding: 6px 8px; font-size: 14px; background: transparent; color: inherit; font-family: inherit; min-width: 0; }
 .mp-input option { color: #111; }
 .mp-btn { display: inline-flex; align-items: center; gap: 4px; border: 1px solid rgba(128,128,128,.35); background: transparent; color: inherit; border-radius: 6px; padding: 5px 10px; font-size: 13px; cursor: pointer; font-family: inherit; white-space: nowrap; }
-.mp-btn:hover { background: rgba(128,128,128,.1); }
+@media (hover: hover) { .mp-btn:hover { background: rgba(128,128,128,.1); } }
 .mp-btn[aria-pressed="true"] { border-color: #2563eb; background: rgba(37,99,235,.14); }
 .mp-btn:disabled { opacity: .5; cursor: default; }
 .mp-btn.mp-primary { background: #2563eb; border-color: #2563eb; color: #fff; }
-.mp-btn.mp-primary:hover { background: #1d4ed8; }
+@media (hover: hover) { .mp-btn.mp-primary:hover { background: #1d4ed8; } }
 .mp-icon { padding: 5px 8px; }
 .mp-bar { display: flex; gap: 6px; padding: 8px; flex-wrap: wrap; align-items: center; border-bottom: 1px solid rgba(128,128,128,.2); }
 .mp-search { position: relative; flex: 1 1 220px; min-width: 0; }
@@ -666,7 +666,11 @@ export function activate(nootion) {
 
     // Where the user is.
     const locate = () => {
-      if (me) return setMe(null); // pressed again: back to the middle of the map
+      if (me) {
+        // Pressed again: forget the position and show every place, so that leaving is seen on the map.
+        setMe(null);
+        return fitAll();
+      }
       if (!window.isSecureContext) return setError(T.insecure);
       if (!navigator.geolocation) return setError(T.noGeo);
       setLocating(true);

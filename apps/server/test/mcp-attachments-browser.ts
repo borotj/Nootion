@@ -916,6 +916,8 @@ try {
   await visible("!!document.querySelector('.mp-me') && document.querySelector(" + JSON.stringify(nearMe) + ").getAttribute('aria-pressed') === 'true'");
   await tapInMap(nearMe);
   await visible("!document.querySelector('.mp-me') && document.querySelector(" + JSON.stringify(nearMe) + ").getAttribute('aria-pressed') === 'false'");
+  await visible("!document.querySelector('[data-map] .mp-sub').textContent.match(/around you|autour de vous/)");
+  await visible("getComputedStyle(document.querySelector(" + JSON.stringify(nearMe) + ")).backgroundColor === 'rgba(0, 0, 0, 0)'");
   await tapInMap("[data-map] .mp-chip");
   await tapInMap("[data-map] .mp-bar .mp-icon"); // every place in view again, so that the list has one
   await tapInMap("[data-map] .mp-item");
