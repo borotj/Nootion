@@ -71,6 +71,8 @@ Agents that only know OAuth connect as Claude does above.
 | `list_dashboard_layout` | Discover native physical layout and stable addresses without modifying content. |
 | `create_dashboard_column_group` | Create two or three native columns at a guarded root position. |
 | `resize_dashboard_column_group` | Resize or reset existing native column widths in place, with guarded ordered identities. |
+| `list_form_buttons` | Lists a page's buttons with their form and steps. |
+| `create_form_button`, `update_form_button` | Adds or changes a button that opens a form and adds rows; see [Form buttons](#form-buttons). |
 | `list_dashboard_widgets` | Discovers accessible database-backed native widgets and a placement revision. |
 | `create_dashboard_widget`, `update_dashboard_widget` | Inserts or patches one typed native widget without replacing the page; `update_dashboard_widget` can also change the widget's kind within its family. |
 | `delete_page_block` | Removes one block of the page root or of a native column (widget, linked database block, text, list, image…), guarded by a fresh revision and `confirm: true`; the previous content stays in the page history. |
@@ -226,6 +228,12 @@ Features integrated from upstream (tracker issue #215). Delivered with the v6.0.
 - Mini-sites, deliberately not exposed: they publish content to anyone (domain, password, end date) and are an administrator's and owner's decision.
 - Block restore, deliberately not exposed: the same result comes from `read_page_version` with `replace_page_section` or `append_to_page`, and the native contract addresses blocks by internal paths an agent cannot read.
 - PDF annotations (highlights), not exposed: reading them was judged of no use, and creating them needs page coordinates an agent cannot compute.
+
+### Form buttons
+
+A form button is a quick way for a signed-in person to add rows, on a phone for instance. `create_form_button` appends it to a page (never a database); `update_form_button` needs the `revision` of `list_form_buttons`. Only `add_row` steps are written, by property id, into databases the person can edit and the token reaches; a button with other steps is listed (their type only) and left as it is. Fields and conditions are those of the [button form](BUTTONS.md): choices are typed as text, not read from the column, and there are no conditional questions. No tool creates, approves or shows a public link; a button that has one stops taking public answers when its form or steps change.
+
+A button runs with the rights of the person who clicks it, so any button written with an API token, by these tools or another API route, may only name databases, pages and templates the token reaches, with no webhook, link to open, `{{= formula}}` or `{{calc.…}}`. Buttons people made can be written back unchanged. The API refuses other ones; desktop sync and database import keep the button and leave out those steps.
 
 ### Dashboard widgets
 

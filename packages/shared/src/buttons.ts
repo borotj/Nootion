@@ -74,6 +74,23 @@ export type ButtonConfigInput = z.input<typeof buttonConfigSchema>;
 
 export const emptyButtonConfig = (): ButtonConfig => ({ label: "", color: "default", steps: [], form: null });
 
+/** A form button as agents write it: a form, then rows added from the answers. */
+export const buttonBlockCreate = z.strictObject({
+  label: z.string().max(100),
+  color: z.enum(BUTTON_COLORS).default("default"),
+  form: z.object({ title: z.string().max(200).default(""), fields: z.array(formFieldSchema).min(1).max(30) }),
+  steps: z.array(buttonStepSchema.options[0]).min(1).max(20),
+});
+/** Changes one; what is left out is kept. */
+export const buttonBlockUpdate = z.strictObject({
+  blockId: z.string().min(1).max(64),
+  expectedRevision: z.string().length(64),
+  label: buttonBlockCreate.shape.label.optional(),
+  color: z.enum(BUTTON_COLORS).optional(),
+  form: buttonBlockCreate.shape.form.optional(),
+  steps: buttonBlockCreate.shape.steps.optional(),
+});
+
 /** Local date and time of the person clicking, so that {{today}} is their day. */
 const localNow = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
 

@@ -79,6 +79,9 @@ still runs once, within a day.
 Fields are text, long text, number, date, choice, checkbox or person, each possibly required. The form opens when the
 button is clicked; its answers then fill the steps' `{{form.<field>}}`.
 
+Agents connected through [MCP](MCP.md#form-buttons) can add and change form buttons that add rows. A button written with an
+API token never reaches further than the token.
+
 ### Public link
 
 In a page's button with a form, **Create a public link** gives an address (`/f/…`) anyone can open, without an account,

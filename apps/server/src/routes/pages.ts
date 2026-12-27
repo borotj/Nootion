@@ -53,6 +53,7 @@ import { syncReminders } from "../reminders.js";
 import { listBacklinks } from "../backlinks.js";
 import { getSnapshot, listVersions, recordAgentVersion, recordSnapshot } from "../history.js";
 import { currentTokenScope } from "../api-tokens.js";
+import { assertTokenButtons } from "../button-guard.js";
 import { applyBlockPlan, planBlockRestore, type BlockPlan } from "../block-restore.js";
 import {
   editContent,
@@ -98,6 +99,9 @@ export const pageRoutes: FastifyPluginAsync = async (app) => {
     } else {
       requireWorkspaceRole(db, user.id, input.workspaceId, CAN_CREATE_ROOT_PAGES);
     }
+    // Content given at once (API): Markdown or editor JSON, checked before the page is made.
+    const body = contentInput(req.body, user.id, true);
+    if (body) assertTokenButtons(db, user.id, body);
     const page = db
       .insert(pages)
       .values({
@@ -111,8 +115,6 @@ export const pageRoutes: FastifyPluginAsync = async (app) => {
       })
       .returning()
       .get();
-    // Content given at once (API): Markdown or editor JSON.
-    const body = contentInput(req.body, user.id, true);
     if (body) {
       await writeContent(app.collab, db, page.id, body);
       recordAgentVersion(db, page.id, readContent(app.collab, db, page.id), user.id);
@@ -158,6 +160,7 @@ export const pageRoutes: FastifyPluginAsync = async (app) => {
     if (page.kind === "database") throw new HttpError(400, "not_a_page", t("error.notAPage"));
     assertUnlocked(page);
     const doc = contentInput(req.body, user.id)!;
+    assertTokenButtons(db, user.id, doc, readContent(app.collab, db, page.id));
     recordSnapshot(db, page.id, { content: readContent(app.collab, db, page.id), force: true });
     await writeContent(app.collab, db, page.id, doc);
     recordAgentVersion(db, page.id, readContent(app.collab, db, page.id), user.id);
@@ -172,6 +175,7 @@ export const pageRoutes: FastifyPluginAsync = async (app) => {
     assertUnlocked(page);
     const doc = contentInput(req.body, user.id)!;
     const { beforeBlankLine } = parseBody(contentBody, req.body ?? {});
+    assertTokenButtons(db, user.id, doc, readContent(app.collab, db, page.id));
     await appendDocToPage(app, page.id, user.id, doc.content ?? [], { beforeBlankLine });
     return { ok: true };
   });

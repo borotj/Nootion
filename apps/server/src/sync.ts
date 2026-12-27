@@ -30,6 +30,7 @@ import { fileStore, keepFiles } from "./files.js";
 import { hashPassword } from "./auth/password.js";
 import type { Collab } from "./collab.js";
 import { editContent, encodeContent } from "./collab.js";
+import { limitedButton, limitMergedButtons } from "./button-guard.js";
 import type { Db } from "./db/index.js";
 import { attachments, commentThreads, comments, databaseProperties, databaseViews, pages, syncChanges, syncLinks, syncState, users } from "./db/schema.js";
 
@@ -725,6 +726,12 @@ export async function applyChanges(
             if (!db_ || db_.ws !== workspaceId || col.id !== c.id) continue;
             const row = tx.select().from(table).where(eq(table.id, col.id)).get();
             const identity = c.entity === "view" && hasRelationIdentityFilters(col.config);
+            // A button column pushed with a token keeps the steps that token may write.
+            if (opts.pusher && c.entity === "property" && col.config.button) {
+              const before = (row?.config as { button?: unknown } | undefined)?.button;
+              const limited = limitedButton(db, opts.pusher, col.config.button, [before]);
+              if (limited) col.config = { ...col.config, button: limited };
+            }
             if (opts.pusher && identity) {
               validateIdentitySyncView(db, tx, workspaceId, opts.pusher, col, opts.relationIdentityFilters === true, true);
               const previous = tx.select().from(databaseViews).where(eq(databaseViews.id, col.id)).get();
@@ -824,13 +831,13 @@ export async function applyChanges(
   // Content goes through the live editing server when someone has the page open, so their editor gets it too.
   for (const { id, update } of contentToMerge) {
     if (collab) {
-      await editContent(collab, db, id, (doc) => Y.applyUpdate(doc, update));
+      await editContent(collab, db, id, (doc) => limitMergedButtons(db, opts.pusher, doc, () => Y.applyUpdate(doc, update)));
       continue;
     }
     const y = new Y.Doc();
     const row = db.select({ state: pages.contentState }).from(pages).where(eq(pages.id, id)).get();
     if (row?.state) Y.applyUpdate(y, new Uint8Array(row.state));
-    Y.applyUpdate(y, update);
+    limitMergedButtons(db, opts.pusher, y, () => Y.applyUpdate(y, update));
     const { state, json, text } = encodeContent(y);
     db.update(pages).set({ contentState: state, contentJson: json, contentText: text }).where(eq(pages.id, id)).run();
   }

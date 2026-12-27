@@ -90,6 +90,7 @@ import { ACT_AS_HEADER, INTERNAL_HEADER, INTERNAL_SECRET } from "./internal.js";
 import { attachments, publicLinks, users } from "./db/schema.js";
 import { eq } from "drizzle-orm";
 import { buttonRoutes, publicFormRoutes } from "./routes/buttons.js";
+import { buttonBlockRoutes } from "./routes/button-blocks.js";
 import { databaseFormRoutes, publicDatabaseFormRoutes } from "./routes/database-forms.js";
 import { settingsRoutes } from "./routes/settings.js";
 import { brandingRoutes } from "./routes/branding.js";
@@ -447,6 +448,7 @@ export async function buildApp(opts: {
   await app.register(pageRoutes, { prefix: "/api/pages" });
   await app.register(linkedDatabaseViewRoutes, { prefix: "/api/pages" });
   await app.register(dashboardWidgetRoutes, { prefix: "/api/pages" });
+  await app.register(buttonBlockRoutes, { prefix: "/api/pages" });
   await app.register(dashboardLayoutRoutes, { prefix: "/api/pages" });
   await app.register(pageSectionRoutes, { prefix: "/api/pages" });
   await app.register(pageBlockRoutes, { prefix: "/api/pages" });
