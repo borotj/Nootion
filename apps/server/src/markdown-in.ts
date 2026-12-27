@@ -191,6 +191,9 @@ const CALLOUTS: Record<string, string> = {
 };
 const LEADING_EMOJI = /^(\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic}|\p{Emoji_Modifier})*)\s+/u;
 
+/** "<details>", alone or with its summary, then the body and the end when they are on the same line. */
+const DETAILS_OPEN = /^\s*<details>\s*(?:(<summary>.*?<\/summary>)\s*(.*?)\s*(<\/details>)?)?\s*$/i;
+
 function parseBlocks(lines: string[], o: Opts = BASIC): ProseMirrorNode[] {
   const parseInline = (s: string) => inlineNodes(s, [], o);
   const paragraph_ = (s: string) => paragraph(s, o);
@@ -253,15 +256,16 @@ function parseBlocks(lines: string[], o: Opts = BASIC): ProseMirrorNode[] {
       const block = embedded(m[1]!.trim(), true, m[2]?.trim() ?? "", true);
       out.push(block ?? paragraph_(line));
       i++;
-    } else if (o.extended && /^\s*<details>\s*$/i.test(line)) {
+    } else if (o.extended && (m = line.match(DETAILS_OPEN))) {
       // <details><summary>…</summary> … </details>: a toggle, as Nootion exports them.
-      let depth = 0;
-      let end = i;
-      for (; end < lines.length; end++) {
-        if (/^\s*<details>\s*$/i.test(lines[end]!)) depth++;
+      let depth = 1;
+      let end = m[3] ? i : i + 1;
+      for (; !m[3] && end < lines.length; end++) {
+        const open = lines[end]!.match(DETAILS_OPEN);
+        if (open) depth += open[3] ? 0 : 1;
         else if (/^\s*<\/details>\s*$/i.test(lines[end]!) && --depth === 0) break;
       }
-      const inner = lines.slice(i + 1, end);
+      const inner = [...(m[1] ? [m[1], m[2]!] : []), ...(m[3] ? [] : lines.slice(i + 1, end))];
       const summaryAt = inner.findIndex((l) => l.trim());
       const summary = summaryAt >= 0 ? inner[summaryAt]!.match(/^\s*<summary>(.*)<\/summary>\s*$/i) : null;
       const content = parseBlocks(summary ? inner.slice(summaryAt + 1) : inner, o);
