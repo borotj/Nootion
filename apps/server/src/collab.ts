@@ -351,7 +351,7 @@ export async function updatePageBlockAttributes(collab: Collab, db: Db, pageId: 
  * a Yjs transaction does not roll back on error. Never reconstruct children.
  */
 export async function resizePageColumns(collab: Collab, db: Db, pageId: string,
-  resolve: (doc: ProseMirrorNode) => { path: number[]; blockId: string; columnIds: string[]; widths: (number | null)[] }) {
+  resolve: (doc: ProseMirrorNode) => { path: number[]; blockId: string; columnIds: string[]; widths: (number | null)[]; keepRow?: boolean }) {
   let changed = false;
   await editContent(collab, db, pageId, d => d.transact(() => {
     const target = resolve(yDocToProsemirrorJSON(d));
@@ -362,6 +362,12 @@ export async function resizePageColumns(collab: Collab, db: Db, pageId: string,
         children.some((child, i) => !(child instanceof Y.XmlElement) || child.nodeName !== "column" ||
           child.getAttribute("blockId") !== target.columnIds[i])) {
       throw new HttpError(409, "conflict", "Column group changed; list again.");
+    }
+    const kept: unknown = group.getAttribute("keepRow");
+    if (target.keepRow !== undefined && target.keepRow !== (kept === true)) {
+      if (target.keepRow) group.setAttribute("keepRow", true as unknown as string);
+      else group.removeAttribute("keepRow");
+      changed = true;
     }
     for (const [i, column] of (children as Y.XmlElement[]).entries()) {
       const before: unknown = column.getAttribute("width");
