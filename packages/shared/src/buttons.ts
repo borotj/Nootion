@@ -55,9 +55,13 @@ export type FormField = z.infer<typeof formFieldSchema>;
 export const BUTTON_COLORS = ["default", "blue", "green", "orange", "red", "purple"] as const;
 export type ButtonColor = (typeof BUTTON_COLORS)[number];
 
+/** How a button block sits: on a line of its own, after the button before it, or as a third of the line. */
+export const BUTTON_LAYOUTS = ["line", "inline", "tile"] as const;
+
 export const buttonConfigSchema = z.object({
   label: z.string().max(100).default(""),
   color: z.enum(BUTTON_COLORS).default("default"),
+  layout: z.enum(BUTTON_LAYOUTS).default("line"),
   steps: z.array(buttonStepSchema).max(20).default([]),
   /** Filled in before the steps run; its answers are {{form.<label>}}. */
   form: z
@@ -72,12 +76,13 @@ export type ButtonConfig = z.infer<typeof buttonConfigSchema>;
 /** Settings as written, before defaults are filled in. */
 export type ButtonConfigInput = z.input<typeof buttonConfigSchema>;
 
-export const emptyButtonConfig = (): ButtonConfig => ({ label: "", color: "default", steps: [], form: null });
+export const emptyButtonConfig = (): ButtonConfig => ({ label: "", color: "default", layout: "line", steps: [], form: null });
 
 /** A form button as agents write it: a form, then rows added from the answers. */
 export const buttonBlockCreate = z.strictObject({
   label: z.string().max(100),
   color: z.enum(BUTTON_COLORS).default("default"),
+  layout: z.enum(BUTTON_LAYOUTS).default("line"),
   form: z.object({ title: z.string().max(200).default(""), fields: z.array(formFieldSchema).min(1).max(30) }),
   steps: z.array(buttonStepSchema.options[0]).min(1).max(20),
 });
@@ -87,6 +92,7 @@ export const buttonBlockUpdate = z.strictObject({
   expectedRevision: z.string().length(64),
   label: buttonBlockCreate.shape.label.optional(),
   color: z.enum(BUTTON_COLORS).optional(),
+  layout: z.enum(BUTTON_LAYOUTS).optional(),
   form: buttonBlockCreate.shape.form.optional(),
   steps: buttonBlockCreate.shape.steps.optional(),
 });

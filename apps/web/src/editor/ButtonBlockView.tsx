@@ -23,7 +23,7 @@ export function ButtonBlockView({ node, updateAttributes, editor, extension }: N
   const rowDatabaseId = page.data?.kind === "row" ? page.data.parentId : null;
 
   return (
-    <NodeViewWrapper className="button-block group my-1 flex items-center gap-1" data-button-block={node.attrs.id} contentEditable={false}>
+    <NodeViewWrapper className="button-block group my-1 flex items-center gap-1" data-button-block={node.attrs.id} data-button-layout={config.layout} contentEditable={false}>
       <ButtonAction config={config} label={t("command.button")} source={pageId && node.attrs.id ? { kind: "block", pageId, blockId: node.attrs.id } : null} />
       {editable && (
         <button

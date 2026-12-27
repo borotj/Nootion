@@ -82,6 +82,12 @@ button is clicked; its answers then fill the steps' `{{form.<field>}}`.
 Agents connected through [MCP](MCP.md#form-buttons) can add and change form buttons that add rows. A button written with an
 API token never reaches further than the token.
 
+### Several buttons on one line
+
+In a page, a button's **Placement** setting puts it on its own line (the default), beside the previous one, or makes it
+a tile, three to a line. Consecutive buttons set beside or as tiles share the line at every width, phones included, and
+wrap when it is full.
+
 ### Public link
 
 In a page's button with a form, **Create a public link** gives an address (`/f/…`) anyone can open, without an account,

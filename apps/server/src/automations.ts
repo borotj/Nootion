@@ -139,7 +139,7 @@ export function createAutomations(app: FastifyInstance) {
           app,
           runner,
           {
-            config: { label: a.name, color: "default", steps, form: null },
+            config: { label: a.name, color: "default", layout: "line", steps, form: null },
             pageId: rowId ?? a.databaseId,
             row: rowId ? { databaseId: a.databaseId, id: rowId } : null,
           },
