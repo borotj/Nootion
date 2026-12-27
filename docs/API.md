@@ -35,6 +35,8 @@ A token can't change your account, other tokens, sharing or public links, delete
 what it deletes), or use the administration. It can delete an attachment no page uses any more; that one is gone for good.
 A button runs with the rights of whoever clicks it, so one written with a token may only name databases, pages and
 templates the token reaches, without webhooks, links to open, formulas or calculations (`403 button_out_of_scope`).
+Copies of buttons made with a token (duplication, templates) keep only those steps. Automations and recurring templates
+saved with a token keep running within the token's spaces.
 `GET`, `POST` and `PATCH /api/pages/:id/button-blocks` read, add and change [form buttons](MCP.md#form-buttons).
 
 ## Requests and errors
@@ -332,8 +334,11 @@ Additive migrations 0051/0052 preserve legacy receipts. New absent UUIDs are irr
 `packages/shared/src/buttons.ts`), without "open". They run as the person who last saved the automation, and what
 they change doesn't set off other automations. Managing them needs the "editor" role on the database; reading them needs the "viewer" role.
 
-An automation saved with a token still runs as you, with all your rights. Its steps may therefore only name
-databases, pages and templates in the token's spaces: anything else is answered with 404.
+An automation saved with a token runs as you, but only within the token's spaces: its rows, formulas,
+calculations and templates read nothing else, and a run that needs more fails. Its steps may only name databases,
+pages and templates in those spaces (404 otherwise), and may not add or change a webhook
+(`403 automation_out_of_scope`); one a person set up stays if written back unchanged. Saving it again in the app
+lifts the limit.
 
 | Request | What it does |
 | --- | --- |
@@ -381,6 +386,8 @@ template's title and the day ("Weekly review - 2 Nov 2026").
 | `GET /api/pages/:id/recurrence` | The template's schedule, with `nextRunAt`, `lastRunAt` and `lastError`; null if it doesn't repeat. |
 | `PUT /api/pages/:id/recurrence` | Sets it (see below). |
 | `DELETE /api/pages/:id/recurrence` | Stops it. |
+
+A schedule saved with a token makes its pages and rows within the token's spaces only.
 
 The body: `{ "frequency": "daily" | "weekly" | "monthly", "interval": 1, "weekdays": [1, 4], "monthDay": 1,
 "time": "08:00", "timeZone": "Europe/Paris", "startDate": "2026-11-02", "parentId", "dateProperty", "enabled" }`.

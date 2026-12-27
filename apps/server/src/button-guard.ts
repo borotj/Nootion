@@ -16,11 +16,11 @@ import { getPageRole } from "./permissions.js";
  */
 const COMPUTED = /\{\{\s*(=|calc\.)/i;
 
-function reaches(db: Db, userId: string, step: ButtonStep): boolean {
+function reaches(db: Db, userId: string, step: ButtonStep, inside: ReadonlySet<string>): boolean {
   if (step.type === "webhook" || step.type === "open" || COMPUTED.test(JSON.stringify(step))) return false;
   const targets = step.type === "add_row" ? [step.databaseId] : step.type === "create_page" ? [step.parentId, step.templateId] : [];
   // getPageRole only answers for pages within the token's spaces.
-  return targets.every((id) => !id || !!getPageRole(db, userId, id));
+  return targets.every((id) => !id || inside.has(id) || !!getPageRole(db, userId, id));
 }
 
 const refused = () =>
@@ -33,22 +33,26 @@ function buttonsOf(doc: ProseMirrorNode | null | undefined, out: unknown[] = [])
 }
 
 /** Whether a field's choices come from within the token's spaces. */
-function reachesSource(db: Db, userId: string, source: FormChoiceSource): boolean {
+function reachesSource(db: Db, userId: string, source: FormChoiceSource, inside: ReadonlySet<string>): boolean {
+  if (inside.has(source.databaseId)) return true;
   if (!getPageRole(db, userId, source.databaseId)) return false;
   const target = listProperties(db, source.databaseId).find((p) => p.id === source.propertyId)?.config.databaseId;
   return !target || !!getPageRole(db, userId, target);
 }
 
-/** The settings without the steps and choice sources the current token may not write; null when nothing has to change. */
-export function limitedButton(db: Db, userId: string, config: unknown, existing: unknown[] = []): ButtonConfig | null {
+/**
+ * The settings without the steps and choice sources the current token may not write; null when nothing has to change.
+ * `inside` holds the pages of a template file being used: they don't exist yet, and go where the token writes.
+ */
+export function limitedButton(db: Db, userId: string, config: unknown, existing: unknown[] = [], inside: ReadonlySet<string> = new Set()): ButtonConfig | null {
   if (!currentTokenScope() || existing.some((e) => isDeepStrictEqual(e, config))) return null;
   const parsed = buttonConfigSchema.safeParse(config);
   // Settings the server can't read never run.
   if (!parsed.success) return null;
-  const steps = parsed.data.steps.filter((s) => reaches(db, userId, s));
+  const steps = parsed.data.steps.filter((s) => reaches(db, userId, s, inside));
   let dropped = false;
   const fields = parsed.data.form?.fields.map(({ source, ...f }) => {
-    if (!source || reachesSource(db, userId, source)) return { ...f, ...(source ? { source } : {}) };
+    if (!source || reachesSource(db, userId, source, inside)) return { ...f, ...(source ? { source } : {}) };
     dropped = true;
     return f;
   });

@@ -30,6 +30,7 @@ Update. Eine Version, die hier fehlt, wird auf Englisch angezeigt.
 
 ### Changed
 
+- Mit einem API-Token gespeicherte Automatisierungen und wiederkehrende Vorlagen laufen nur in den Bereichen dieses Tokens, und mit einem Token aus Vorlagen kopierte Schaltflächen behalten nur die Schritte, die das Token schreiben darf.
 - Eine Tabellenspalte verschieben geht flüssig: Die ganze Spalte hebt sich und folgt dem Zeiger, die anderen weichen
   aus, um zu zeigen, wo sie landet, und beim Loslassen gleitet sie an ihren Platz. Die Tabelle scrollt an ihren Rändern
   mit, Escape stellt die Spalte zurück. Nichts bewegt sich, wenn das System weniger Bewegung wünscht. Eine Spalte kann

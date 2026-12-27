@@ -26,6 +26,14 @@ export function withTokenScope<T>(scope: TokenScope | null, fn: () => T): T {
 
 export const currentTokenScope = (): TokenScope | undefined => storage.getStore();
 
+/** Runs what a token saved for later within the spaces it had, and never more than the current request's. */
+export function withSpaces<T>(spaces: string[] | null, fn: () => T): T {
+  if (!spaces) return fn();
+  const current = storage.getStore();
+  const workspaceIds = current ? spaces.filter((id) => current.workspaceIds.includes(id)) : spaces;
+  return storage.run({ tokenId: "", name: "", readOnly: false, ...current, workspaceIds }, fn);
+}
+
 /** Whether the current request may reach this space: always, unless made with a token limited to other spaces. */
 export function scopeAllows(workspaceId: string): boolean {
   const scope = storage.getStore();

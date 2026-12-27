@@ -19,6 +19,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- Automations and recurring templates saved with an API token run within that token's spaces, and buttons copied from templates with a token keep only the steps the token may write.
 - MCP: Markdown now writes callouts, toggles, underline and highlight. `replace_page_content` and `replace_page_section` keep blocks written back as read, and refuse to change or remove what Markdown cannot write unless `confirmLoss` is set.
 - A button written with an API token may only reach what the token reaches, without webhooks, links to open, formulas or calculations.
 - Attached files that nothing shows any more are now deleted for good after 7 days, as upstream does; `UNUSED_FILES_DAYS` changes the delay or turns this off. Files already unused start their delay at the first start with this change. `delete_attachment` now refuses a file shown anywhere, not only in a page's cover, content or file cells.

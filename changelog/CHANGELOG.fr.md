@@ -30,6 +30,7 @@ une mise à jour. Une version absente de ce fichier s'affiche en anglais.
 
 ### Changed
 
+- Les automatisations et les modèles récurrents enregistrés avec un jeton d'API s'exécutent dans les seuls espaces de ce jeton, et les boutons copiés d'un modèle avec un jeton ne gardent que les étapes que le jeton peut écrire.
 - Déplacer une colonne d'un tableau est fluide : toute la colonne se soulève et suit la souris, les autres s'écartent
   pour montrer où elle va se poser, et elle glisse à sa place au relâchement. Le tableau défile près de ses bords et
   Échap remet la colonne à sa place. Rien ne bouge quand le système demande de réduire les animations. Une colonne peut

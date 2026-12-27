@@ -519,6 +519,13 @@
       "when": 1798374342355,
       "tag": "0075_button_link_approval",
       "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "6",
+      "when": 1798414223052,
+      "tag": "0076_token_spaces",
+      "breakpoints": true
     }
   ]
 }
