@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- A select field of a button's form can take several choices, all ticked at first if wanted, and a date field can start on today.
 - A column group can stay on one line on phones, for number widgets: a setting of the widget, also in the MCP column group tools.
 - A select field of a button's form can read its choices from a column: the options of a select, multi-select or status column, or the rows of a relation.
 - A button in a page can sit beside the one before it or be a tile, three to a line, also on phones.

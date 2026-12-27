@@ -374,7 +374,7 @@ function FieldEditor({ field, onChange, onRemove }: { field: FormField; onChange
           maxLength={100}
           onChange={(e) => onChange({ ...field, label: e.target.value })}
         />
-        <Select value={field.type} aria-label={t("button.fieldType")} onChange={(e) => onChange({ ...field, type: e.target.value as FormField["type"] })}>
+        <Select value={field.type} aria-label={t("button.fieldType")} onChange={(e) => onChange({ ...field, type: e.target.value as FormField["type"], multiple: undefined, default: undefined })}>
           {FORM_FIELD_TYPES.map((type) => (
             <option key={type} value={type}>
               {t(`button.fieldType.${type}` as MessageKey)}
@@ -388,6 +388,23 @@ function FieldEditor({ field, onChange, onRemove }: { field: FormField; onChange
         <IconButton label={t("button.removeField")} onClick={onRemove}>
           <Trash2 size={14} />
         </IconButton>
+        {field.type === "select" && (
+          <label className="flex items-center gap-1 text-xs">
+            <input type="checkbox" className="accent-blue-600" checked={!!field.multiple} onChange={(e) => onChange({ ...field, multiple: e.target.checked || undefined, default: undefined })} />
+            {t("button.multiple")}
+          </label>
+        )}
+        {(field.multiple || field.type === "date") && (
+          <label className="flex items-center gap-1 text-xs">
+            <input
+              type="checkbox"
+              className="accent-blue-600"
+              checked={!!field.default}
+              onChange={(e) => onChange({ ...field, default: e.target.checked ? (field.type === "date" ? "today" : "all") : undefined })}
+            />
+            {t(field.type === "date" ? "button.defaultToday" : "button.defaultAll")}
+          </label>
+        )}
         {field.type === "select" && <ChoiceSource field={field} onChange={onChange} />}
         {field.type === "select" && !field.source && (
           <input

@@ -87,9 +87,13 @@ function answerText(field: ResolvedFormField, value: unknown): string {
       if (!Number.isFinite(n)) throw new HttpError(400, "form_invalid", t("button.fieldInvalid", { name: field.label }));
       return String(n);
     }
-    case "select":
-      if (!(field.choices ? field.choices.some((c) => c.value === value) : field.options?.includes(String(value)))) throw new HttpError(400, "form_invalid", t("button.fieldInvalid", { name: field.label }));
-      return String(value);
+    case "select": {
+      const picked: unknown[] = field.multiple && Array.isArray(value) ? value : [value];
+      const known = (v: unknown) => (field.choices ? field.choices.some((c) => c.value === v) : field.options?.includes(String(v)));
+      // Steps read a list from a comma-separated text: a name holding a comma would become two.
+      if (!picked.every((v) => known(v) && !(field.multiple && String(v).includes(",")))) throw new HttpError(400, "form_invalid", t("button.fieldInvalid", { name: field.label }));
+      return picked.join(", ");
+    }
     case "date":
       if (!/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/.test(String(value))) throw new HttpError(400, "form_invalid", t("button.fieldInvalid", { name: field.label }));
       return String(value);

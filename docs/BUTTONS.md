@@ -89,6 +89,13 @@ status column, or the rows a relation column points to (up to 500). They are rea
 when it is sent, with the rights of the person filling it in. With a relation, `{{form.<label>}}` holds the chosen row's
 id, to write into a relation column. A public link can show options, never the rows of a database.
 
+### Several choices and starting values
+
+A select field set to **Several choices** shows a list to tick; `{{form.<label>}}` then holds every ticked value, to
+write into a multi-select or relation column (an option name can't hold a comma). It can start with **all ticked**,
+including choices added to the column later. A date field can start on **today**, the day of the device filling it in.
+The person can change either before sending.
+
 ### Several buttons on one line
 
 In a page, a button's **Placement** setting puts it on its own line (the default), beside the previous one, or makes it

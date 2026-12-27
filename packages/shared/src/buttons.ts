@@ -59,6 +59,10 @@ export const formFieldSchema = z.object({
   options: z.array(z.string().trim().min(1).max(100)).max(100).optional(),
   /** select: read the choices from this column instead, when the form opens. */
   source: formChoiceSourceSchema.optional(),
+  /** select: several choices can be ticked. */
+  multiple: z.boolean().optional(),
+  /** What the field starts with: every choice (several choices), or the day of the person filling in (date). */
+  default: z.enum(["all", "today"]).optional(),
 });
 export type FormField = z.infer<typeof formFieldSchema>;
 /** A field as a form shows it, its choices read. */
