@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { FastifyPluginAsync } from "fastify";
 import { eq } from "drizzle-orm";
-import { buttonBlockCreate, buttonBlockUpdate, buttonConfigSchema, type ButtonConfig } from "@nootion/shared";
+import { fileFieldsIn, buttonBlockCreate, buttonBlockUpdate, buttonConfigSchema, type ButtonConfig } from "@nootion/shared";
 import { choicesOf } from "../button-choices.js";
 import { assertTokenButton } from "../button-guard.js";
 import { insertPageBlock, readContent, updatePageBlockAttributes, type ProseMirrorNode } from "../collab.js";
@@ -40,6 +40,11 @@ export const buttonBlockRoutes: FastifyPluginAsync = async (app) => {
       if (unknown) throw invalid(`Unknown property: ${unknown}.`);
     }
     assertTokenButton(db, userId, config);
+    for (const field of config.form?.fields ?? []) {
+      if (field.type !== "file") continue;
+      const kept = config.steps.some((s) => s.type === "add_row" && listProperties(db, s.databaseId).some((p) => p.type === "file" && fileFieldsIn(s.values[p.id] ?? "", [field]).length));
+      if (!kept) throw invalid(`Map {{form.${field.label}}} to a files column.`);
+    }
     for (const field of config.form?.fields ?? []) {
       if (field.multiple && field.type !== "select") throw invalid("Only a select field takes several choices.");
       if (field.default === "all" && !field.multiple) throw invalid('default "all" needs a select field with multiple.');

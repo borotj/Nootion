@@ -16,11 +16,13 @@ import {
   type ButtonStep,
   type DatabaseProperty,
   type ResolvedFormField,
+  fileFieldsIn,
   type FormulaResult,
   type RunButtonInput,
   type RunButtonResult,
 } from "@nootion/shared";
 import type { Db } from "./db/index.js";
+import { attachFormFile, type FormFiles } from "./button-files.js";
 import { resolveFields } from "./button-choices.js";
 import { databaseViews, pages, users } from "./db/schema.js";
 import { readContent, type Collab, type ProseMirrorNode } from "./collab.js";
@@ -75,6 +77,7 @@ export function resolveButton(app: FastifyInstance, user: UserRow, source: RunBu
 
 /** A form answer as text, checked against its field. */
 function answerText(field: ResolvedFormField, value: unknown): string {
+  // Files arrive beside the answers; their names stand for them in the steps.
   if (value === null || value === undefined || value === "" || (Array.isArray(value) && !value.length)) {
     if (field.required) throw new HttpError(400, "form_required", t("button.fieldRequired", { name: field.label }));
     return field.type === "checkbox" ? "false" : "";
@@ -135,7 +138,7 @@ export function cellText(prop: DatabaseProperty, value: unknown, names: Map<stri
   }
 }
 
-type Call = <T>(method: "GET" | "POST" | "PATCH", url: string, body?: unknown) => Promise<T>;
+type Call = <T>(method: "GET" | "POST" | "PATCH" | "DELETE", url: string, body?: unknown) => Promise<T>;
 
 /** Who the steps run as: the person clicking, or (public forms) the author of the form's link. */
 export interface Runner {
@@ -177,7 +180,7 @@ function caller(app: FastifyInstance, auth: Record<string, string>): Call {
 }
 
 /** Runs a button's steps in order, as the user; stops at the first step that fails, saying which. */
-export async function runButton(app: FastifyInstance, runner: Runner, ctx: ButtonContext, input: RunButtonInput): Promise<RunButtonResult> {
+export async function runButton(app: FastifyInstance, runner: Runner, ctx: ButtonContext, input: RunButtonInput, files: FormFiles = new Map()): Promise<RunButtonResult> {
   const { user, anonymous } = runner;
   const { db } = app;
   const { config } = ctx;
@@ -197,8 +200,15 @@ export async function runButton(app: FastifyInstance, runner: Runner, ctx: Butto
   if (page) Object.assign(vars, { "page.id": page.id, "page.title": page.title, "page.url": `${base}/page/${page.id}` });
   const form: Record<string, string> = {};
   // Choices read from a column are read again now: a source that is gone stops the button before it writes.
-  for (const field of resolveFields(db, user.id, config)) {
-    form[field.label] = answerText(field, input.form[field.id]);
+  const fields = resolveFields(db, user.id, config);
+  // Every file has a field, and a files column to go to: otherwise it would be dropped without a word.
+  for (const id of files.keys()) {
+    const field = fields.find((f) => f.id === id && f.type === "file");
+    const kept = field && config.steps.some((s) => s.type === "add_row" && listProperties(db, s.databaseId).some((p) => p.type === "file" && fileFieldsIn(s.values[p.id] ?? "", [field]).length));
+    if (!kept) throw new HttpError(400, "form_files", t("button.fileNowhere"));
+  }
+  for (const field of fields) {
+    form[field.label] = answerText(field, field.type === "file" ? (files.get(field.id) ?? []).map((f) => f.filename) : input.form[field.id]);
     vars[`form.${field.label}`] = form[field.label]!;
   }
   let rowValues: Record<string, string> = {};
@@ -254,7 +264,8 @@ export async function runButton(app: FastifyInstance, runner: Runner, ctx: Butto
     const out: Record<string, unknown> = {};
     for (const [key, text] of Object.entries(values)) {
       const prop = properties.find((p) => p.id === key);
-      if (!prop) continue;
+      // A files column fed by the form is filled once its row exists.
+      if (!prop || (prop.type === "file" && fileFieldsIn(text, fields).length)) continue;
       let value = cellFromText(prop.type, fill(text), { now, userId: anonymous ? "" : user.id, order: user.locale === "en" ? "mdy" : "dmy" });
       if (value === undefined) continue;
       // "me" is nobody for an answer without an account.
@@ -296,6 +307,21 @@ export async function runButton(app: FastifyInstance, runner: Runner, ctx: Butto
           ...(content.trim() ? { markdown: content } : {}),
         });
         created(row.id, row.title);
+        const attached: Record<string, unknown> = {};
+        try {
+          for (const prop of listProperties(db, step.databaseId).filter((p) => p.type === "file")) {
+            const sent = fileFieldsIn(step.values[prop.id] ?? "", fields).flatMap((f) => files.get(f.id) ?? []);
+            if (!sent.length) continue;
+            const entries = [];
+            for (const file of sent) entries.push(await attachFormFile(app, user.id, row.id, file));
+            attached[prop.id] = entries;
+          }
+          if (Object.keys(attached).length) await call("PATCH", `/databases/${step.databaseId}/rows/${row.id}`, { values: attached });
+        } catch (err) {
+          // A row without the files it was sent with is not what was asked: it goes to the trash.
+          await call("DELETE", `/pages/${row.id}`).catch(() => undefined);
+          throw err;
+        }
         if (step.open) result.open = `/page/${row.id}`;
         return;
       }
