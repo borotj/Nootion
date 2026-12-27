@@ -93,7 +93,7 @@ export function ButtonAction({
           if (config.form) setForm(true);
           else void run({}).catch(() => undefined);
         }}
-        className={`inline-flex max-w-full items-center gap-1.5 rounded-md border font-medium shadow-sm transition duration-150 active:scale-[.97] disabled:cursor-default disabled:active:scale-100 disabled:opacity-60 ${
+        className={`inline-flex max-w-full items-center gap-1.5 rounded-md border font-medium shadow-sm transition duration-150 active:scale-[.97] disabled:cursor-default disabled:active:scale-100 disabled:opacity-60 [@media(pointer:coarse)]:disabled:pointer-events-none ${
           compact ? "px-2 py-0.5 text-xs" : "px-3 py-1.5 text-sm"
         } ${BUTTON_STYLES[config.color]}`}
         data-button-run

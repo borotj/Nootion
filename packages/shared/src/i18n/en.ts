@@ -453,6 +453,7 @@ export const en = {
   "button.noRowHint": "Only for a button column, or a button in a row's page.",
   "button.noTemplate": "No template",
   "button.nothingToDo": "This button does nothing yet.",
+  "button.reload": "Reload the app to use this button",
   "button.openAfter": "Open it afterwards",
   "button.openPage": "Page",
   "button.options": "Choices",

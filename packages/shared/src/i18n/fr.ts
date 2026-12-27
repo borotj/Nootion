@@ -456,6 +456,7 @@ export const fr: Messages = {
   "button.noRowHint": "Seulement pour une colonne bouton, ou un bouton dans la page d'une ligne.",
   "button.noTemplate": "Sans modèle",
   "button.nothingToDo": "Ce bouton ne fait encore rien.",
+  "button.reload": "Rechargez l’application pour utiliser ce bouton",
   "button.openAfter": "L'ouvrir ensuite",
   "button.openPage": "Page",
   "button.options": "Choix",

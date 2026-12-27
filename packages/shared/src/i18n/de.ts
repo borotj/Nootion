@@ -458,6 +458,7 @@ export const de: Catalogue = {
   "button.noRowHint": "Nur für eine Button-Spalte oder einen Button auf der Seite einer Zeile.",
   "button.noTemplate": "Keine Vorlage",
   "button.nothingToDo": "Dieser Button tut noch nichts.",
+  "button.reload": "Lade die App neu, um diesen Button zu verwenden",
   "button.openAfter": "Danach öffnen",
   "button.openPage": "Seite",
   "button.options": "Auswahlwerte",

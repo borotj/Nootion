@@ -127,3 +127,7 @@ but never choose the server called: a webhook whose host comes from an answer do
 people without an account aren't told why.
 
 Buttons show on public pages, without what they do, and do nothing there.
+
+## After an update
+
+An app left open on an older version may not know the settings of a button saved since. Such a button keeps its label and asks to reload the app; it can't be configured until then.
