@@ -88,7 +88,7 @@ describe("plugins", () => {
     const anon = new Client(app);
     const list = (await anon.get("/api/plugins")).json().plugins;
     expect(list.find((p: { id: string }) => p.id === "demo")).toMatchObject({ enabled: false, clientUrl: null, blocks: [{ id: "hello" }] });
-    expect(list.find((p: { id: string }) => p.id === "embed").clientUrl).toMatch(/^\/api\/plugins\/embed\/client\.js/);
+    expect(list.find((p: { id: string }) => p.id === "embed").clientUrl).toMatch(/^\/api\/plugins\/embed\/client\.js\?v=[\d.]+-[0-9a-f]{12}$/);
     expect((await anon.get("/api/plugins/embed/client.js")).body).toContain("registerBlock");
     expect((await anon.get("/api/plugins/demo/client.js")).statusCode).toBe(404);
     expect((await alice.get("/api/plugins/demo/hello/x")).statusCode).toBe(404);
