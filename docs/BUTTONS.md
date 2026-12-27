@@ -86,6 +86,9 @@ for instance to collect expenses or ideas from family members. Their answers run
 **Call a webhook** steps with the rights of the person who made the link (the other steps don't run, and `{{user}}` and
 `{{me}}` are empty). Answers are limited to 10 a minute from one address. Remove the link to close the form.
 
+The link keeps the form and steps it was approved with. After a change of either (not of the label or color), it takes
+no answers until an editor of the page chooses **Approve the current version** in the button's settings.
+
 Under the address, **Ask for a password** and **Stops working** protect the form as they protect a page's public
 link (see [EDITOR.md](EDITOR.md#public-links-password-and-end-date)): visitors type the password before they see the
 fields, and after the end date the form says "This link has expired" and takes no more answers.

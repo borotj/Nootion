@@ -463,6 +463,8 @@ export const it: Catalogue = {
   "button.orLink": "O un link",
   "button.pageTitle": "Titolo",
   "button.parent": "Dentro",
+  "button.publicApprove": "Approva la versione attuale",
+  "button.publicChanged": "Questo pulsante è cambiato dall'approvazione del link: non accetta più risposte.",
   "button.publicCreate": "Crea un link pubblico",
   "button.publicLink": "Link pubblico",
   "button.publicLinkHint":

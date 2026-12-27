@@ -816,6 +816,8 @@ export const publicForms = sqliteTable(
       .notNull()
       .references(() => pages.id, { onDelete: "cascade" }),
     blockId: text("block_id").notNull(),
+    // The form and steps approved for this link (see buttons.ts); it takes no answers once the button's differ.
+    configHash: text("config_hash"),
     // Who made the link: the steps run with their rights.
     userId: text("user_id")
       .notNull()

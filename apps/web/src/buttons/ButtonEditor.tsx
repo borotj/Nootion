@@ -658,6 +658,8 @@ interface PublicFormLink {
   hasPassword: boolean;
   expiresAt: string | null;
   expired: boolean;
+  /** The button changed since the link was approved: it takes no answers. */
+  changed: boolean;
 }
 
 /** The public link of a button's form: made, copied, protected and removed here. */
@@ -675,10 +677,10 @@ function PublicLink({ source, saved }: { source: { pageId: string; blockId: stri
     qc.setQueryData(key, res.link);
   };
   const [error, setError] = useState<unknown>(null);
-  const change = async (method: "PUT" | "DELETE") => {
+  const change = async (method: "PUT" | "DELETE", approve?: boolean) => {
     setError(null);
     try {
-      const res = await api<{ link?: PublicFormLink | null }>("/buttons/public-link", { method, body: source });
+      const res = await api<{ link?: PublicFormLink | null }>("/buttons/public-link", { method, body: { ...source, approve } });
       qc.setQueryData(key, res.link ?? null);
     } catch (err) {
       setError(err);
@@ -708,6 +710,14 @@ function PublicLink({ source, saved }: { source: { pageId: string; blockId: stri
                 {t("button.publicRemove")}
               </Button>
             </div>
+            {link.data.changed && (
+              <div className="flex flex-wrap items-center gap-2" data-public-form-changed>
+                <p className="text-xs text-amber-700 dark:text-amber-400">{t("button.publicChanged")}</p>
+                <Button type="button" variant="ghost" className="border border-neutral-200 dark:border-neutral-700" onClick={() => void change("PUT", true)}>
+                  {t("button.publicApprove")}
+                </Button>
+              </div>
+            )}
             <LinkProtection value={link.data} onChange={protect} />
           </>
         ) : (

@@ -54,6 +54,47 @@ async function pageWithButton(config: ButtonConfigInput, title = "Tableau de bor
 const run = (c: Client, body: Record<string, unknown>) => c.post("/api/buttons/run", { now: NOW, ...body });
 
 describe("buttons", () => {
+  it("a public link takes no answers once the button's form or steps change, until approved again", async () => {
+    const config = (database: string, label = "Send") => ({
+      label,
+      form: { title: "Idea", fields: [{ id: "f1", label: "Idea", type: "text" as const, required: true }] },
+      steps: [{ type: "add_row" as const, databaseId: database, values: { [col.Nom!]: "{{form.Idea}}" } }],
+    });
+    const page = await pageWithButton(config(db));
+    const save = async (next: object) => {
+      const content = { type: "doc", content: [{ type: "buttonBlock", attrs: { id: "btn-1", config: next } }] };
+      expect((await boris.put(`/api/pages/${page}/content`, { content })).statusCode).toBe(200);
+    };
+    const { link } = (await boris.put("/api/buttons/public-link", { pageId: page, blockId: "btn-1" })).json();
+    expect(link.changed).toBe(false);
+    const anon = new Client(app);
+    const send = () => anon.post(`/api/forms/${link.token}`, { now: NOW, form: { f1: "Picnic" } });
+    const count = async () => (await boris.post(`/api/databases/${db}/query`, {})).json().rows.length;
+    const state = async () => (await boris.get(`/api/buttons/public-link?pageId=${page}&blockId=btn-1`)).json().link.changed;
+
+    await save(config(db, "Propose"));
+    expect((await send()).statusCode).toBe(200);
+
+    const other = (await boris.post("/api/databases", { workspaceId: team, parentId: null, title: "Other" })).json().database.id;
+    await save(config(other));
+    expect((await send()).statusCode).toBe(410);
+    expect((await anon.get(`/api/forms/${link.token}`)).statusCode).toBe(410);
+    expect((await boris.post(`/api/databases/${other}/query`, {})).json().rows).toHaveLength(0);
+    expect(await count()).toBe(1);
+    // A change of protection alone approves nothing.
+    await boris.put("/api/buttons/public-link", { pageId: page, blockId: "btn-1", expiresAt: null });
+    expect(await state()).toBe(true);
+
+    const token = (await boris.post("/api/tokens", { name: "Script", workspaceIds: [team], readOnly: false, expiresInDays: null })).json().token;
+    const refused = await app.inject({ method: "PUT", url: "/api/buttons/public-link", headers: { authorization: `Bearer ${token}` }, payload: { pageId: page, blockId: "btn-1", approve: true } });
+    expect(refused.statusCode).toBe(403);
+
+    await boris.put("/api/buttons/public-link", { pageId: page, blockId: "btn-1", approve: true });
+    expect(await state()).toBe(false);
+    expect((await send()).statusCode).toBe(200);
+    expect((await boris.post(`/api/databases/${other}/query`, {})).json().rows).toHaveLength(1);
+  });
+
   it("add a row from a form's answers, then open it", async () => {
     const page = await pageWithButton({
       form: {
