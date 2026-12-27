@@ -1,8 +1,9 @@
 import { isDeepStrictEqual } from "node:util";
-import { buttonConfigSchema, type ButtonConfig, type ButtonStep } from "@nootion/shared";
+import { buttonConfigSchema, type ButtonConfig, type ButtonStep, type FormChoiceSource } from "@nootion/shared";
 import { currentTokenScope } from "./api-tokens.js";
 import * as Y from "yjs";
 import { CONTENT_FIELD, yDocToProsemirrorJSON, type ProseMirrorNode } from "./collab.js";
+import { listProperties } from "./databases.js";
 import type { Db } from "./db/index.js";
 import { HttpError } from "./http.js";
 import { getPageRole } from "./permissions.js";
@@ -31,14 +32,28 @@ function buttonsOf(doc: ProseMirrorNode | null | undefined, out: unknown[] = [])
   return out;
 }
 
-/** The settings without the steps the current token may not write; null when nothing has to change. */
+/** Whether a field's choices come from within the token's spaces. */
+function reachesSource(db: Db, userId: string, source: FormChoiceSource): boolean {
+  if (!getPageRole(db, userId, source.databaseId)) return false;
+  const target = listProperties(db, source.databaseId).find((p) => p.id === source.propertyId)?.config.databaseId;
+  return !target || !!getPageRole(db, userId, target);
+}
+
+/** The settings without the steps and choice sources the current token may not write; null when nothing has to change. */
 export function limitedButton(db: Db, userId: string, config: unknown, existing: unknown[] = []): ButtonConfig | null {
   if (!currentTokenScope() || existing.some((e) => isDeepStrictEqual(e, config))) return null;
   const parsed = buttonConfigSchema.safeParse(config);
   // Settings the server can't read never run.
   if (!parsed.success) return null;
   const steps = parsed.data.steps.filter((s) => reaches(db, userId, s));
-  return steps.length === parsed.data.steps.length ? null : { ...parsed.data, steps };
+  let dropped = false;
+  const fields = parsed.data.form?.fields.map(({ source, ...f }) => {
+    if (!source || reachesSource(db, userId, source)) return { ...f, ...(source ? { source } : {}) };
+    dropped = true;
+    return f;
+  });
+  if (!dropped && steps.length === parsed.data.steps.length) return null;
+  return { ...parsed.data, steps, form: parsed.data.form && { ...parsed.data.form, fields: fields! } };
 }
 
 export function assertTokenButton(db: Db, userId: string, config: unknown, existing: unknown[] = []) {

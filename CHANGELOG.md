@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- A select field of a button's form can read its choices from a column: the options of a select, multi-select or status column, or the rows of a relation.
 - A button in a page can sit beside the one before it or be a tile, three to a line, also on phones.
 - MCP: maps. `create_database` and `create_database_property` take the type `place`, the new `create_map_block` and `update_map_block` put and configure a map on a page, and `read_page` lists its maps. `replace_page_content` and `replace_page_section` no longer remove a map block unless `removeMapBlocks` is set.
 - MCP: `list_form_buttons`, `create_form_button` and `update_form_button` set up buttons whose form a signed-in person fills in to add rows.
