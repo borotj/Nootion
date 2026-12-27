@@ -465,6 +465,8 @@ export const de: Catalogue = {
   "button.orLink": "Oder ein Link",
   "button.pageTitle": "Titel",
   "button.parent": "Innerhalb von",
+  "button.publicApprove": "Aktuelle Version freigeben",
+  "button.publicChanged": "Dieser Button wurde seit der Freigabe des Links geändert: Er nimmt keine Antworten an.",
   "button.publicCreate": "Öffentlichen Link erstellen",
   "button.publicLink": "Öffentlicher Link",
   "button.publicLinkHint":

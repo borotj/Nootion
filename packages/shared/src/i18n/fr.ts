@@ -463,6 +463,8 @@ export const fr: Messages = {
   "button.orLink": "Ou un lien",
   "button.pageTitle": "Titre",
   "button.parent": "Dans",
+  "button.publicApprove": "Approuver la version actuelle",
+  "button.publicChanged": "Ce bouton a changé depuis l'approbation du lien : il ne reçoit plus de réponses.",
   "button.publicCreate": "Créer un lien public",
   "button.publicLink": "Lien public",
   "button.publicLinkHint":

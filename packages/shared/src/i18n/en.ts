@@ -460,6 +460,8 @@ export const en = {
   "button.orLink": "Or a link",
   "button.pageTitle": "Title",
   "button.parent": "Inside",
+  "button.publicApprove": "Approve the current version",
+  "button.publicChanged": "This button changed since the link was approved: it takes no answers.",
   "button.publicCreate": "Create a public link",
   "button.publicLink": "Public link",
   "button.publicLinkHint":
