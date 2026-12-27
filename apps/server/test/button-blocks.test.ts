@@ -116,4 +116,24 @@ describe("form buttons for agents", () => {
     expect((await call("update_form_button", { pageId: page, blockId, label: "Send", expectedRevision: listed.revision })).isError).toBeFalsy();
     expect((await list()).blocks[0].label).toBe("Send");
   });
+
+  it("keeps how a button sits on its line", async () => {
+    const { blockId } = (await create([addRow()], { layout: "tile" })).json();
+    expect((await list()).blocks[0].layout).toBe("tile");
+    const { revision } = await list();
+    await as(token)("PATCH", `/api/pages/${page}/button-blocks`, { blockId, layout: "inline", expectedRevision: revision });
+    expect((await list()).blocks[0].layout).toBe("inline");
+  });
+});
+
+it("keeps the placement of a button on a public page", async () => {
+  const app = await makeApp();
+  const owner = await setupAdmin(app);
+  const ws = (await owner.post("/api/workspaces", { name: "Team" })).json().workspace.id;
+  const page = await owner.createPage(ws, "Entry");
+  await owner.put(`/api/pages/${page}/content`, { content: { type: "doc", content: [{ type: "buttonBlock", attrs: { id: "b1", config: { label: "Go", layout: "tile", steps: [], form: null } } }] } });
+  const { link } = (await owner.put(`/api/pages/${page}/public-link`, {})).json();
+  const body = (await new Client(app).get(`/api/public/${link.token}/pages/${page}`)).body;
+  expect(body).toContain('"layout":"tile"');
+  await app.close();
 });

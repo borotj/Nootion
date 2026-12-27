@@ -218,7 +218,7 @@ function AutomationEditor({ data, automation, onDone }: { data: DatabaseData; au
     <ButtonEditor
       // On a schedule there is no row: the steps start again without "change this row".
       key={scheduled ? "schedule" : "row"}
-      initial={{ label: name, color: "default", steps: initialSteps, form: null }}
+      initial={{ label: name, color: "default", layout: "line", steps: initialSteps, form: null }}
       rowDatabaseId={scheduled ? null : data.id}
       pageId={null}
       defaultLabel=""

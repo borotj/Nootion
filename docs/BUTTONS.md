@@ -89,6 +89,12 @@ status column, or the rows a relation column points to (up to 500). They are rea
 when it is sent, with the rights of the person filling it in. With a relation, `{{form.<label>}}` holds the chosen row's
 id, to write into a relation column. A public link can show options, never the rows of a database.
 
+### Several buttons on one line
+
+In a page, a button's **Placement** setting puts it on its own line (the default), beside the previous one, or makes it
+a tile, three to a line. Consecutive buttons set beside or as tiles share the line at every width, phones included, and
+wrap when it is full.
+
 ### Public link
 
 In a page's button with a form, **Create a public link** gives an address (`/f/…`) anyone can open, without an account,

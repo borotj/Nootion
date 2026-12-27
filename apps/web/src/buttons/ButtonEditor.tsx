@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import {
   BUTTON_COLORS,
+  BUTTON_LAYOUTS,
   BUTTON_VARIABLES,
   COMPUTED_TYPES,
   FORM_FIELD_TYPES,
@@ -182,6 +183,15 @@ export function ButtonEditor({
                       onChange={(e) => setConfig({ ...config, label: e.target.value })}
                     />
                   </label>
+                  {publicSource && (
+                    <Select value={config.layout} aria-label={t("button.layout")} onChange={(e) => setConfig({ ...config, layout: e.target.value as typeof config.layout })}>
+                      {BUTTON_LAYOUTS.map((l) => (
+                        <option key={l} value={l}>
+                          {t(`button.layout.${l}` as MessageKey)}
+                        </option>
+                      ))}
+                    </Select>
+                  )}
                   <div className="flex gap-1" role="radiogroup" aria-label={t("button.color")}>
                     {BUTTON_COLORS.map((c) => (
                       <button

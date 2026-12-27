@@ -945,6 +945,34 @@ body.nt-marquee-active .drag-handle {
     grid-template-columns: none !important;
   }
 }
+/* Buttons set to share their line: side by side at every width, wrapping when the line is full. */
+.nootion-content .node-buttonBlock:has(> [data-button-layout="inline"]),
+.nootion-content .node-buttonBlock:has(> [data-button-layout="tile"]) {
+  display: inline-block;
+  vertical-align: top;
+  max-width: 100%;
+  margin-top: 0.5rem;
+  margin-right: 0.5rem;
+}
+/* Tiles: three to a line. */
+.nootion-content .node-buttonBlock:has(> [data-button-layout="tile"]) {
+  width: calc((100% - 1.5rem) / 3);
+}
+.nootion-content [data-button-layout="tile"] [data-button-run] {
+  flex: 1;
+  min-width: 0;
+  min-height: 3.5rem;
+  justify-content: center;
+}
+/* The settings gear sits on the tile's corner, so that it takes no width. */
+.nootion-content [data-button-layout="tile"] {
+  position: relative;
+}
+.nootion-content [data-button-layout="tile"] > button:not([data-button-run]) {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
 /* The bar between two columns that resizes them (columnResize.ts): a thin line in the middle of the gap. */
 .nt-column-resize {
   position: fixed;
