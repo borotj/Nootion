@@ -1238,11 +1238,14 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
     const source = db.select({ template: pages.template }).from(pages).where(eq(pages.id, req.params.rowId)).get();
     if (!source || source.template) throw notFound();
     const properties = listProperties(db, database.id);
+    // The copy's two-way relations write into the related databases: a token must reach them.
+    if (req.tokenScope) checkRelationAccess(user.id, properties.filter((p) => p.config.twinPropertyId), getRowPage(db, database.id, req.params.rowId)?.props ?? {});
     const id = await copyTree(db, app.collab, app.config.dataDir, req.params.rowId, {
       workspaceId: database.workspaceId,
       parentId: database.id,
       position: nextPosition(db, database.workspaceId, database.id),
       userId: user.id,
+      limitButtons: true,
     });
     db.transaction((tx) => {
       const props = (tx.select({ props: pages.props }).from(pages).where(eq(pages.id, id)).get()?.props ?? {}) as Record<string, CellValue>;

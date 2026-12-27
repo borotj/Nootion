@@ -9,6 +9,7 @@ import { listDescendants } from "./pages.js";
 import { hasRelationIdentityFilters, viewConfigSchema } from "@nootion/shared";
 import { canReadAs, listProperties, validateIdentityConfig } from "./databases.js";
 import { HttpError } from "./http.js";
+import { limitedButton } from "./button-guard.js";
 
 export interface CopyTarget {
   workspaceId: string;
@@ -19,6 +20,8 @@ export interface CopyTarget {
   template?: boolean;
   /** Reserved identity of a new bulk row; ordinary copies still allocate their own UUID. */
   rootId?: string;
+  /** A duplication asked with an API token: the copied buttons keep only what the token may write. */
+  limitButtons?: boolean;
 }
 
 /**
@@ -104,6 +107,14 @@ export async function copyTree(
   const remap = <T>(value: T): T =>
     value === null || value === undefined ? value : (JSON.parse(JSON.stringify(value).replace(pattern, (m) => ids.get(m)!)) as T);
 
+  // Checked on the original ids: the copies of its targets don't exist yet, and are reachable when the originals are.
+  const limit = (config: unknown) => (target.limitButtons ? (limitedButton(db, target.userId, config) ?? config) : config);
+  const limitButtons = (node: ProseMirrorNode): ProseMirrorNode => ({
+    ...node,
+    ...(node.type === "buttonBlock" && node.attrs ? { attrs: { ...node.attrs, config: limit(node.attrs.config) } } : {}),
+    ...(node.content ? { content: node.content.map(limitButtons) } : {}),
+  });
+
   const contents = new Map<string, ProseMirrorNode>();
   // Files are copied first (outside the transaction, which can't wait), and kept from the orphan cleaner until their
   // rows are in.
@@ -115,7 +126,7 @@ export async function copyTree(
       checkOriginalIdentity();
       for (const p of sources) {
         const id = ids.get(p.id)!;
-        const content = p.contentJson ? renewBlockIds(remap(p.contentJson as ProseMirrorNode)) : null;
+        const content = p.contentJson ? renewBlockIds(remap(limitButtons(p.contentJson as ProseMirrorNode))) : null;
         if (p.id === sourceId && into) {
           if (content) contents.set(id, content);
           continue;
@@ -155,6 +166,7 @@ export async function copyTree(
       }
       for (const prop of props) {
         const config = { ...(prop.config as Record<string, unknown>) };
+        if (config.button) config.button = limit(config.button);
         // A two-way relation to a database left out of the copy stays one-way.
         if (typeof config.twinPropertyId === "string" && !ids.has(config.twinPropertyId)) config.twinPropertyId = null;
         tx.insert(databaseProperties)
