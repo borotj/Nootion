@@ -1288,6 +1288,12 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
 
   // --- Views ---
 
+  // The column types that enabled plugins add, for a client to check before it creates a database with one.
+  app.get("/plugin-types", async (req) => {
+    requireUser(req);
+    return { place: !!app.plugins.propertyType("map", "place") };
+  });
+
   app.patch<{ Params: { id: string; viewId: string } }>("/:id/views/:viewId", async (req) => {
     const user = requireUser(req);
     const input = parseBody(updateViewInput, req.body);

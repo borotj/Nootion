@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- MCP: maps. `create_database` and `create_database_property` take the type `place`, the new `create_map_block` and `update_map_block` put and configure a map on a page, and `read_page` lists its maps. `replace_page_content` and `replace_page_section` no longer remove a map block unless `removeMapBlocks` is set.
 - MCP: `query_database` searches rows (`search`, as a view's search box), the new `rename_attachment` renames an attached file, and `upload_attachment` accepts audio. A sound added with `insertIntoPage` becomes an audio block. API tokens with write access can use `PATCH /api/attachments/:id`, and `POST /api/databases/:id/query` accepts `search`.
 
 ### Changed

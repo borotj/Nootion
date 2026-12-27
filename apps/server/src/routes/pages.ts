@@ -69,6 +69,7 @@ import { fromAutomation, rowSnapshot } from "../automations.js";
 import { checkContent, parseMarkdown } from "../markdown-in.js";
 import { assertUnlocked, lockedError } from "../locks.js";
 import { appendDocToPage } from "../attachments.js";
+import { keepMapBlocks } from "../map-blocks.js";
 import { canReadSynced, inlineSyncedBlocks } from "../synced-blocks.js";
 import { audit, personTarget } from "../audit.js";
 
@@ -76,6 +77,8 @@ const contentBody = z
   .object({
     markdown: z.string().max(2_000_000).optional(),
     content: z.unknown().optional(),
+    // Replacing (PUT): refuse when the page has a map block.
+    keepMapBlocks: z.boolean().optional(),
     // Adding (POST): before the empty line at the end of the page, as blocks moved there from the editor.
     beforeBlankLine: z.boolean().optional(),
   })
@@ -158,7 +161,9 @@ export const pageRoutes: FastifyPluginAsync = async (app) => {
     if (page.kind === "database") throw new HttpError(400, "not_a_page", t("error.notAPage"));
     assertUnlocked(page);
     const doc = contentInput(req.body, user.id)!;
-    recordSnapshot(db, page.id, { content: readContent(app.collab, db, page.id), force: true });
+    const current = readContent(app.collab, db, page.id);
+    if (parseBody(contentBody, req.body ?? {}).keepMapBlocks) keepMapBlocks(current.content ?? []);
+    recordSnapshot(db, page.id, { content: current, force: true });
     await writeContent(app.collab, db, page.id, doc);
     recordAgentVersion(db, page.id, readContent(app.collab, db, page.id), user.id);
     db.update(pages).set({ updatedAt: new Date(), updatedBy: user.id }).where(eq(pages.id, page.id)).run();
