@@ -183,7 +183,7 @@ export function Sparkline({ points, color, height, label }: { points: MetricPoin
   );
 }
 
-export function MetricView({ node, updateAttributes, editor, extension }: NodeViewProps) {
+export function MetricView({ node, updateAttributes, editor, extension, getPos }: NodeViewProps) {
   const a = node.attrs as MetricAttrs;
   const editable = editor.isEditable && !isPublic(extension);
   const settings = useSettings();
@@ -326,7 +326,13 @@ export function MetricView({ node, updateAttributes, editor, extension }: NodeVi
         </div>
         {body}
       </div>
-      {settings.panel(<MetricSettings a={a} data={data} update={updateAttributes} onIcon={setIconAnchor} />, 300)}
+      {settings.panel(
+        <>
+          <MetricSettings a={a} data={data} update={updateAttributes} onIcon={setIconAnchor} />
+          <KeepRowSetting editor={editor} getPos={getPos} />
+        </>,
+        300,
+      )}
       {iconAnchor && (
         <IconPanel
           anchor={iconAnchor}
@@ -340,6 +346,27 @@ export function MetricView({ node, updateAttributes, editor, extension }: NodeVi
         />
       )}
     </NodeViewWrapper>
+  );
+}
+
+/** For a widget in columns: keep them side by side on phones. A setting of the column group, offered here. */
+function KeepRowSetting({ editor, getPos }: Pick<NodeViewProps, "editor" | "getPos">) {
+  const pos = getPos();
+  if (pos === undefined) return null;
+  const $pos = editor.state.doc.resolve(pos);
+  if ($pos.depth < 2 || $pos.parent.type.name !== "column") return null;
+  const columns = $pos.node($pos.depth - 1);
+  const at = $pos.before($pos.depth - 1);
+  return (
+    <label className="flex items-start gap-2 text-sm">
+      <input
+        type="checkbox"
+        className="mt-0.5 accent-blue-600"
+        checked={!!columns.attrs.keepRow}
+        onChange={(e) => editor.view.dispatch(editor.state.tr.setNodeAttribute(at, "keepRow", e.target.checked))}
+      />
+      {t("widget.metricKeepRow")}
+    </label>
   );
 }
 

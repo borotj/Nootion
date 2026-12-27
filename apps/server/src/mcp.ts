@@ -818,7 +818,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     "create_dashboard_column_group",
     {
       title: "Create a native dashboard column group",
-      description: "Insert two or three native columns at root with new UUIDs, optional width shares and fresh revision. Use the returned column IDs for nested placement; no relocation or legacy adoption.",
+      description: "Insert two or three native columns at root with new UUIDs, optional width shares and fresh revision. keepRow keeps them side by side on phones. Use the returned column IDs for nested placement; no relocation or legacy adoption.",
       inputSchema: { pageId: id("host page"), ...columnGroupCreate.shape },
       annotations: write,
     },
@@ -829,7 +829,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     "resize_dashboard_column_group",
     {
       title: "Resize an existing native dashboard column group",
-      description: "Change only existing native column widths in place. Supply group ID, all ordered column IDs, fresh revision and width fractions or null to reset. Stale requests refuse; list and reconcile. No relocation or legacy adoption.",
+      description: "Change only existing native column widths in place. Supply group ID, all ordered column IDs, fresh revision and width fractions or null to reset. keepRow turns staying on one line on phones on or off. Stale requests refuse; list and reconcile. No relocation or legacy adoption.",
       inputSchema: { pageId: id("host page"), ...columnGroupResize.shape },
       annotations: write,
     },

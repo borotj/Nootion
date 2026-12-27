@@ -3096,6 +3096,7 @@ export const de: Catalogue = {
   "widget.metricChooseProperty": "Eigenschaft wählen",
   "widget.metricCalc": "Berechnung",
   "widget.metricLabelPlaceholder": "Umsatz, offene Tickets…",
+  "widget.metricKeepRow": "Spalten auf dem Handy nebeneinander lassen",
   "widget.metricSize": "Größe",
   "widget.metricSize_s": "Klein",
   "widget.metricSize_m": "Mittel",

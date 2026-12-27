@@ -3091,6 +3091,7 @@ export const es: Catalogue = {
   "widget.metricChooseProperty": "Elija una propiedad",
   "widget.metricCalc": "Cálculo",
   "widget.metricLabelPlaceholder": "Ingresos, tickets abiertos…",
+  "widget.metricKeepRow": "Mantener las columnas en línea en el móvil",
   "widget.metricSize": "Tamaño",
   "widget.metricSize_s": "Pequeño",
   "widget.metricSize_m": "Mediano",

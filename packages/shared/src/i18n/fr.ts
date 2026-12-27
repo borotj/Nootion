@@ -3093,6 +3093,7 @@ export const fr: Messages = {
   "widget.metricChooseProperty": "Choisissez une propriété",
   "widget.metricCalc": "Calcul",
   "widget.metricLabelPlaceholder": "Chiffre d'affaires, tickets ouverts…",
+  "widget.metricKeepRow": "Garder les colonnes côte à côte sur téléphone",
   "widget.metricSize": "Taille",
   "widget.metricSize_s": "Petite",
   "widget.metricSize_m": "Moyenne",
