@@ -17,7 +17,8 @@ import { fileStore, holdFiles } from "./files.js";
 import { encodeContent, setProsemirrorJSON, writeContent, type Collab, type ProseMirrorNode } from "./collab.js";
 import { listDescendants } from "./pages.js";
 import { canReadSynced, inlineSyncedBlocks } from "./synced-blocks.js";
-import { renewBlockIds } from "./templates.js";
+import { limitButtons, renewBlockIds } from "./templates.js";
+import { limitedButton } from "./button-guard.js";
 import { HttpError } from "./http.js";
 
 /*
@@ -200,12 +201,16 @@ export async function useTemplateFile(
   let rootContent: ProseMirrorNode | null = null;
   const root = file.pages.find((p) => p.id === file.root)!;
 
+  // With an API token, the template's buttons keep only what the token may write (see button-guard.ts).
+  const inside = new Set(file.pages.map((p) => p.id));
+  const limit = (config: unknown) => limitedButton(db, target.userId, config, [], inside) ?? config;
+
   const writeRows = () =>
     db.transaction((tx) => {
       for (const p of file.pages) {
         const id = newId(p.id);
         const isRoot = p.id === file.root;
-        const content = p.content ? renewBlockIds(remap(p.content as ProseMirrorNode)) : null;
+        const content = p.content ? renewBlockIds(remap(limitButtons(p.content as ProseMirrorNode, limit))) : null;
         if (isRoot && into) {
           rootContent = content;
           continue;
@@ -248,7 +253,7 @@ export async function useTemplateFile(
             databaseId: newId(prop.databaseId),
             name: prop.name,
             type: prop.type,
-            config: remap(prop.config),
+            config: remap((prop.config as { button?: unknown }).button ? { ...prop.config, button: limit((prop.config as { button?: unknown }).button) } : prop.config),
             position: prop.position,
           })
           .run();

@@ -5,6 +5,7 @@ import type { Db } from "./db/index.js";
 import { recurrences, users } from "./db/schema.js";
 import { getPageMeta } from "./pages.js";
 import { getPageRole } from "./permissions.js";
+import { withSpaces } from "./api-tokens.js";
 import { ACT_AS_HEADER, INTERNAL_HEADER, INTERNAL_SECRET } from "./internal.js";
 
 type RecurrenceRow = typeof recurrences.$inferSelect;
@@ -92,7 +93,7 @@ export function createRecurrences(app: FastifyInstance) {
           .run();
         let error: string | null = null;
         try {
-          await make(row, row.nextRunAt!);
+          await withSpaces(row.spaces, () => make(row, row.nextRunAt!));
         } catch (err) {
           error = err instanceof Error ? err.message : String(err);
           app.log.warn({ err, template: row.templateId }, "A recurring template failed");
