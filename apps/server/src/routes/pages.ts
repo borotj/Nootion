@@ -276,7 +276,6 @@ export const pageRoutes: FastifyPluginAsync = async (app) => {
       position: page.position + 1,
       userId: user.id,
       template: page.template,
-      limitButtons: true,
     });
     db.transaction((tx) => {
       tx.update(pages)

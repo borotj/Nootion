@@ -959,6 +959,8 @@ export const automations = sqliteTable(
     createdBy: text("created_by")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
+    // Saved with an API token: it runs within these spaces only. Null when a person saved it.
+    spaces: text("spaces", { mode: "json" }).$type<string[]>(),
     createdAt: createdAt(),
   },
   (t) => [index("automations_database_idx").on(t.databaseId)],
@@ -996,6 +998,8 @@ export const recurrences = sqliteTable("recurrences", {
   createdBy: text("created_by")
     .notNull()
     .references(() => users.id, { onDelete: "cascade" }),
+  // Saved with an API token: it runs within these spaces only. Null when a person saved it.
+  spaces: text("spaces", { mode: "json" }).$type<string[]>(),
   createdAt: createdAt(),
 });
 

@@ -30,6 +30,7 @@ aggiornamento. Una versione assente da questo file viene mostrata in inglese.
 
 ### Changed
 
+- Le automazioni e i modelli ricorrenti salvati con un token API vengono eseguiti solo negli spazi di quel token, e i pulsanti copiati da un modello con un token mantengono solo i passaggi che il token può scrivere.
 - Spostare una colonna di una tabella è fluido: l'intera colonna si solleva e segue il puntatore, le altre si scostano
   per mostrare dove verrà posata, e al rilascio scivola al suo posto. La tabella scorre vicino ai bordi ed Esc rimette
   la colonna al suo posto. Niente si muove quando il sistema chiede di ridurre le animazioni. Ora una colonna può anche
