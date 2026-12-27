@@ -76,6 +76,8 @@ Agents that only know OAuth connect as Claude does above.
 | `list_dashboard_widgets` | Discovers accessible database-backed native widgets and a placement revision. |
 | `create_dashboard_widget`, `update_dashboard_widget` | Inserts or patches one typed native widget without replacing the page; `update_dashboard_widget` can also change the widget's kind within its family. |
 | `create_map_block`, `update_map_block` | Puts a [map](#maps) of a database on a page, or changes its database or search radius. |
+| `list_page_blocks` | Every block of a page with its address, type, color and a preview, including blocks in columns, quotes, callouts and toggles. |
+| `insert_page_blocks`, `update_page_block`, `move_page_block` | Inserts, rewrites or colors, moves or duplicates blocks, leaving the rest of the page as it is; see [Editing blocks](#editing-blocks). |
 | `delete_page_block` | Removes one block of the page root or of a native column (widget, linked database block, text, list, image…), guarded by a fresh revision and `confirm: true`; the previous content stays in the page history. |
 | `create_database_view`, `update_database_view` | Creates and configures ordinary database views. |
 | `delete_database_view` | Permanently deletes an ordinary database view, never the last one. |
@@ -120,6 +122,16 @@ The runtime tool catalogue (`tools/list`) and its input schemas are the authorit
 Markdown sent through MCP reads callouts (`> 💡 …` or `> [!note]`), toggles (`<details>`), `<u>underline</u>` and `==highlight==`, as the file import does; `[[…]]` and `%%…%%` stay as written. REST requests read Markdown as before.
 
 A rewrite (page or section) puts back exactly as stored every block whose Markdown is written back as `read_page` returned it: colors, page links, files, synced blocks and column groups survive. Changing or leaving out a block that Markdown cannot express (a chart, widget, button, map, column group, colored block, page link…) is refused with `content_loss` and the list of those blocks, unless `confirmLoss: true`. Markdown alone cannot create those blocks or colors. `restore_page_version` puts a listed version back; the current content is kept as a version first, so a restore can be undone. Read-only tokens can list and read versions.
+
+### Editing blocks
+
+`list_page_blocks` returns the page revision and each block's `path`. The three write tools take that revision (refused when the page changed), keep the previous content as a version and refuse locked pages.
+
+- `insert_page_blocks`: Markdown, or one `block` Markdown cannot write (`pageLink`, `attachment` of this page, `tableOfContents`, an empty `column` in a column group), `before`, `after` or at the end of a container (`parentPath`, `[]` for the page).
+- `update_page_block`: new Markdown of one block (its color, anchor and page links are kept when the type stays) and/or its `color`. What Markdown cannot carry is refused unless `confirmLoss`.
+- `move_page_block`: moves or (`copy`) duplicates `count` adjacent blocks; columns reorder within their group. With `targetPageId` (and its revision), only blocks not tied to their page: database blocks, buttons, calendars, synced blocks, attached files and subpage lines stay. Database blocks cannot be duplicated.
+
+A column group holds two or three columns; `delete_page_block` removes an empty third one. Not addressable: a single list item or table row, and the content of a synced block. Synced block references cannot be created.
 
 ### Database properties and queries
 

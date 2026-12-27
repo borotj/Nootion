@@ -105,3 +105,35 @@ export function keepBlocks(ctx: KeepContext, current: ProseMirrorNode[], next: P
   }
   return out;
 }
+
+/** Links that read back as a page's address become the page links the block had. */
+function relink(ctx: KeepContext, old: ProseMirrorNode, node: ProseMirrorNode): ProseMirrorNode {
+  const links = new Map<string, ProseMirrorNode>();
+  const collect = (n: ProseMirrorNode) => {
+    if (n.type === "pageLink" || n.type === "pageMention") links.set(`${ctx.appUrl}/page/${String(n.attrs?.pageId)}`, n);
+    n.content?.forEach(collect);
+  };
+  collect(old);
+  const walk = (n: ProseMirrorNode): ProseMirrorNode => {
+    const href = n.marks?.find((m) => m.type === "link")?.attrs?.href;
+    const link = typeof href === "string" ? links.get(href) : undefined;
+    return link ?? (n.content ? { ...n, content: n.content.map(walk) } : n);
+  };
+  return links.size ? walk(node) : node;
+}
+
+/**
+ * The same rule for one block rewritten from Markdown. A block that stays of its kind keeps its color, anchor and
+ * page links, so only what the new Markdown really cannot carry counts as lost.
+ */
+export function keepBlock(ctx: KeepContext, old: ProseMirrorNode, next: ProseMirrorNode[], confirmLoss: boolean): ProseMirrorNode[] {
+  const carry = (node: ProseMirrorNode): ProseMirrorNode =>
+    node.type === old.type ? relink(ctx, old, { ...node, ...(old.attrs || node.attrs ? { attrs: { ...old.attrs, ...node.attrs } } : {}) }) : relink(ctx, old, node);
+  const nodes = next.length === 1 ? [carry(next[0]!)] : next.map((n) => relink(ctx, old, n));
+  const read = parseMarkdown(blocksMarkdown(ctx, [old]), ctx.options).content ?? [];
+  const writable = read.length === 1 && isDeepStrictEqual(plain(carry(read[0]!), ctx.appUrl), plain(old, ctx.appUrl));
+  if (!writable && !confirmLoss) {
+    throw new HttpError(409, "content_loss", `Markdown cannot write this ${old.type} block back without loss. Use its own tool, or pass confirmLoss: true.`);
+  }
+  return nodes;
+}

@@ -38,9 +38,13 @@ export const pageBlockRoutes: FastifyPluginAsync = async (app) => {
       if (matches.length !== 1) throw conflict("Block address missing or ambiguous; list again.");
       const block = matches[0]!;
       const parent = block.path.slice(0, -1);
-      if (parent.length && !layoutColumn(doc, parent)) throw invalid("Only a block of the page root or of a native column can be deleted.");
+      if (block.node.type !== "column" && parent.length && !layoutColumn(doc, parent)) throw invalid("Only a block of the page root or of a native column can be deleted.");
       const { type, attrs } = block.node;
-      if (type === "column") throw invalid("A column cannot be deleted alone: it belongs to its group.");
+      if (type === "column") {
+        // An empty column leaves a group of three.
+        const group = pageBlocks(doc).find(b => samePath(b.path, parent))!.node;
+        if (group.content!.length < 3 || !emptyGroup({ type: "columns", content: [block.node] })) throw invalid("Only an empty column of a group of three can be deleted.");
+      }
       if (type === "columns" && !emptyGroup(block.node)) throw invalid("This column group holds content: delete its blocks first.");
       if (type === "databaseBlock" && attrs?.linked !== true) throw invalid("This database is a page of its own: use trash_page. Only linked database blocks are deleted here.");
       removed = { type, blockId: typeof attrs?.blockId === "string" ? attrs.blockId : null, linkId: typeof attrs?.linkId === "string" ? attrs.linkId : null, path: block.path };

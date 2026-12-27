@@ -107,3 +107,93 @@ describe("MCP page content fidelity", () => {
     expect((await mcp("replace_page_section", { pageId, heading: "Notes", markdown: "Gone", confirmLoss: true })).error).toBe(false);
   });
 });
+
+describe("MCP block edits", () => {
+  const list = async (mcp: Awaited<ReturnType<typeof connect>>, id = pageId) =>
+    JSON.parse((await mcp("list_page_blocks", { pageId: id })).text) as { revision: string; blocks: { path: number[]; type: string; preview: string }[] };
+  const texts = async () => (await list(await connect())).blocks.map((b) => `${b.path.join(".")} ${b.type} ${b.preview}`);
+
+  it("adds a link to the end of a line above the first heading, and nothing else changes", async () => {
+    await set([{ type: "paragraph", attrs: { color: "blue" }, content: [{ type: "pageLink", attrs: { pageId, title: "Host" } }] }, h("Notes"), p("Body")]);
+    const before = await content();
+    const mcp = await connect();
+    const { revision, blocks } = await list(mcp);
+    const res = await mcp("update_page_block", { pageId, expectedRevision: revision, path: [0], markdown: `${blocks[0]!.preview} · [More](https://example.org)` });
+    expect(res.error, res.text).toBe(false);
+    const after = await content();
+    expect(after.slice(1)).toEqual(before.slice(1));
+    expect(after[0]!.attrs).toEqual({ color: "blue" });
+    expect(after[0]!.content!.map((n) => n.type)).toEqual(["pageLink", "text", "text"]);
+  });
+
+  it("inserts, moves into containers and back, and duplicates without losing blocks", async () => {
+    const chart = { type: "chart", attrs: { blockId: "c1", databaseId: "d1" } };
+    await set([p("A"), chart, { type: "callout", attrs: { emoji: "💡" }, content: [p("In")] }, { type: "columns", content: [{ type: "column", content: [p("L")] }, { type: "column", content: [p("R")] }] }]);
+    const mcp = await connect();
+    const step = async (name: string, args: Record<string, unknown>) => {
+      const res = await mcp(name, { pageId, expectedRevision: (await list(mcp)).revision, ...args });
+      expect(res.error, res.text).toBe(false);
+    };
+    await step("move_page_block", { path: [1], position: { parentPath: [2] } });
+    expect((await content())[1]!.content!.map((n) => n.type)).toEqual(["paragraph", "chart"]);
+    await step("move_page_block", { path: [1, 1], position: { afterPath: [2, 0, 0] } });
+    expect((await content())[2]!.content![0]!.content![1]).toMatchObject(chart);
+    await step("move_page_block", { path: [2, 0, 1], position: { beforePath: [0] } });
+    expect((await content())[0]).toMatchObject(chart);
+    await step("insert_page_blocks", { position: { afterPath: [1] }, markdown: "New" });
+    await step("move_page_block", { path: [1], count: 2, position: { parentPath: [] } });
+    await step("move_page_block", { path: [2, 1], position: { beforePath: [2, 0] } });
+    await step("insert_page_blocks", { position: { parentPath: [2] }, block: { type: "column" } });
+    await step("move_page_block", { path: [0], position: { parentPath: [] }, copy: true });
+    const after = await content();
+    expect(after.map((n) => n.type)).toEqual(["chart", "callout", "columns", "paragraph", "paragraph", "chart"]);
+    expect(after[5]!.attrs!.blockId).not.toBe("c1");
+    expect(after[2]!.content![0]!.content![0]!.content![0]!.text).toBe("R");
+    expect(await texts()).toContain("3 paragraph A");
+  });
+
+  it("moves a block in and out of a toggle, removes an empty column and logs the changes", async () => {
+    const col = (text?: string) => ({ type: "column", content: [text ? p(text) : { type: "paragraph" }] });
+    await set([p("A"), { type: "details", content: [{ type: "detailsSummary" }, { type: "detailsContent", content: [p("In")] }] }, { type: "columns", content: [col("L"), col("R"), col()] }]);
+    const mcp = await connect();
+    const step = async (name: string, args: Record<string, unknown>) => {
+      const res = await mcp(name, { pageId, expectedRevision: (await list(mcp)).revision, ...args });
+      expect(res.error, res.text).toBe(false);
+    };
+    await step("move_page_block", { path: [0], position: { parentPath: [1] } });
+    expect((await list(mcp)).blocks.map((b) => b.preview)).toContain("A");
+    await step("move_page_block", { path: [0, 1, 1], position: { beforePath: [0] } });
+    await step("delete_page_block", { path: [2, 2], confirm: true });
+    expect((await content())[2]!.content).toHaveLength(2);
+    const { activity } = (await boris.get("/api/tokens/activity")).json();
+    expect(activity.map((a: { action: string }) => a.action)).toContain("page.update");
+  });
+
+  it("moves text to another page, but not what belongs to its page", async () => {
+    const other = await boris.createPage(space, "Other");
+    await set([p("Move me"), { type: "buttonBlock", attrs: { id: "b1", config: null } }]);
+    const mcp = await connect();
+    const move = async (path: number[]) =>
+      mcp("move_page_block", { pageId, path, expectedRevision: (await list(mcp)).revision, targetPageId: other, targetExpectedRevision: (await list(mcp, other)).revision, position: { parentPath: [] } });
+    expect((await move([1])).error).toBe(true);
+    const res = await move([0]);
+    expect(res.error, res.text).toBe(false);
+    expect((await content()).map((n) => n.type)).toEqual(["buttonBlock"]);
+    expect((await list(mcp, other)).blocks.map((b) => b.preview)).toContain("Move me");
+  });
+
+  it("refuses a stale revision, a locked page, a non-Markdown block and a read-only token", async () => {
+    await set([p("A"), { type: "chart", attrs: { blockId: "c1" } }]);
+    const before = await content();
+    const mcp = await connect();
+    const { revision } = await list(mcp);
+    expect((await mcp("insert_page_blocks", { pageId, expectedRevision: "stale", position: { parentPath: [] }, markdown: "x" })).error).toBe(true);
+    expect((await mcp("update_page_block", { pageId, expectedRevision: revision, path: [1], markdown: "x" })).text).toContain("chart");
+    await boris.patch(`/api/pages/${pageId}`, { locked: true });
+    expect((await mcp("move_page_block", { pageId, expectedRevision: revision, path: [0], position: { parentPath: [] } })).error).toBe(true);
+    const token = (await boris.post("/api/tokens", { name: "Reader", workspaceIds: [space], readOnly: true, expiresInDays: null })).json().token;
+    const res = await app.inject({ method: "POST", url: `/api/pages/${pageId}/blocks/insert`, headers: { authorization: `Bearer ${token}` }, payload: { expectedRevision: revision, position: { parentPath: [] }, markdown: "x" } });
+    expect(res.statusCode).toBeGreaterThanOrEqual(400);
+    expect(await content()).toEqual(before);
+  });
+});
