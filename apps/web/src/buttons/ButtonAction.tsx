@@ -115,7 +115,7 @@ export function ButtonAction({
           <ButtonForm
             title={config.form.title || config.label || label}
             fields={(sourced && choices.data) || config.form.fields}
-            busy={busy}
+            busy={busy || (sourced && choices.isFetching)}
             error={error ?? choices.error}
             onSubmit={(answers) => run(answers).catch(() => undefined)}
             closeRef={closeForm}
@@ -153,14 +153,16 @@ export function ButtonForm({
 }) {
   const [answers, setAnswers] = useState<Record<string, unknown>>({});
   const set = (id: string, value: unknown) => setAnswers((a) => ({ ...a, [id]: value }));
+  // A field left alone sends what it starts with.
+  const valueOf = (f: ResolvedFormField) => (answers[f.id] !== undefined ? answers[f.id] : startingValue(f));
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    onSubmit(answers);
+    onSubmit(Object.fromEntries(fields.map((f) => [f.id, valueOf(f)]).filter(([, v]) => v !== undefined)));
   };
   const body = (
     <form onSubmit={submit} className="space-y-3" data-button-form>
       {fields.map((f) => (
-        <FormFieldInput key={f.id} field={f} value={answers[f.id]} onChange={(v) => set(f.id, v)} />
+        <FormFieldInput key={f.id} field={f} value={valueOf(f)} onChange={(v) => set(f.id, v)} />
       ))}
       <ErrorText error={error} />
       <div className="flex justify-end gap-2 pt-1">
@@ -183,6 +185,17 @@ export function ButtonForm({
 
 const inputClass =
   "w-full rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 dark:border-neutral-700 dark:bg-neutral-900";
+
+const choicesShown = (field: ResolvedFormField) => field.choices ?? (field.options ?? []).map((o) => ({ value: o, label: o }));
+
+function startingValue(field: ResolvedFormField): unknown {
+  if (field.default === "all" && field.multiple) return choicesShown(field).map((c) => c.value);
+  if (field.default === "today" && field.type === "date") {
+    const now = new Date();
+    return new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+  }
+  return undefined;
+}
 
 function FormFieldInput({ field, value, onChange }: { field: ResolvedFormField; value: unknown; onChange: (v: unknown) => void }) {
   const users = useUserDirectory();
@@ -209,12 +222,34 @@ function FormFieldInput({ field, value, onChange }: { field: ResolvedFormField; 
         </label>
       );
     case "select":
+      if (field.multiple) {
+        const ticked = Array.isArray(value) ? (value as string[]) : [];
+        return (
+          <fieldset>
+            <legend className="contents">{label}</legend>
+            {choicesShown(field).map((o) => (
+              <label key={o.value} className="flex items-center gap-2 py-1.5 text-sm">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 accent-blue-600"
+                  checked={ticked.includes(o.value)}
+                  // In the order of the choices, whatever the order they were ticked in.
+                  onChange={(e) =>
+                    onChange(choicesShown(field).map((c) => c.value).filter((v) => (v === o.value ? e.target.checked : ticked.includes(v))))
+                  }
+                />
+                {o.label}
+              </label>
+            ))}
+          </fieldset>
+        );
+      }
       return (
         <label className="block">
           {label}
           <Select className="w-full py-2" value={text} required={field.required} onChange={(e) => onChange(e.target.value)}>
             <option value="">-</option>
-            {(field.choices ?? (field.options ?? []).map((o) => ({ value: o, label: o }))).map((o) => (
+            {choicesShown(field).map((o) => (
               <option key={o.value} value={o.value}>
                 {o.label}
               </option>

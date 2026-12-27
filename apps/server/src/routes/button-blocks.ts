@@ -41,6 +41,10 @@ export const buttonBlockRoutes: FastifyPluginAsync = async (app) => {
     }
     assertTokenButton(db, userId, config);
     for (const field of config.form?.fields ?? []) {
+      if (field.multiple && field.type !== "select") throw invalid("Only a select field takes several choices.");
+      if (field.default === "all" && !field.multiple) throw invalid('default "all" needs a select field with multiple.');
+      if (field.default === "today" && field.type !== "date") throw invalid('default "today" needs a date field.');
+      if (field.multiple && !field.source && field.options?.some((o) => o.includes(","))) throw invalid("With several choices, an option can't hold a comma.");
       if (!field.source) continue;
       if (field.type !== "select") throw invalid("Only a select field has a source.");
       choicesOf(db, userId, field.source);
