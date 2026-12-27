@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { limitedButton } from "./button-guard.js";
 import readline from "node:readline";
 import { Readable } from "node:stream";
 import type { FastifyInstance, FastifyPluginAsync, FastifyReply } from "fastify";
@@ -498,6 +499,9 @@ export function importDatabase(
       // A relation to another database is one-way here: its twin column belongs to that database and stays untouched.
       if (p.type === "relation" && config.databaseId !== newDb) delete config.twinPropertyId;
       else if (p.type === "relation" && typeof p.config.twinPropertyId === "string" && !propMap.has(p.config.twinPropertyId)) delete config.twinPropertyId;
+      // A button imported with a token keeps the steps that token may write.
+      const limited = config.button ? limitedButton(db, user.id, config.button) : null;
+      if (limited) config.button = limited;
       tx.insert(databaseProperties)
         .values({ id: propMap.get(p.id)!, databaseId: newDb, name: p.name, type: p.type, config, position: index })
         .run();

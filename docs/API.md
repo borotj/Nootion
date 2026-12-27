@@ -33,6 +33,9 @@ Page versions written with a token are marked with its name in the page's histor
 
 A token can't change your account, other tokens, sharing or public links, delete pages for good (the trash keeps
 what it deletes), or use the administration. It can delete an attachment no page uses any more; that one is gone for good.
+A button runs with the rights of whoever clicks it, so one written with a token may only name databases, pages and
+templates the token reaches, without webhooks, links to open, formulas or calculations (`403 button_out_of_scope`).
+`GET`, `POST` and `PATCH /api/pages/:id/button-blocks` read, add and change [form buttons](MCP.md#form-buttons).
 
 ## Requests and errors
 

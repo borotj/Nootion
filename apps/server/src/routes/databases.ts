@@ -1,4 +1,5 @@
 import { describeImportedViews, markImportedViewReviewed } from "../notion/view-diagnostics.js";
+import { assertTokenButton } from "../button-guard.js";
 import { parseSliceRequest, sliceLinkedView } from "../view-slice.js";
 import { createHash, createHmac, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -656,6 +657,7 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
     // Sub-items and dependencies are turned on with PUT /:id/structure.
     delete config.role;
     delete config.shiftDependents;
+    if (config.button) assertTokenButton(db, user.id, config.button);
     if (config.options) config.options = normalizeOptions(input.type, config.options);
     let twin: { databaseId: string; id: string } | null = null;
     if (input.type === "relation") {
@@ -739,6 +741,7 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
     }
     // So is a plugin column's type.
     if (input.config && prop.type === "plugin") input.config = { ...input.config, plugin: prop.config.plugin };
+    if (input.config?.button) assertTokenButton(db, user.id, input.config.button, [prop.config.button]);
     if (input.config && prop.type === "rollup") checkRollupConfig(db, properties, input.config, prop);
     if (input.config?.expression?.trim() && prop.type === "formula" && input.config.expression !== prop.config.expression) {
       checkFormula(properties, prop.id, input.config.expression);

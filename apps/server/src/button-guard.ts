@@ -1,0 +1,76 @@
+import { isDeepStrictEqual } from "node:util";
+import { buttonConfigSchema, type ButtonConfig, type ButtonStep } from "@nootion/shared";
+import { currentTokenScope } from "./api-tokens.js";
+import * as Y from "yjs";
+import { CONTENT_FIELD, yDocToProsemirrorJSON, type ProseMirrorNode } from "./collab.js";
+import type { Db } from "./db/index.js";
+import { HttpError } from "./http.js";
+import { getPageRole } from "./permissions.js";
+
+/**
+ * A button runs with the rights of whoever clicks it, which may be far more than the API token that wrote it. So a
+ * button written with a token may only do what that token could do itself: change what its spaces hold, without
+ * computed texts (they read with the clicker's rights) and without sending anything out. Buttons people made are
+ * left as they are, as long as a token writes them back unchanged.
+ */
+const COMPUTED = /\{\{\s*(=|calc\.)/i;
+
+function reaches(db: Db, userId: string, step: ButtonStep): boolean {
+  if (step.type === "webhook" || step.type === "open" || COMPUTED.test(JSON.stringify(step))) return false;
+  const targets = step.type === "add_row" ? [step.databaseId] : step.type === "create_page" ? [step.parentId, step.templateId] : [];
+  // getPageRole only answers for pages within the token's spaces.
+  return targets.every((id) => !id || !!getPageRole(db, userId, id));
+}
+
+const refused = () =>
+  new HttpError(403, "button_out_of_scope", "A button written with an API token may only use databases and pages the token reaches, without webhooks, links to open, formulas or calculations.");
+
+function buttonsOf(doc: ProseMirrorNode | null | undefined, out: unknown[] = []): unknown[] {
+  if (doc?.type === "buttonBlock") out.push(doc.attrs?.config);
+  doc?.content?.forEach((n) => buttonsOf(n, out));
+  return out;
+}
+
+/** The settings without the steps the current token may not write; null when nothing has to change. */
+export function limitedButton(db: Db, userId: string, config: unknown, existing: unknown[] = []): ButtonConfig | null {
+  if (!currentTokenScope() || existing.some((e) => isDeepStrictEqual(e, config))) return null;
+  const parsed = buttonConfigSchema.safeParse(config);
+  // Settings the server can't read never run.
+  if (!parsed.success) return null;
+  const steps = parsed.data.steps.filter((s) => reaches(db, userId, s));
+  return steps.length === parsed.data.steps.length ? null : { ...parsed.data, steps };
+}
+
+export function assertTokenButton(db: Db, userId: string, config: unknown, existing: unknown[] = []) {
+  if (limitedButton(db, userId, config, existing)) throw refused();
+}
+
+/** The same check for every button of content a token sends, against the buttons the page already has. */
+export function assertTokenButtons(db: Db, userId: string, doc: ProseMirrorNode, current: ProseMirrorNode | null = null) {
+  if (!currentTokenScope()) return;
+  const existing = buttonsOf(current);
+  for (const config of buttonsOf(doc)) assertTokenButton(db, userId, config, existing);
+}
+
+/**
+ * Applies a change that merges content sent with a token (desktop sync), then keeps each new or altered button to the
+ * steps the token may write. A refusal would leave the whole sync stuck, so only those steps are left out.
+ */
+export function limitMergedButtons(db: Db, userId: string | undefined, doc: Y.Doc, merge: () => void) {
+  if (!userId || !currentTokenScope()) return merge();
+  doc.transact(() => {
+    const existing = buttonsOf(yDocToProsemirrorJSON(doc));
+    merge();
+    const walk = (parent: Y.XmlFragment) => {
+      for (const child of parent.toArray()) {
+        if (!(child instanceof Y.XmlElement)) continue;
+        if (child.nodeName === "buttonBlock") {
+          const limited = limitedButton(db, userId, child.getAttribute("config"), existing);
+          if (limited) child.setAttribute("config", limited as unknown as string);
+        }
+        walk(child);
+      }
+    };
+    walk(doc.getXmlFragment(CONTENT_FIELD));
+  });
+}
