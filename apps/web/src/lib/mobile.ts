@@ -42,13 +42,13 @@ export function keepEditorUnfocused(e: MouseEvent) {
 }
 
 /** Ref for the element around an editor: applies `keepEditorUnfocused` to the presses inside it. */
-export function useKeepEditorUnfocused() {
+export function useKeepEditorUnfocused(capture = false) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = ref.current;
-    el?.addEventListener("mousedown", keepEditorUnfocused);
-    return () => el?.removeEventListener("mousedown", keepEditorUnfocused);
-  }, []);
+    el?.addEventListener("mousedown", keepEditorUnfocused, capture);
+    return () => el?.removeEventListener("mousedown", keepEditorUnfocused, capture);
+  }, [capture]);
   return ref;
 }
 

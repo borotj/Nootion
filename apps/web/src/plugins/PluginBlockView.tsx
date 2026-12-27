@@ -2,6 +2,7 @@ import { Component, type ReactNode } from "react";
 import { NodeViewWrapper, type NodeViewProps } from "@tiptap/react";
 import type { PluginBlock } from "@nootion/shared";
 import { blockRenderer } from "./registry";
+import { useKeepEditorUnfocused } from "../lib/mobile";
 import { t } from "@nootion/shared";
 
 export interface PluginNodeOptions {
@@ -47,8 +48,10 @@ function parse(data: unknown): Record<string, unknown> {
 export function PluginBlockView({ node, extension, editor, updateAttributes }: NodeViewProps) {
   const { pluginId, pluginName, block, pageId } = extension.options as PluginNodeOptions;
   const Renderer = blockRenderer(pluginId, block.id);
+  // In the capture phase: a plugin may stop its presses before they reach the guard around the editor.
+  const guard = useKeepEditorUnfocused(true);
   return (
-    <NodeViewWrapper className="plugin-block my-2" contentEditable={false} data-drag-handle="">
+    <NodeViewWrapper ref={guard} className="plugin-block my-2" contentEditable={false} data-drag-handle="">
       {Renderer ? (
         <Boundary label={block.title}>
           <Renderer data={parse(node.attrs.data)} setData={(d) => updateAttributes({ data: JSON.stringify(d) })} editable={editor.isEditable} pageId={pageId} />

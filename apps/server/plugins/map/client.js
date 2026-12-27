@@ -261,6 +261,8 @@ export function activate(nootion) {
   const pageUrl = (id) => `/page/${id}`;
   const assets = `/api/plugins/${nootion.id}/assets/leaflet`;
   const distanceText = (km) => (km < 1 ? fmt(T.m, { n: Math.round(km * 100) * 10 }) : fmt(T.km, { n: km < 10 ? km.toFixed(1).replace(".", nootion.locale === "fr" ? "," : ".") : Math.round(km).toLocaleString(nootion.locale) }));
+  // A field opened by a tap doesn't take the focus on a touch screen: the keyboard would cover what it opened.
+  const focusOnOpen = () => window.matchMedia("(hover: hover)").matches;
   const isEmoji = (icon) => typeof icon === "string" && icon.length > 0 && icon.length <= 8 && !icon.includes("/");
 
   if (!document.getElementById("nootion-map-css")) {
@@ -664,6 +666,7 @@ export function activate(nootion) {
 
     // Where the user is.
     const locate = () => {
+      if (me) return setMe(null); // pressed again: back to the middle of the map
       if (!window.isSecureContext) return setError(T.insecure);
       if (!navigator.geolocation) return setError(T.noGeo);
       setLocating(true);
@@ -684,8 +687,9 @@ export function activate(nootion) {
     };
     useEffect(() => {
       const lib = L.current;
-      if (!ready || !lib || !me) return;
+      if (!ready || !lib) return;
       meMarker.current?.remove();
+      if (!me) return;
       meMarker.current = lib.marker([me.lat, me.lng], { icon: lib.divIcon({ className: "", html: '<div class="mp-me"></div>', iconSize: [14, 14], iconAnchor: [7, 7] }), interactive: false, zIndexOffset: 500 }).addTo(map.current);
     }, [ready, me]);
 
@@ -841,7 +845,7 @@ export function activate(nootion) {
               value: draft.title,
               placeholder: T.namePlaceholder,
               "aria-label": T.name,
-              autoFocus: true,
+              autoFocus: focusOnOpen(),
               onChange: (e) => setDraft({ ...draft, title: e.target.value }),
               onKeyDown: (e) => {
                 if (e.key === "Enter" && !draft.busy) saveDraft();
@@ -965,7 +969,7 @@ export function activate(nootion) {
       h(
         "div",
         { className: "mp-dialog" },
-        h("input", { className: "mp-input", type: "search", value: query, placeholder: T.search, autoFocus: true, onChange: (e) => setQuery(e.target.value) }),
+        h("input", { className: "mp-input", type: "search", value: query, placeholder: T.search, autoFocus: focusOnOpen(), onChange: (e) => setQuery(e.target.value) }),
         (search.busy || search.for) &&
           h(
             "div",
