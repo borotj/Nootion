@@ -33,7 +33,14 @@ export interface MarkdownLinks {
  */
 export interface MarkdownInOptions {
   links?: MarkdownLinks;
+  /** False leaves "[[…]]" and "%%…%%" as they are written. */
+  wiki?: boolean;
 }
+
+/** Set by the MCP server on its own requests: its Markdown is read with the extensions, wiki syntax apart. */
+export const MARKDOWN_HEADER = "x-nootion-markdown";
+export const markdownOptions = (headers: Record<string, unknown>): MarkdownInOptions | undefined =>
+  headers[MARKDOWN_HEADER] === "extended" ? { wiki: false } : undefined;
 
 type Opts = MarkdownInOptions & { extended: boolean };
 const BASIC: Opts = { extended: false };
@@ -77,7 +84,7 @@ function inlineNodes(src: string, marks: Mark[], o: Opts): ProseMirrorNode[] {
       flush();
       out.push({ type: "mathInline", attrs: { latex: m[1]! } });
       i += m[0].length;
-    } else if (o.extended && (m = rest.match(/^!?\[\[([^\]|#\n]+)(?:#[^\]|\n]*)?(?:\|([^\]\n]+))?\]\]/))) {
+    } else if (o.extended && o.wiki !== false && (m = rest.match(/^!?\[\[([^\]|#\n]+)(?:#[^\]|\n]*)?(?:\|([^\]\n]+))?\]\]/))) {
       // [[Page]], [[Page|shown text]], [[Page#Heading]], ![[file.png]] in a line.
       flush();
       const target = m[1]!.trim();
@@ -88,7 +95,7 @@ function inlineNodes(src: string, marks: Mark[], o: Opts): ProseMirrorNode[] {
       else if (file) out.push(text(label, [...marks, linkMark(file.url)]));
       else if (label) out.push(text(label, marks));
       i += m[0].length;
-    } else if (o.extended && rest.startsWith("%%") && rest.indexOf("%%", 2) > 0) {
+    } else if (o.extended && o.wiki !== false && rest.startsWith("%%") && rest.indexOf("%%", 2) > 0) {
       // Obsidian's comments are not shown.
       flush();
       i += rest.indexOf("%%", 2) + 2;
@@ -241,7 +248,7 @@ function parseBlocks(lines: string[], o: Opts = BASIC): ProseMirrorNode[] {
       // An image, or a link alone on its line to a file of the import: the image, or the file as a block.
       out.push(embedded(m[3]!, false, m[2]!, !!m[1])!);
       i++;
-    } else if (o.extended && (m = line.match(/^\s*!\[\[([^\]|#\n]+)(?:#[^\]|\n]*)?(?:\|([^\]\n]*))?\]\]\s*$/))) {
+    } else if (o.extended && o.wiki !== false && (m = line.match(/^\s*!\[\[([^\]|#\n]+)(?:#[^\]|\n]*)?(?:\|([^\]\n]*))?\]\]\s*$/))) {
       // ![[image.png]], ![[document.pdf]], ![[Other note]] on its own line.
       const block = embedded(m[1]!.trim(), true, m[2]?.trim() ?? "", true);
       out.push(block ?? paragraph_(line));

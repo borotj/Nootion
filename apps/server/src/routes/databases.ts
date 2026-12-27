@@ -71,7 +71,7 @@ import { fileGallery, galleryPreviewManifest, selectGalleryPreview } from "../ga
 import { sendGalleryPreview } from "../attachments.js";
 import { recordAgentVersion } from "../history.js";
 import { canReadSynced, inlineSyncedBlocks } from "../synced-blocks.js";
-import { parseMarkdown } from "../markdown-in.js";
+import { markdownOptions, parseMarkdown } from "../markdown-in.js";
 import {
   collectPeople,
   readFileProperties,
@@ -1071,7 +1071,7 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
       // The row's page content, given at once through the API.
       const markdown = (req.body as { markdown?: unknown } | null)?.markdown;
       if (typeof markdown === "string" && markdown.trim()) {
-        await writeContent(app.collab, db, id, parseMarkdown(markdown.slice(0, 2_000_000)));
+        await writeContent(app.collab, db, id, parseMarkdown(markdown.slice(0, 2_000_000), markdownOptions(req.headers)));
         recordAgentVersion(db, id, readContent(app.collab, db, id), user.id);
       }
       if (!fromAutomation(req)) {

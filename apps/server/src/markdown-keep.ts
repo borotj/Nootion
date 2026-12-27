@@ -1,0 +1,107 @@
+import { isDeepStrictEqual } from "node:util";
+import type { ProseMirrorNode } from "./collab.js";
+import type { Db } from "./db/index.js";
+import { HttpError } from "./http.js";
+import { toMarkdown } from "./markdown.js";
+import { parseMarkdown, type MarkdownInOptions } from "./markdown-in.js";
+import { canReadSynced, inlineSyncedBlocks } from "./synced-blocks.js";
+
+/**
+ * A rewrite from Markdown must not silently damage what the page holds. A block written back as it was read is put
+ * back exactly as stored (colors, page links, files, column groups…). A block that is changed or left out, and that
+ * Markdown cannot express, is listed and the rewrite refused unless the caller accepts the loss.
+ */
+export interface KeepContext {
+  db: Db;
+  userId: string;
+  appUrl: string;
+  options: MarkdownInOptions;
+}
+
+/** The Markdown of blocks, exactly as reading the page returns it. */
+export function blocksMarkdown(ctx: KeepContext, nodes: ProseMirrorNode[]): string {
+  const doc = inlineSyncedBlocks(ctx.db, { type: "doc", content: nodes }, canReadSynced(ctx.db, ctx.userId));
+  return toMarkdown(doc, { file: (id) => `${ctx.appUrl}/api/attachments/${id}`, page: (id) => `${ctx.appUrl}/page/${id}` });
+}
+
+/** What a block says, leaving out who edited it, its link anchor and defaults the editor writes. */
+function plain(node: ProseMirrorNode, appUrl: string): unknown {
+  const address = (v: unknown) => (typeof v === "string" && v.startsWith(`${appUrl}/api/attachments/`) ? v.slice(appUrl.length) : v);
+  const attrs = Object.entries(node.attrs ?? {})
+    .filter(([k, v]) => !["editedBy", "editedByName", "editedAt", "blockId"].includes(k) && v !== null && v !== undefined && v !== false && v !== "")
+    .filter(([k, v]) => !(v === 1 && ["start", "colspan", "rowspan"].includes(k)))
+    .map(([k, v]) => [k, address(v)]);
+  const marks = (node.marks ?? [])
+    .map((m) => (m.type === "link" ? { type: m.type, href: address(m.attrs?.href) } : { type: m.type, ...(m.attrs ?? {}) }))
+    .sort((a, b) => a.type.localeCompare(b.type));
+  const content: { type?: string; text?: string; marks?: unknown }[] = [];
+  for (const child of node.content ?? []) {
+    const c = plain(child, appUrl) as (typeof content)[number];
+    const last = content.at(-1);
+    if (c.type === "text" && last?.type === "text" && isDeepStrictEqual(last.marks, c.marks)) last.text! += c.text;
+    else content.push(c);
+  }
+  return {
+    type: node.type,
+    ...(node.text !== undefined ? { text: node.text } : {}),
+    ...(attrs.length ? { attrs: Object.fromEntries(attrs) } : {}),
+    ...(marks.length ? { marks } : {}),
+    ...(content.length ? { content } : {}),
+  };
+}
+
+const blank = (n: ProseMirrorNode) => n.type === "paragraph" && !n.content?.length;
+
+/**
+ * The blocks to write in place of `current`, given those parsed from the new Markdown. Throws `content_loss` unless
+ * `confirmLoss`, when a block that Markdown cannot express would be changed or removed.
+ */
+export function keepBlocks(ctx: KeepContext, current: ProseMirrorNode[], next: ProseMirrorNode[], confirmLoss: boolean): ProseMirrorNode[] {
+  const same = (a: ProseMirrorNode[], b: ProseMirrorNode[]) =>
+    isDeepStrictEqual(a.map((n) => plain(n, ctx.appUrl)), b.map((n) => plain(n, ctx.appUrl)));
+  /** At each position of `next` taken by a kept block: what goes there, and how many parsed blocks it stands for. */
+  const kept = new Map<number, { nodes: ProseMirrorNode[]; length: number }>();
+  const taken = new Set<number>();
+  const lost: string[] = [];
+  let blanks: ProseMirrorNode[] = [];
+  let after = 0;
+  for (const node of current) {
+    if (blank(node)) {
+      blanks.push(node);
+      continue;
+    }
+    const markdown = blocksMarkdown(ctx, [node]);
+    const read = parseMarkdown(markdown, ctx.options).content ?? [];
+    const fits = (at: number) =>
+      at + read.length <= next.length && read.every((_, i) => !taken.has(at + i)) && same(read, next.slice(at, at + read.length));
+    // In order first, then anywhere: the block may have been moved up.
+    const places = [...next.keys()];
+    const at = read.length ? [...places.slice(after), ...places.slice(0, after)].find(fits) : undefined;
+    if (at !== undefined) {
+      kept.set(at, { nodes: [...blanks, node], length: read.length });
+      for (let i = 0; i < read.length; i++) taken.add(at + i);
+      after = at + read.length;
+    } else if (!same(read, [node])) {
+      const preview = markdown.replace(/\s+/g, " ").slice(0, 60);
+      lost.push(preview ? `${node.type} ("${preview}")` : node.type);
+    }
+    blanks = [];
+  }
+  if (lost.length && !confirmLoss) {
+    throw new HttpError(
+      409,
+      "content_loss",
+      `Markdown cannot write these blocks back, and they would be lost or changed: ${lost.slice(0, 20).join(", ")}${lost.length > 20 ? `, and ${lost.length - 20} more` : ""}. ` +
+        "Keep their Markdown exactly as read, edit around them with the block tools, or pass confirmLoss: true.",
+    );
+  }
+  const out: ProseMirrorNode[] = [];
+  for (let i = 0; i < next.length; ) {
+    const block = kept.get(i);
+    if (block) {
+      out.push(...block.nodes);
+      i += block.length;
+    } else out.push(next[i++]!);
+  }
+  return out;
+}

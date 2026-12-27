@@ -8,14 +8,16 @@ import { assertUnlocked } from "../locks.js";
 import { HttpError, parseBody, requireUser } from "../http.js";
 import { recordAgentVersion, recordSnapshot } from "../history.js";
 import { contentRevision, conflict, invalid } from "../dashboard-blocks.js";
-import { parseMarkdown } from "../markdown-in.js";
-import { keepMapBlocks } from "../map-blocks.js";
+import { markdownOptions, parseMarkdown } from "../markdown-in.js";
+import { keepMapBlocks, MAP_NODE } from "../map-blocks.js";
+import { blocksMarkdown, keepBlocks } from "../markdown-keep.js";
 
 const sectionInput = z.object({
   heading: z.string().trim().min(1).max(500),
   markdown: z.string().max(2_000_000),
   expectedRevision: z.string().min(1).max(64).optional(),
   keepMapBlocks: z.boolean().optional(),
+  confirmLoss: z.boolean().optional(),
 }).strict();
 
 const plainText = (node: ProseMirrorNode): string => node.type === "text" ? node.text ?? "" : (node.content ?? []).map(plainText).join("");
@@ -42,13 +44,24 @@ export const pageSectionRoutes: FastifyPluginAsync = async (app) => {
     const { page } = requirePageRole(db, user.id, req.params.id, "editor");
     if (page.kind === "database") throw new HttpError(400, "not_a_page", "A database has no section content.");
     assertUnlocked(page);
-    const nodes = parseMarkdown(input.markdown).content ?? [];
+    const options = markdownOptions(req.headers);
+    let nodes = parseMarkdown(input.markdown, options).content ?? [];
     let replaced = 0;
     await replaceRootBlocks(app.collab, db, page.id, (doc) => {
       if (input.expectedRevision && input.expectedRevision !== contentRevision(doc)) throw conflict("Page content changed; read it again.");
       const range = sectionRange(doc, input.heading);
       replaced = range.to - range.from;
       if (input.keepMapBlocks) keepMapBlocks((doc.content ?? []).slice(range.from, range.to));
+      if (options) {
+        const ctx = { db, userId: user.id, appUrl: app.config.appUrl, options };
+        const current = (doc.content ?? []).slice(range.from, range.to);
+        // Written back as read: the blocks stay as they are.
+        if (input.markdown.trim() === blocksMarkdown(ctx, current)) nodes = current;
+        else {
+          const blocks = current.filter((n) => input.keepMapBlocks !== false || n.type !== MAP_NODE);
+          nodes = keepBlocks(ctx, blocks, parseMarkdown(input.markdown, options).content ?? [], !!input.confirmLoss);
+        }
+      }
       recordSnapshot(db, page.id, { content: doc, force: true });
       return { ...range, nodes };
     });
