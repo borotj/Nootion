@@ -16,6 +16,7 @@ import type { Db } from "./db/index.js";
 import { automationRuns, automations, pages, users } from "./db/schema.js";
 import { listProperties, getRowPage, listRowPages, toRow } from "./databases.js";
 import { getPageRole } from "./permissions.js";
+import { withSpaces } from "./api-tokens.js";
 import { actingAs, cellText, runButton } from "./buttons.js";
 import { INTERNAL_HEADER, INTERNAL_SECRET } from "./internal.js";
 
@@ -111,7 +112,9 @@ export function createAutomations(app: FastifyInstance) {
   let queue: Promise<void> = Promise.resolve();
 
   /** Runs an automation's steps on a row, or on none (on a schedule). `key` makes it run once for that key. */
-  async function run(a: AutomationRow, rowId: string | null, key: string | null = null) {
+  const run = (a: AutomationRow, rowId: string | null, key: string | null = null) => withSpaces(a.spaces, () => runInScope(a, rowId, key));
+
+  async function runInScope(a: AutomationRow, rowId: string | null, key: string | null) {
     const runId = randomUUID();
     if (key) {
       // Claimed first: a date sets an automation off only once, even if two checks overlap.

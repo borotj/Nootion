@@ -1245,7 +1245,6 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
       parentId: database.id,
       position: nextPosition(db, database.workspaceId, database.id),
       userId: user.id,
-      limitButtons: true,
     });
     db.transaction((tx) => {
       const props = (tx.select({ props: pages.props }).from(pages).where(eq(pages.id, id)).get()?.props ?? {}) as Record<string, CellValue>;

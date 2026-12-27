@@ -42,7 +42,7 @@ export const recurrenceRoutes: FastifyPluginAsync = async (app) => {
       rule.dateProperty = null;
       if (!rule.parentId || !atLeast(getPageRole(db, user.id, rule.parentId), "editor")) throw new HttpError(400, "bad_parent", t("recurrence.badParent"));
     }
-    const values = { rule, nextRunAt: nextRun(rule), createdBy: user.id, lastError: null };
+    const values = { rule, nextRunAt: nextRun(rule), createdBy: user.id, spaces: req.tokenScope?.workspaceIds ?? null, lastError: null };
     db.insert(recurrences)
       .values({ templateId: template.id, ...values })
       .onConflictDoUpdate({ target: recurrences.templateId, set: values })

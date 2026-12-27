@@ -30,6 +30,7 @@ actualización. Una versión que falta aquí se muestra en inglés.
 
 ### Changed
 
+- Las automatizaciones y las plantillas periódicas guardadas con un token de API se ejecutan solo en los espacios de ese token, y los botones copiados de una plantilla con un token conservan solo los pasos que el token puede escribir.
 - Mover una columna de una tabla es fluido: toda la columna se levanta y sigue al puntero, las demás se apartan para
   mostrar dónde caerá, y al soltarla se desliza a su sitio. La tabla se desplaza cerca de sus bordes y Escape devuelve
   la columna a su lugar. Nada se mueve cuando el sistema pide reducir el movimiento. Ahora una columna también puede

@@ -20,8 +20,6 @@ export interface CopyTarget {
   template?: boolean;
   /** Reserved identity of a new bulk row; ordinary copies still allocate their own UUID. */
   rootId?: string;
-  /** A duplication asked with an API token: the copied buttons keep only what the token may write. */
-  limitButtons?: boolean;
 }
 
 /**
@@ -36,6 +34,14 @@ export function renewBlockIds(node: ProseMirrorNode): ProseMirrorNode {
         ? { ...node.attrs, id: randomUUID(), reminder: null, remindAt: null, remindUser: null }
         : node.attrs;
   return { ...node, ...(attrs ? { attrs } : {}), ...(node.content ? { content: node.content.map(renewBlockIds) } : {}) };
+}
+
+export function limitButtons(node: ProseMirrorNode, limit: (config: unknown) => unknown): ProseMirrorNode {
+  return {
+    ...node,
+    ...(node.type === "buttonBlock" && node.attrs ? { attrs: { ...node.attrs, config: limit(node.attrs.config) } } : {}),
+    ...(node.content ? { content: node.content.map((n) => limitButtons(n, limit)) } : {}),
+  };
 }
 
 /**
@@ -108,12 +114,8 @@ export async function copyTree(
     value === null || value === undefined ? value : (JSON.parse(JSON.stringify(value).replace(pattern, (m) => ids.get(m)!)) as T);
 
   // Checked on the original ids: the copies of its targets don't exist yet, and are reachable when the originals are.
-  const limit = (config: unknown) => (target.limitButtons ? (limitedButton(db, target.userId, config) ?? config) : config);
-  const limitButtons = (node: ProseMirrorNode): ProseMirrorNode => ({
-    ...node,
-    ...(node.type === "buttonBlock" && node.attrs ? { attrs: { ...node.attrs, config: limit(node.attrs.config) } } : {}),
-    ...(node.content ? { content: node.content.map(limitButtons) } : {}),
-  });
+  // With an API token, a copied button keeps only what the token may write (see button-guard.ts).
+  const limit = (config: unknown) => limitedButton(db, target.userId, config) ?? config;
 
   const contents = new Map<string, ProseMirrorNode>();
   // Files are copied first (outside the transaction, which can't wait), and kept from the orphan cleaner until their
@@ -126,7 +128,7 @@ export async function copyTree(
       checkOriginalIdentity();
       for (const p of sources) {
         const id = ids.get(p.id)!;
-        const content = p.contentJson ? renewBlockIds(remap(limitButtons(p.contentJson as ProseMirrorNode))) : null;
+        const content = p.contentJson ? renewBlockIds(remap(limitButtons(p.contentJson as ProseMirrorNode, limit))) : null;
         if (p.id === sourceId && into) {
           if (content) contents.set(id, content);
           continue;

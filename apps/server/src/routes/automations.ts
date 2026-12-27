@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import type { FastifyPluginAsync, FastifyRequest } from "fastify";
 import { asc, eq } from "drizzle-orm";
-import { atLeast, automationInput, t } from "@nootion/shared";
+import { z } from "zod";
+import { atLeast, automationInput, buttonStepSchema, t } from "@nootion/shared";
 import { automations } from "../db/schema.js";
 import { HttpError, notFound, parseBody, requireUser } from "../http.js";
 import { getPageRole, requirePageRole } from "../permissions.js";
@@ -39,12 +41,15 @@ export const automationRoutes: FastifyPluginAsync = async (app) => {
   }
 
   /**
-   * An automation runs later as whoever saved it, with all their rights. Saved with an API token, its steps may
-   * therefore only name databases, pages and templates the token reaches: a token never sets up work outside its spaces.
+   * An automation runs later as whoever saved it. Saved with an API token, it stays within the token's spaces then
+   * too (see `spaces`), its steps may only name databases, pages and templates the token reaches, and it gains no
+   * webhook: one a person set up is kept as long as it is written back unchanged.
    */
-  function checkTargets(req: FastifyRequest, userId: string, input: ReturnType<typeof automationInput.parse>) {
+  function checkTargets(req: FastifyRequest, userId: string, input: ReturnType<typeof automationInput.parse>, existing: unknown[] = []) {
     if (!req.tokenScope) return;
     for (const step of input.steps) {
+      if (step.type === "webhook" && !existing.some((e) => isDeepStrictEqual(e, step)))
+        throw new HttpError(403, "automation_out_of_scope", "An automation saved with an API token can't add or change a webhook.");
       const targets = step.type === "add_row" ? [step.databaseId] : step.type === "create_page" ? [step.parentId, step.templateId] : [];
       for (const id of targets) if (id && !getPageRole(db, userId, id)) throw notFound();
     }
@@ -83,6 +88,7 @@ export const automationRoutes: FastifyPluginAsync = async (app) => {
         trigger: input.trigger,
         steps: input.steps,
         createdBy: user.id,
+        spaces: req.tokenScope?.workspaceIds ?? null,
       })
       .returning()
       .get();
@@ -102,10 +108,10 @@ export const automationRoutes: FastifyPluginAsync = async (app) => {
     const current = own(user.id, req.params.id);
     const input = parseBody(automationInput, req.body);
     checkTrigger(current.databaseId, input);
-    checkTargets(req, user.id, input);
+    checkTargets(req, user.id, input, z.array(buttonStepSchema).parse(current.steps));
     const row = db
       .update(automations)
-      .set({ name: input.name, enabled: input.enabled, trigger: input.trigger, steps: input.steps, createdBy: user.id })
+      .set({ name: input.name, enabled: input.enabled, trigger: input.trigger, steps: input.steps, createdBy: user.id, spaces: req.tokenScope?.workspaceIds ?? null })
       .where(eq(automations.id, current.id))
       .returning()
       .get();
