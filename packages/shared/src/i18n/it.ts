@@ -456,6 +456,7 @@ export const it: Catalogue = {
   "button.noRowHint": "Solo per una colonna pulsante o un pulsante nella pagina di una riga.",
   "button.noTemplate": "Nessun modello",
   "button.nothingToDo": "Questo pulsante non fa ancora niente.",
+  "button.reload": "Ricarica l’app per usare questo pulsante",
   "button.openAfter": "Aprila dopo",
   "button.openPage": "Pagina",
   "button.options": "Scelte",

@@ -2,21 +2,18 @@ import { useState } from "react";
 import { createPortal } from "react-dom";
 import { NodeViewWrapper, type NodeViewProps } from "@tiptap/react";
 import { Settings2 } from "lucide-react";
-import { buttonConfigSchema, emptyButtonConfig, t, type ButtonConfig } from "@nootion/shared";
+import { emptyButtonConfig, t } from "@nootion/shared";
 import { usePage } from "../lib/queries";
-import { ButtonAction } from "../buttons/ButtonAction";
 import { ButtonEditor } from "../buttons/ButtonEditor";
-
-const parse = (value: unknown): ButtonConfig => {
-  const parsed = buttonConfigSchema.safeParse(value ?? {});
-  return parsed.success ? parsed.data : emptyButtonConfig();
-};
+import { ButtonAction, BUTTON_STYLES } from "../buttons/ButtonAction";
+import { readButtonConfig } from "../buttons/buttonConfig";
 
 /** A button in a page: runs its steps when clicked; its settings open from the gear next to it. */
 export function ButtonBlockView({ node, updateAttributes, editor, extension }: NodeViewProps) {
   const pageId = (extension.options as { pageId: string | null }).pageId;
-  const config = parse(node.attrs.config);
-  const editable = editor.isEditable && !!pageId;
+  const { config, unreadable } = readButtonConfig(node.attrs.config);
+  // Settings this app can't read are never offered for editing: saving would replace them.
+  const editable = editor.isEditable && !!pageId && !unreadable;
   // A new button (no settings yet) opens its settings at once.
   const [editing, setEditing] = useState(editable && node.attrs.config === null);
   const page = usePage(pageId ?? "");
@@ -24,7 +21,19 @@ export function ButtonBlockView({ node, updateAttributes, editor, extension }: N
 
   return (
     <NodeViewWrapper className="button-block group my-1 flex items-center gap-1" data-button-block={node.attrs.id} data-button-layout={config.layout} contentEditable={false}>
-      <ButtonAction config={config} label={t("command.button")} source={pageId && node.attrs.id ? { kind: "block", pageId, blockId: node.attrs.id } : null} />
+      {unreadable ? (
+        <button
+          type="button"
+          onClick={() => window.location.reload()}
+          className={`inline-flex max-w-full flex-col items-start rounded-md border px-3 py-1.5 text-left text-sm font-medium shadow-sm ${BUTTON_STYLES.default}`}
+          data-button-reload
+        >
+          <span className="max-w-full truncate">{config.label || t("command.button")}</span>
+          <span className="text-xs font-normal opacity-70">{t("button.reload")}</span>
+        </button>
+      ) : (
+        <ButtonAction config={config} label={t("command.button")} source={pageId && node.attrs.id ? { kind: "block", pageId, blockId: node.attrs.id } : null} />
+      )}
       {editable && (
         <button
           type="button"

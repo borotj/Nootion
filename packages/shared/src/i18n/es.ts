@@ -456,6 +456,7 @@ export const es: Catalogue = {
   "button.noRowHint": "Solo para una columna de botón o un botón en la página de una fila.",
   "button.noTemplate": "Sin plantilla",
   "button.nothingToDo": "Este botón aún no hace nada.",
+  "button.reload": "Recarga la aplicación para usar este botón",
   "button.openAfter": "Abrirla después",
   "button.openPage": "Página",
   "button.options": "Opciones",
