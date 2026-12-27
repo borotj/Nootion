@@ -9,11 +9,13 @@ import { HttpError, parseBody, requireUser } from "../http.js";
 import { recordAgentVersion, recordSnapshot } from "../history.js";
 import { contentRevision, conflict, invalid } from "../dashboard-blocks.js";
 import { parseMarkdown } from "../markdown-in.js";
+import { keepMapBlocks } from "../map-blocks.js";
 
 const sectionInput = z.object({
   heading: z.string().trim().min(1).max(500),
   markdown: z.string().max(2_000_000),
   expectedRevision: z.string().min(1).max(64).optional(),
+  keepMapBlocks: z.boolean().optional(),
 }).strict();
 
 const plainText = (node: ProseMirrorNode): string => node.type === "text" ? node.text ?? "" : (node.content ?? []).map(plainText).join("");
@@ -46,6 +48,7 @@ export const pageSectionRoutes: FastifyPluginAsync = async (app) => {
       if (input.expectedRevision && input.expectedRevision !== contentRevision(doc)) throw conflict("Page content changed; read it again.");
       const range = sectionRange(doc, input.heading);
       replaced = range.to - range.from;
+      if (input.keepMapBlocks) keepMapBlocks((doc.content ?? []).slice(range.from, range.to));
       recordSnapshot(db, page.id, { content: doc, force: true });
       return { ...range, nodes };
     });

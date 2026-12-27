@@ -92,6 +92,8 @@ describe("MCP server", () => {
       "resize_dashboard_column_group",
       "update_dashboard_widget",
       "delete_page_block",
+      "create_map_block",
+      "update_map_block",
       "create_linked_database_view",
       "add_linked_database_view",
       "update_linked_database_view",
@@ -318,7 +320,7 @@ describe("MCP server", () => {
       const client = await connect(await token([personal], readOnly));
       try {
         const { tools } = await client.listTools();
-        expect(tools).toHaveLength(readOnly ? 23 : 72);
+        expect(tools).toHaveLength(readOnly ? 23 : 74);
         for (const tool of tools) checkPatterns(tool.inputSchema, tool.name);
         for (const name of ["read_page", "query_database"]) {
           const schema = tools.find(t => t.name === name)!.inputSchema;

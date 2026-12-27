@@ -4,6 +4,9 @@ import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
+import { contentRevision, pageBlocks } from "./dashboard-blocks.js";
+import { mapBlockCreate, mapBlockUpdate } from "./map-block-contract.js";
+import { MAP_NODE } from "./map-blocks.js";
 import { allViewFilters, describeFormatRules, COVER_GRADIENTS, CALC_FUNCTIONS, hostRelationProperty, visualNumericProperty, visualGroupProperty, OPTION_COLORS, SEARCH_KINDS, VIEW_TYPES, ROW_LIMIT_VIEWS, isRelationIdentityOperator, isRelationIdentityValue, propertyConfigSchema, propertiesDisplaySchema, propertyVisibilitySchema, type DatabaseRow, type DatabaseViewInfo, uniqueIdText, type PropertyConfig, type PropertyType, type CellValue, type DatabaseProperty, type RelatedRow, type UniqueConstraint, type WorkspaceSummary, automationTriggerSchema, buttonStepSchema, buttonBlockCreate, buttonBlockUpdate, type Automation } from "@nootion/shared";
 import { findTokenUser, type TokenScope } from "./api-tokens.js";
 import { englishErrorsHeader } from "./i18n.js";
@@ -16,7 +19,6 @@ import { blockDelete } from "./block-delete-contract.js";
 import { columnGroupCreate, columnGroupResize } from "./dashboard-layout-contract.js";
 import { bulkId, bulkIcon, bulkValues, operationId as bulkOperationId, bulkCreateItem, bulkUpdateItem, conflictPolicy, bytes, itemLimitError, issuanceTargets, normalizeOperationId, identityStop, nonRetryableTail, BULK_BUDGET_MS, MAX_BULK_BYTES, MAX_BULK_ROWS, type BulkResult } from "./bulk-row-contract.js";
 import type { ProseMirrorNode } from "./collab.js";
-import { contentRevision } from "./dashboard-blocks.js";
 import { toMarkdown } from "./markdown.js";
 
 const VERSION = "1.3.0";
@@ -178,7 +180,7 @@ const filterSchema = z.object({
 });
 
 // Only settings for ordinary columns and native calculated properties are exposed here.
-const schemaPropertyTypes = ["text", "number", "currency", "percent", "date", "select", "multi_select", "status", "checkbox", "url", "email", "phone", "person", "file", "created_time", "last_edited_time", "created_by", "last_edited_by", "unique_id", "relation", "rollup", "formula"] as const;
+const schemaPropertyTypes = ["text", "number", "currency", "percent", "date", "select", "multi_select", "status", "checkbox", "url", "email", "phone", "person", "file", "created_time", "last_edited_time", "created_by", "last_edited_by", "unique_id", "relation", "rollup", "formula", "place"] as const;
 const schemaConfig = propertyConfigSchema.pick({
   options: true, currency: true, decimals: true, includeTime: true, showAs: true,
   databaseId: true, relationPropertyId: true, targetPropertyId: true, rollupFunction: true, rollupFilter: true, rollupDateProperty: true,
@@ -191,6 +193,8 @@ const schemaConfig = propertyConfigSchema.pick({
     .optional()
     .describe("Unique ID prefix: 0-20 Unicode letters, numbers or underscores after trimming; empty is allowed. Validated by the server."),
 });
+/** The Map plugin's column type, as the API creates it. */
+const PLACE = { type: "plugin", config: { plugin: { id: "map", type: "place" } } } as const;
 const configKeys: Partial<Record<PropertyType, readonly string[]>> = {
   number: ["decimals"], currency: ["currency", "decimals"], percent: ["decimals", "showAs"],
   date: ["includeTime"], unique_id: ["prefix"], select: ["options"], multi_select: ["options"], status: ["options"],
@@ -418,6 +422,8 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
         ...(page.font ? { font: page.font } : {}),
         ...(pageFiles.length ? { attachments: pageFiles } : {}),
       };
+      // Map blocks have no Markdown: they are listed here, with what update_map_block and delete_page_block need.
+      if (pageBlocks(content.content).some((b) => b.node.type === MAP_NODE)) head.mapBlocks = (await call<{ blocks: unknown[] }>("GET", `/pages/${pid}/map-blocks`)).blocks;
       if (page.kind === "row" && page.parentId) {
         head.databaseId = page.parentId;
         // Row templates are not database members; preserve their historical page-only projection.
@@ -853,6 +859,28 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
   );
 
   tool(
+    "create_map_block",
+    {
+      title: "Put a map on a page",
+      description: "Adds a map (Map plugin) showing the rows of a database as pins, without replacing the page. read_page lists a page's maps in mapBlocks; remove one with delete_page_block.",
+      inputSchema: { pageId: id("host page"), ...mapBlockCreate.shape },
+      annotations: write,
+    },
+    async ({ pageId, ...body }) => json(await call("POST", "/pages/" + encodeURIComponent(pageId) + "/map-blocks", body)),
+  );
+
+  tool(
+    "update_map_block",
+    {
+      title: "Reconfigure a map",
+      description: "Changes the database or the search radius of one map block, at a fresh contentRevision. A map added by hand has no blockId: give its path and a new UUID.",
+      inputSchema: { pageId: id("host page"), ...mapBlockUpdate.shape },
+      annotations: write,
+    },
+    async ({ pageId, ...body }) => json(await call("PATCH", "/pages/" + encodeURIComponent(pageId) + "/map-blocks", body)),
+  );
+
+  tool(
     "delete_page_block",
     {
       title: "Delete one block of a page",
@@ -1205,11 +1233,11 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     {
       title: "Rewrite a page",
       description: "Replaces all of a page's content with this Markdown. The previous content stays in the page's history. Read the page first.",
-      inputSchema: { pageId: id("page"), markdown },
+      inputSchema: { pageId: id("page"), markdown, removeMapBlocks: z.boolean().optional().describe("Accept that map blocks in the replaced content are removed. Default false: the call is refused.") },
       annotations: { ...write, destructiveHint: true, idempotentHint: true },
     },
-    async ({ pageId, markdown: md }) => {
-      await call("PUT", `/pages/${encodeURIComponent(pageId)}/content`, { markdown: md });
+    async ({ pageId, markdown: md, removeMapBlocks }) => {
+      await call("PUT", `/pages/${encodeURIComponent(pageId)}/content`, { markdown: md, keepMapBlocks: !removeMapBlocks });
       return json({ ok: true });
     },
   );
@@ -1219,11 +1247,11 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     {
       title: "Rewrite a page section",
       description: "Replaces the blocks under one unique top-level heading (up to the next heading of the same or a higher level) with this Markdown. The heading and every other block, including charts, widgets and linked views, are kept. The previous content stays in the page's history. Pass contentRevision from read_page as expectedRevision to refuse if the page changed.",
-      inputSchema: { pageId: id("page"), heading: z.string().trim().min(1).max(500).describe("Exact text of the top-level heading."), markdown: markdown.describe("New section body; empty clears it."), expectedRevision: z.string().min(1).max(64).optional() },
+      inputSchema: { pageId: id("page"), heading: z.string().trim().min(1).max(500).describe("Exact text of the top-level heading."), markdown: markdown.describe("New section body; empty clears it."), expectedRevision: z.string().min(1).max(64).optional(), removeMapBlocks: z.boolean().optional().describe("Accept that map blocks in the replaced content are removed. Default false: the call is refused.") },
       annotations: { ...write, destructiveHint: true },
     },
-    async ({ pageId, heading, markdown: md, expectedRevision }) =>
-      json(await call("PUT", `/pages/${encodeURIComponent(pageId)}/section`, { heading, markdown: md, ...(expectedRevision ? { expectedRevision } : {}) })),
+    async ({ pageId, heading, markdown: md, expectedRevision, removeMapBlocks }) =>
+      json(await call("PUT", `/pages/${encodeURIComponent(pageId)}/section`, { heading, markdown: md, keepMapBlocks: !removeMapBlocks, ...(expectedRevision ? { expectedRevision } : {}) })),
   );
 
   tool(
@@ -1281,7 +1309,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
           .array(
             z.object({
               name: z.string().min(1).max(100),
-              type: z.enum(["text", "number", "currency", "percent", "checkbox", "date", "select", "multi_select", "status", "person", "url", "email", "phone", "file"]),
+              type: z.enum(["text", "number", "currency", "percent", "checkbox", "date", "select", "multi_select", "status", "person", "url", "email", "phone", "file", "place"]).describe("place: coordinates such as 48.85837, 2.29448, for maps (needs the Map plugin)."),
               options: z
                 .array(z.string().min(1).max(100))
                 .max(100)
@@ -1295,12 +1323,13 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
       annotations: write,
     },
     async ({ spaceId, parentId, title, columns: cols }) => {
+      if (cols?.some((c) => c.type === "place") && !(await call<{ place: boolean }>("GET", "/databases/plugin-types")).place) throw new ApiError("The Map plugin is not enabled; an administrator can enable it.");
       const { database } = await call<DatabaseAnswer>("POST", "/databases", { workspaceId: spaceId, parentId: parentId ?? null, title });
       // The columns a new database starts with, besides its title, give way to the ones asked for.
       if (cols?.length) for (const p of database.properties) if (p.type !== "title") await call("DELETE", `/databases/${database.id}/properties/${p.id}`);
       for (const c of cols ?? []) {
         const options = c.type === "status" ? undefined : c.options?.map((name, i) => ({ id: randomUUID().slice(0, 8), name, color: OPTION_COLORS[(i + 1) % OPTION_COLORS.length] }));
-        await call("POST", `/databases/${database.id}/properties`, { name: c.name, type: c.type, config: options ? { options } : {} });
+        await call("POST", `/databases/${database.id}/properties`, { name: c.name, ...(c.type === "place" ? PLACE : { type: c.type, config: options ? { options } : {} }) });
       }
       const { database: done } = await call<DatabaseAnswer>("GET", `/databases/${database.id}`);
       return json({ id: done.id, columns: columns(done.properties) });
@@ -1311,7 +1340,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     "create_database_property",
     {
       title: "Create database property",
-      description: "Creates a typed property. Use databaseId in relation config, relationPropertyId/targetPropertyId/rollupFunction for rollups (optional rollupFilter: a view-style filter on the related rows, naming select options by name or ID, an unknown option is refused; rollupDateProperty for latest_value/earliest_value; a target may be another rollup, loops are refused), and expression for formulas (formulaFormat percent_ratio shows 0.25 as 25 %). Two-way relations create a reciprocal property. Do not blindly retry creation.",
+      description: "Creates a typed property. Use databaseId in relation config, relationPropertyId/targetPropertyId/rollupFunction for rollups (optional rollupFilter: a view-style filter on the related rows, naming select options by name or ID, an unknown option is refused; rollupDateProperty for latest_value/earliest_value; a target may be another rollup, loops are refused), and expression for formulas (formulaFormat percent_ratio shows 0.25 as 25 %). place holds coordinates for maps (needs the Map plugin). Two-way relations create a reciprocal property. Do not blindly retry creation.",
       inputSchema: { databaseId: id("database"), name: z.string().trim().min(1).max(100), type: z.enum(schemaPropertyTypes), config: schemaConfig.optional(), twoWay: z.boolean().optional() },
       annotations: write,
     },
@@ -1319,9 +1348,10 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
       const database = await readSchema(call, databaseId);
       if (database.properties.some((p) => p.name.toLowerCase() === name.toLowerCase())) throw new ApiError("A property with this name already exists; read the schema before retrying.");
       if (twoWay !== undefined && type !== "relation") throw new ApiError("twoWay is only valid for relations.");
-      const validated = validateSchemaConfig(type, config ?? {});
-      await checkSchemaTarget(call, type, validated, database.properties);
-      const { property } = await call<{ property: DatabaseProperty }>("POST", `/databases/${encodeURIComponent(databaseId)}/properties`, { name, type, config: validated, ...(twoWay !== undefined ? { twoWay } : {}) });
+      const native: PropertyType = type === "place" ? PLACE.type : type;
+      const validated = validateSchemaConfig(native, config ?? {});
+      await checkSchemaTarget(call, native, validated, database.properties);
+      const { property } = await call<{ property: DatabaseProperty }>("POST", `/databases/${encodeURIComponent(databaseId)}/properties`, { name, type: native, config: type === "place" ? { ...validated, ...PLACE.config } : validated, ...(twoWay !== undefined ? { twoWay } : {}) });
       return json(property);
     },
   );

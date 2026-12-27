@@ -75,6 +75,7 @@ Agents that only know OAuth connect as Claude does above.
 | `create_form_button`, `update_form_button` | Adds or changes a button that opens a form and adds rows; see [Form buttons](#form-buttons). |
 | `list_dashboard_widgets` | Discovers accessible database-backed native widgets and a placement revision. |
 | `create_dashboard_widget`, `update_dashboard_widget` | Inserts or patches one typed native widget without replacing the page; `update_dashboard_widget` can also change the widget's kind within its family. |
+| `create_map_block`, `update_map_block` | Puts a [map](#maps) of a database on a page, or changes its database or search radius. |
 | `delete_page_block` | Removes one block of the page root or of a native column (widget, linked database block, text, list, image…), guarded by a fresh revision and `confirm: true`; the previous content stays in the page history. |
 | `create_database_view`, `update_database_view` | Creates and configures ordinary database views. |
 | `delete_database_view` | Permanently deletes an ordinary database view, never the last one. |
@@ -89,7 +90,7 @@ Agents that only know OAuth connect as Claude does above.
 | `list_templates`, `use_template` | Lists the templates a page can start from (read-only), or starts a page from one. |
 | `list_page_versions`, `read_page_version`, `restore_page_version` | Lists, reads and restores versions from a page's history. |
 | `update_page`, `move_page`, `trash_page` | Changes the title, icon, cover or font (`font`: `sans`, `serif`, `mono`, an id of a font that administrators added, or null for the server's default), and for a database row how its properties are listed (`propertiesDisplay`: `shown`, `collapsed`, `hidden`, null for the reader's own choice; `read_page` of a row returns it); moves; or moves to the trash (from which you can restore it). |
-| `create_database` | A new database with the columns asked for. |
+| `create_database` | A new database with the columns asked for, `place` included (coordinates, see [maps](#maps)). |
 | `create_database_property`, `update_database_property` | Creates typed properties, including two-way relations, rollups and formulas; renames or updates safe settings and select options; `config.pageVisibility` (`always`, `hideEmpty`, `hide`) sets where a property shows when a row is opened as a page. |
 | `delete_database_property` | Deletes a property no formula or rollup depends on; erasing values needs explicit confirmation. |
 | `convert_database_property`, `restore_database_property_snapshot` | Converts a property's type with a mapping, a dry run and unmatched-value handling; restores the last conversion's type, options and cells. |
@@ -262,6 +263,18 @@ Create a root group of two or three columns with distinct new UUIDs for group an
 Resize an existing physical two- or three-column group with `resize_dashboard_column_group`: supply group blockId, every existing columnId in current order, current expectedRevision and required widths (same validated fractions as creation; explicit null resets all widths to the native equal/default behavior). Only existing unique IDs in a physical root/column chain qualify; no legacy adoption or placement. Native unlocked host editor and token scope suffice for this structural change; source data, linked tabs, widget settings and descendants are not changed by it. All targets are resolved before mutation; one Yjs transaction updates width attributes in place. Returns group and column addresses, widths and current revision. A matching request at the current revision is a content no-op; stale revisions always refuse, including retries. After an ambiguous response, re-list and compare the exact group/order/widths before deciding whether to submit a new guarded intent. This is not a durable bulk-row receipt or exactly-once history/activity contract; #64 is unchanged. The canonical JSON revision is not an identity/ABA guard or offline fence. Concurrent unsynchronized width changes retain native per-attribute Yjs resolution (possibly mixed shares, normalized by the native renderer); unrelated delayed content edits retain their CRDT identities. No relocation or editorial replacement.
 
 Linked blocks and widgets append by default or use a guarded root index or unique authorized before/after block ID; nested insertion uses a stable parentColumnId and one direct-child index or authorized direct-child anchor with fresh expectedRevision. Widget outer and placement revision must agree. Legacy ID-less columns are discovery-only. Matching nested retry must match parent and position. Preserve existing paragraphs. Re-list before each mutation and after ambiguous responses; no relocation (logical ID alone is not Yjs identity), generic layout JSON, synced-block writes, cross-page placement or whole-page replacement. Native host/source permissions, scope, locks and local-view ownership still apply.
+
+### Maps
+
+With the [Map plugin](MAP.md) enabled by an administrator, an agent can set a map up:
+
+1. `create_database` or `create_database_property` with the type `place` (`get_database_schema` shows it as a `plugin` column of the `map` plugin).
+2. `add_database_row` or `add_database_rows` with coordinates as text, such as `48.85837, 2.29448`.
+3. `create_map_block` with a fresh UUID `blockId`, the `databaseId`, and optionally `radius` (5, 20, 50, 100 or 300 km, or 0 for anywhere) and `placement` (as for [widgets](#dashboard-layout); appended by default). Repeating the same call adds nothing; reusing the ID for something else is refused.
+
+The database needs a column the map reads coordinates from, and you need to edit the page and read the database. `read_page` lists a page's maps in `mapBlocks` (`blockId`, `path`, `databaseId`, null when you cannot read it, and `radius`). `update_map_block` changes the database or radius at the current `contentRevision`; a map added by hand has `blockId: null`, so give its `path` and a new UUID. `delete_page_block` removes a map.
+
+Markdown cannot write a map block back: `replace_page_content`, and `replace_page_section` over a section that holds one, are refused unless `removeMapBlocks: true`. Writes are also refused while the plugin is disabled, on a locked page and with a read-only token. Address search is not exposed.
 
 ## Keeping an eye on agents
 

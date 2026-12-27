@@ -239,6 +239,7 @@ interface Runtime {
   formulas: { info: PluginFormulaFunction; remove: () => void }[];
   account?: { describe: (userId: string) => string | null; disconnect: (userId: string) => unknown };
   deactivate?: () => unknown;
+  module?: Record<string, unknown>;
 }
 
 interface Installed {
@@ -468,6 +469,7 @@ export class PluginManager {
       fs.mkdirSync(dataDir, { recursive: true });
       // The query string makes Node load the code again after an update or a restart of the plugin.
       const mod = await import(`${pathToFileURL(this.resolveFile(p.dir, p.manifest.server)).href}?v=${Date.now()}`);
+      runtime.module = mod;
       const activate = mod.activate ?? mod.default;
       if (typeof activate !== "function") throw new Error("the server code must export an activate(nootion) function");
       const result = await activate(api);
@@ -750,6 +752,11 @@ export class PluginManager {
         formulaFunctions: p.runtime?.formulas.map((f) => f.info) ?? [],
       };
     });
+  }
+
+  /** What the server code of an enabled plugin exports. */
+  module(id: string) {
+    return this.installed.get(id)?.runtime?.module;
   }
 
   /** A column type of an enabled plugin. */

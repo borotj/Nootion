@@ -86,6 +86,7 @@ import { oauthDiscoveryRoutes, oauthRoutes } from "./routes/oauth.js";
 import { mcpRoutes } from "./mcp.js";
 import { pageSectionRoutes } from "./routes/page-sections.js";
 import { pageBlockRoutes } from "./routes/page-blocks.js";
+import { mapBlockRoutes } from "./routes/map-blocks.js";
 import { ACT_AS_HEADER, INTERNAL_HEADER, INTERNAL_SECRET } from "./internal.js";
 import { attachments, publicLinks, users } from "./db/schema.js";
 import { eq } from "drizzle-orm";
@@ -452,6 +453,7 @@ export async function buildApp(opts: {
   await app.register(dashboardLayoutRoutes, { prefix: "/api/pages" });
   await app.register(pageSectionRoutes, { prefix: "/api/pages" });
   await app.register(pageBlockRoutes, { prefix: "/api/pages" });
+  await app.register(mapBlockRoutes, { prefix: "/api/pages" });
   await app.register(libraryRoutes, { prefix: "/api/pages" });
   await app.register(commentRoutes, { prefix: "/api" });
   await app.register(syncedBlockRoutes, { prefix: "/api" });

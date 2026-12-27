@@ -140,6 +140,8 @@ written out as their content, or as "No access to this content" when you can't r
 
 These native routes operate on the physical host page and authorized sources, not arbitrary block JSON or rows. See [linked views](MCP.md#linked-database-views), [widgets](MCP.md#dashboard-widgets) and [layout](MCP.md#dashboard-layout) for exact identities, placement, matching retries, partial settings, role/lock rules and calculated rendering semantics. Insertion uses an unlocked host editor and source viewer; linked-tab editing follows native host/source ownership, widget patches require read access to all old/new sources. Read-only token writes are refused. Invalid input/reference 400, read-only 403, inaccessible 404, stale/conflicting/ambiguous identity or placement 409, locked host 423. Responses describe configuration and addresses, not evaluated chart/progress values or source rows. No relocation, generic block write or source mutation. Deleting a block needs the page editor only; changing a widget's kind follows the same source rules as a patch.
 
+Map blocks (Map plugin): `GET`, `POST` and `PATCH /api/pages/:id/map-blocks`, described with the [MCP tools](MCP.md#maps). `PUT /api/pages/:id/content` and `/section` take `keepMapBlocks: true` to refuse a rewrite that would remove one. `GET /api/databases/plugin-types` answers `{ "place": boolean }`.
+
 ## Databases
 
 A database is a page of kind `database`; its rows are pages of kind `row`, with cell values and content.

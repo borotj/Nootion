@@ -42,6 +42,10 @@ The block then shows:
 
 People who can only read the database see the map and the places, but can't add or move them.
 
+## Agents (MCP)
+
+An agent can create a **Place** column, fill it and add or reconfigure the map block: see [maps over MCP](MCP.md#maps).
+
 ## The "Place" column
 
 **Place** is a column type of its own: its cells keep coordinates as text (`48.85837, 2.29448`), which reads well
