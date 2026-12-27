@@ -1405,7 +1405,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     "replace_page_content",
     {
       title: "Rewrite a page",
-      description: "Replaces all of a page's content with this Markdown. The previous content stays in the page's history. Read the page first. A block written back as read_page returns it is kept as it is (colors, page links, files, columns); changing or leaving out a block that Markdown cannot express (charts, widgets, buttons, column groups, colors…) is refused unless confirmLoss.",
+      description: "Replaces all of a page's content with this Markdown. The previous content stays in the page's history. Read the page first. A block written back as read_page returns it is kept as it is (colors, page links, files, columns); changing or leaving out a block that Markdown cannot express (charts, widgets, buttons, column groups, colors…) is refused unless confirmLoss. A block with no Markdown at all (table of contents) stays in place; delete_page_block removes it.",
       inputSchema: { pageId: id("page"), markdown, removeMapBlocks: z.boolean().optional().describe("Accept that map blocks in the replaced content are removed. Default false: the call is refused."), confirmLoss: z.boolean().optional().describe("Accept losing what Markdown cannot write back (the refusal lists it). Default false.") },
       annotations: { ...write, destructiveHint: true, idempotentHint: true },
     },

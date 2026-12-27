@@ -91,10 +91,11 @@ describe("MCP page content fidelity", () => {
     const mcp = await connect();
     const res = await mcp("replace_page_content", { pageId, markdown: "Only this" });
     expect(res.error).toBe(true);
-    for (const kind of ["paragraph", "columns", "calendarBlock"]) expect(res.text).toContain(kind);
+    for (const kind of ["paragraph", "columns"]) expect(res.text).toContain(kind);
     expect(await content()).toEqual(before);
     expect((await mcp("replace_page_content", { pageId, markdown: "Only this", confirmLoss: true })).error).toBe(false);
-    expect((await content()).map((n) => n.type)).toEqual(["paragraph"]);
+    // A calendar without a source has no Markdown: a rewrite cannot drop it.
+    expect((await content()).map((n) => n.type)).toEqual(["paragraph", "calendarBlock"]);
   });
 
   it("applies the same rule inside a section", async () => {
@@ -195,5 +196,45 @@ describe("MCP block edits", () => {
     const res = await app.inject({ method: "POST", url: `/api/pages/${pageId}/blocks/insert`, headers: { authorization: `Bearer ${token}` }, payload: { expectedRevision: revision, position: { parentPath: [] }, markdown: "x" } });
     expect(res.statusCode).toBeGreaterThanOrEqual(400);
     expect(await content()).toEqual(before);
+  });
+
+  it("keeps a block without Markdown where it is through a rewrite", async () => {
+    const toc: Node = { type: "tableOfContents" };
+    await set([p("Intro"), toc, h("Notes"), p("Old note"), toc]);
+    const mcp = await connect();
+    const types = async () => (await content()).map((n) => n.type);
+    const faithful = await mcp("replace_page_content", { pageId, markdown: `${await read()}\n\nAdded` });
+    expect(faithful.error, faithful.text).toBe(false);
+    expect(await types()).toEqual(["paragraph", "tableOfContents", "heading", "paragraph", "tableOfContents", "paragraph"]);
+    expect((await mcp("replace_page_content", { pageId, markdown: "Rewritten" })).error).toBe(false);
+    expect(await types()).toEqual(["paragraph", "tableOfContents", "tableOfContents"]);
+
+    await set([h("Notes"), p("Old note"), toc]);
+    const section = await mcp("replace_page_section", { pageId, heading: "Notes", markdown: "New note" });
+    expect(section.error, section.text).toBe(false);
+    expect(await types()).toEqual(["heading", "paragraph", "tableOfContents"]);
+  });
+
+  it("fills an empty paragraph in place", async () => {
+    await set([p("Before"), { type: "paragraph" }]);
+    const mcp = await connect();
+    const { revision } = JSON.parse((await mcp("list_page_blocks", { pageId })).text) as { revision: string };
+    const res = await mcp("update_page_block", { pageId, expectedRevision: revision, path: [1], markdown: "Filled" });
+    expect(res.error, res.text).toBe(false);
+    expect(await read()).toBe("Before\n\nFilled");
+  });
+
+  it("reads a toggle that opens and closes on the line of its summary", async () => {
+    const mcp = await connect();
+    const markdown = [
+      "<details><summary>One line</summary>Body</details>",
+      "<details><summary>Outer</summary>\n\n<details><summary>Inner</summary>\n\nDeep\n\n</details>\n\n</details>",
+      "```\n<details><summary>Code</summary>\n```",
+    ].join("\n\n");
+    expect((await mcp("replace_page_content", { pageId, markdown })).error).toBe(false);
+    const nodes = await content();
+    expect(nodes.map((n) => n.type)).toEqual(["details", "details", "codeBlock"]);
+    expect(nodes[0]!.content![1]!.content!.map((n) => n.type)).toEqual(["paragraph"]);
+    expect(nodes[1]!.content![1]!.content!.map((n) => n.type)).toEqual(["details"]);
   });
 });

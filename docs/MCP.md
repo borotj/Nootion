@@ -124,9 +124,9 @@ The runtime tool catalogue (`tools/list`) and its input schemas are the authorit
 
 `replace_page_content` rewrites the whole page from Markdown.
 
-Markdown sent through MCP reads callouts (`> 💡 …` or `> [!note]`), toggles (`<details>`), `<u>underline</u>` and `==highlight==`, as the file import does; `[[…]]` and `%%…%%` stay as written. REST requests read Markdown as before.
+Markdown sent through MCP reads callouts (`> 💡 …` or `> [!note]`), toggles (`<details>`, alone or on the line of its `<summary>`), `<u>underline</u>` and `==highlight==`, as the file import does; `[[…]]` and `%%…%%` stay as written. REST requests read Markdown as before.
 
-A rewrite (page or section) puts back exactly as stored every block whose Markdown is written back as `read_page` returned it: colors, page links, files, synced blocks and column groups survive. Changing or leaving out a block that Markdown cannot express (a chart, widget, button, map, column group, colored block, page link…) is refused with `content_loss` and the list of those blocks, unless `confirmLoss: true`. Markdown alone cannot create those blocks or colors. `restore_page_version` puts a listed version back; the current content is kept as a version first, so a restore can be undone. Read-only tokens can list and read versions.
+A rewrite (page or section) puts back exactly as stored every block whose Markdown is written back as `read_page` returned it: colors, page links, files, synced blocks and column groups survive. Changing or leaving out a block that Markdown cannot express (a chart, widget, button, map, column group, colored block, page link…) is refused with `content_loss` and the list of those blocks, unless `confirmLoss: true`. A block that has no Markdown at all, such as a table of contents, stays in place even with `confirmLoss`; `delete_page_block` removes it. Markdown alone cannot create those blocks or colors. `restore_page_version` puts a listed version back; the current content is kept as a version first, so a restore can be undone. Read-only tokens can list and read versions.
 
 ### Editing blocks
 

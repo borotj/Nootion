@@ -9,7 +9,8 @@ import { canReadSynced, inlineSyncedBlocks } from "./synced-blocks.js";
 /**
  * A rewrite from Markdown must not silently damage what the page holds. A block written back as it was read is put
  * back exactly as stored (colors, page links, files, column groups…). A block that is changed or left out, and that
- * Markdown cannot express, is listed and the rewrite refused unless the caller accepts the loss.
+ * Markdown cannot express, is listed and the rewrite refused unless the caller accepts the loss. A block with no
+ * Markdown at all (a table of contents…) cannot be written back, so it always stays.
  */
 export interface KeepContext {
   db: Db;
@@ -65,12 +66,29 @@ export function keepBlocks(ctx: KeepContext, current: ProseMirrorNode[], next: P
   const lost: string[] = [];
   let blanks: ProseMirrorNode[] = [];
   let after = 0;
+  /** Blocks without Markdown waiting for their place, and where they go if the block after them is not kept. */
+  let hidden: ProseMirrorNode[] = [];
+  let anchor = 0;
+  /** Changed or removed blocks since the last kept one. */
+  let passed = 0;
+  const inserted = new Map<number, ProseMirrorNode[]>();
+  const insertHidden = () => {
+    const at = Math.min(anchor, next.length);
+    if (hidden.length) inserted.set(at, [...(inserted.get(at) ?? []), ...hidden]);
+    hidden = [];
+  };
   for (const node of current) {
     if (blank(node)) {
       blanks.push(node);
       continue;
     }
     const markdown = blocksMarkdown(ctx, [node]);
+    if (!markdown) {
+      if (!hidden.length) anchor = after + passed;
+      hidden.push(...blanks, node);
+      blanks = [];
+      continue;
+    }
     const read = parseMarkdown(markdown, ctx.options).content ?? [];
     const fits = (at: number) =>
       at + read.length <= next.length && read.every((_, i) => !taken.has(at + i)) && same(read, next.slice(at, at + read.length));
@@ -78,13 +96,18 @@ export function keepBlocks(ctx: KeepContext, current: ProseMirrorNode[], next: P
     const places = [...next.keys()];
     const at = read.length ? [...places.slice(after), ...places.slice(0, after)].find(fits) : undefined;
     if (at !== undefined) {
-      kept.set(at, { nodes: [...blanks, node], length: read.length });
+      // Before the block that follows it, unless that one moved up.
+      if (at < after) insertHidden();
+      kept.set(at, { nodes: [...hidden, ...blanks, node], length: read.length });
+      hidden = [];
+      passed = 0;
       for (let i = 0; i < read.length; i++) taken.add(at + i);
       after = at + read.length;
     } else if (!same(read, [node])) {
       const preview = markdown.replace(/\s+/g, " ").slice(0, 60);
       lost.push(preview ? `${node.type} ("${preview}")` : node.type);
     }
+    if (at === undefined) passed++;
     blanks = [];
   }
   if (lost.length && !confirmLoss) {
@@ -95,14 +118,24 @@ export function keepBlocks(ctx: KeepContext, current: ProseMirrorNode[], next: P
         "Keep their Markdown exactly as read, edit around them with the block tools, or pass confirmLoss: true.",
     );
   }
+  insertHidden();
   const out: ProseMirrorNode[] = [];
+  const flush = (upTo: number) => {
+    for (const [at, nodes] of [...inserted].sort((a, b) => a[0] - b[0])) {
+      if (at > upTo) continue;
+      out.push(...nodes);
+      inserted.delete(at);
+    }
+  };
   for (let i = 0; i < next.length; ) {
+    flush(i);
     const block = kept.get(i);
     if (block) {
       out.push(...block.nodes);
       i += block.length;
     } else out.push(next[i++]!);
   }
+  flush(Infinity);
   return out;
 }
 
@@ -131,7 +164,8 @@ export function keepBlock(ctx: KeepContext, old: ProseMirrorNode, next: ProseMir
     node.type === old.type ? relink(ctx, old, { ...node, ...(old.attrs || node.attrs ? { attrs: { ...old.attrs, ...node.attrs } } : {}) }) : relink(ctx, old, node);
   const nodes = next.length === 1 ? [carry(next[0]!)] : next.map((n) => relink(ctx, old, n));
   const read = parseMarkdown(blocksMarkdown(ctx, [old]), ctx.options).content ?? [];
-  const writable = read.length === 1 && isDeepStrictEqual(plain(carry(read[0]!), ctx.appUrl), plain(old, ctx.appUrl));
+  // An empty paragraph has nothing to lose.
+  const writable = blank(old) || (read.length === 1 && isDeepStrictEqual(plain(carry(read[0]!), ctx.appUrl), plain(old, ctx.appUrl)));
   if (!writable && !confirmLoss) {
     throw new HttpError(409, "content_loss", `Markdown cannot write this ${old.type} block back without loss. Use its own tool, or pass confirmLoss: true.`);
   }
