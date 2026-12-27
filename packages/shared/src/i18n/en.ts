@@ -3069,6 +3069,7 @@ export const en = {
   "widget.metricChooseProperty": "Choose a property",
   "widget.metricCalc": "Calculation",
   "widget.metricLabelPlaceholder": "Revenue, open tickets…",
+  "widget.metricKeepRow": "Keep columns side by side on phones",
   "widget.metricSize": "Size",
   "widget.metricSize_s": "Small",
   "widget.metricSize_m": "Medium",

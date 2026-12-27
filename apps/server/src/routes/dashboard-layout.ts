@@ -74,6 +74,7 @@ export const dashboardLayoutRoutes: FastifyPluginAsync = async app => {
         const blockId = uniqueId(blocks, node);
         return [{ kind: node.type, blockId, path, parentPath: path.slice(0, -1),
           targetable: blockId !== null && (isColumn || (direct && node.type !== "column")),
+          ...(node.type === "columns" ? { keepRow: node.attrs?.keepRow === true } : {}),
           ...(isColumn ? { width: width(node), childCount: node.content?.length ?? 0 } : {}) }];
       }),
     };
@@ -88,7 +89,7 @@ export const dashboardLayoutRoutes: FastifyPluginAsync = async app => {
     if (new Set(ids).size !== ids.length) throw invalid("Group and column IDs must be distinct.");
     const widths = validatedWidths(input.columnIds, input.widths);
     if (input.placement?.expectedRevision !== undefined && input.placement.expectedRevision !== input.expectedRevision) throw invalid("Placement and page revisions differ.");
-    const node: ProseMirrorNode = { type: "columns", attrs: { blockId: input.blockId }, content: input.columnIds.map((id, i) => ({
+    const node: ProseMirrorNode = { type: "columns", attrs: { blockId: input.blockId, ...(input.keepRow ? { keepRow: true } : {}) }, content: input.columnIds.map((id, i) => ({
       type: "column", attrs: { blockId: id, width: widths[i] }, content: [{ type: "paragraph" }],
     })) };
     const result = () => {
@@ -115,6 +116,7 @@ export const dashboardLayoutRoutes: FastifyPluginAsync = async app => {
         const group = matches.find(b => b.node.attrs?.blockId === input.blockId);
         if (matches.length !== ids.length || !group || group.path.length !== 1 || group.node.type !== "columns" ||
           uniqueId(blocks, group.node) !== input.blockId || group.node.content?.length !== input.columnIds.length ||
+          (group.node.attrs?.keepRow === true) !== (input.keepRow === true) ||
           group.node.content.some((c, i) => c.type !== "column" || uniqueId(blocks, c) !== input.columnIds[i] || (widths[i] === null ? c.attrs?.width != null : width(c) !== widths[i]) || !c.content?.length)) throw conflict("Column group identity already in use or changed; list and reconcile.");
         if (input.placement) {
           const target = placementTarget(doc, { ...input.placement, expectedRevision: contentRevision(doc) });
@@ -148,7 +150,7 @@ export const dashboardLayoutRoutes: FastifyPluginAsync = async app => {
       host(user.id, pageId, true);
       if (input.expectedRevision !== contentRevision(doc)) throw conflict("Page content changed; list again before resizing.");
       const group = resizeGroup(doc, input.blockId, input.columnIds);
-      return { path: group.path, blockId: input.blockId, columnIds: input.columnIds, widths };
+      return { path: group.path, blockId: input.blockId, columnIds: input.columnIds, widths, keepRow: input.keepRow };
     });
     host(user.id, pageId, true);
     const doc = readContent(app.collab, db, pageId);

@@ -551,6 +551,16 @@ export const Columns = Node.create({
   content: "column+",
   isolating: true,
   defining: true,
+  addAttributes() {
+    return {
+      // Side by side on phones too, instead of one under the other.
+      keepRow: {
+        default: false,
+        parseHTML: (el) => el.hasAttribute("data-keep-row"),
+        renderHTML: (attrs) => (attrs.keepRow ? { "data-keep-row": "" } : {}),
+      },
+    };
+  },
   parseHTML() {
     return [{ tag: "div[data-columns]" }];
   },

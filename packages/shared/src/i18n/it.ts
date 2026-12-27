@@ -3090,6 +3090,7 @@ export const it: Catalogue = {
   "widget.metricChooseProperty": "Scegli una proprietà",
   "widget.metricCalc": "Calcolo",
   "widget.metricLabelPlaceholder": "Fatturato, ticket aperti…",
+  "widget.metricKeepRow": "Mantieni le colonne affiancate sul telefono",
   "widget.metricSize": "Dimensione",
   "widget.metricSize_s": "Piccola",
   "widget.metricSize_m": "Media",

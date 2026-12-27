@@ -944,6 +944,27 @@ body.nt-marquee-active .drag-handle {
     /* The widths chosen on a wide screen don't apply when the columns are one under the other. */
     grid-template-columns: none !important;
   }
+  /* A group set to stay on one line: equal columns, small gaps, and a figure that wraps rather than being cut. */
+  .nootion-content .columns[data-keep-row] {
+    grid-auto-flow: column;
+  }
+  .nootion-content .columns[data-keep-row] .metric-block > div:first-child {
+    padding: 0.5rem;
+  }
+  .nootion-content .columns[data-keep-row] .metric-block [aria-hidden]:not(svg) {
+    display: none;
+  }
+  /* The settings button sits on the corner above the label. */
+  .nootion-content .columns[data-keep-row] .metric-block > div:first-child > div:first-child {
+    padding-right: 1.5rem;
+  }
+  .nootion-content .columns[data-keep-row] .metric-block .truncate {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .nootion-content .columns[data-keep-row] .metric-block [data-metric-value] {
+    font-size: 1.125rem;
+  }
 }
 /* Buttons set to share their line: side by side at every width, wrapping when the line is full. */
 .nootion-content .node-buttonBlock:has(> [data-button-layout="inline"]),
