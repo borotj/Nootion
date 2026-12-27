@@ -7,7 +7,7 @@ import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/
 import { contentRevision, pageBlocks } from "./dashboard-blocks.js";
 import { mapBlockCreate, mapBlockUpdate } from "./map-block-contract.js";
 import { MAP_NODE } from "./map-blocks.js";
-import { allViewFilters, describeFormatRules, COVER_GRADIENTS, CALC_FUNCTIONS, hostRelationProperty, visualNumericProperty, visualGroupProperty, OPTION_COLORS, SEARCH_KINDS, VIEW_TYPES, ROW_LIMIT_VIEWS, isRelationIdentityOperator, isRelationIdentityValue, propertyConfigSchema, propertiesDisplaySchema, propertyVisibilitySchema, type DatabaseRow, type DatabaseViewInfo, uniqueIdText, type PropertyConfig, type PropertyType, type CellValue, type DatabaseProperty, type RelatedRow, type UniqueConstraint, type WorkspaceSummary, automationTriggerSchema, buttonStepSchema, buttonBlockCreate, buttonBlockUpdate, type Automation } from "@nootion/shared";
+import { allViewFilters, describeFormatRules, COVER_GRADIENTS, CALC_FUNCTIONS, hostRelationProperty, visualNumericProperty, visualGroupProperty, OPTION_COLORS, SEARCH_KINDS, VIEW_TYPES, ROW_LIMIT_VIEWS, isRelationIdentityOperator, isRelationIdentityValue, propertyConfigSchema, propertiesDisplaySchema, propertyVisibilitySchema, type DatabaseRow, type DatabaseViewInfo, uniqueIdText, type PropertyConfig, type PropertyType, type CellValue, type DatabaseProperty, type RelatedRow, type UniqueConstraint, type WorkspaceSummary, automationTriggerSchema, buttonStepSchema, buttonBlockCreate, buttonBlockUpdate, type Automation, DESCRIPTION_MAX } from "@nootion/shared";
 import { findTokenUser, type TokenScope } from "./api-tokens.js";
 import { englishErrorsHeader } from "./i18n.js";
 import { MARKDOWN_HEADER } from "./markdown-in.js";
@@ -120,7 +120,7 @@ const columns = (properties: DatabaseProperty[]) =>
   properties.map((p) => ({ id: p.id, name: p.name, type: p.type, ...(p.config.options ? { options: p.config.options.map((o) => o.name) } : {}) }));
 
 interface DatabaseAnswer {
-  database: { id: string; title: string; properties: DatabaseProperty[]; views: DatabaseViewInfo[]; rows: DatabaseRow[]; uniqueConstraints?: UniqueConstraint[] };
+  database: { id: string; title: string; properties: DatabaseProperty[]; views: DatabaseViewInfo[]; rows: DatabaseRow[]; locked?: boolean; uniqueConstraints?: UniqueConstraint[] };
 }
 interface QueryAnswer {
   properties: DatabaseProperty[];
@@ -407,7 +407,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     async ({ pageId, includeFileProperties: files, includeRowRevision: revision }) => {
       const pid = encodeURIComponent(pageId);
       const { page } = await call<{
-        page: { id: string; kind: string; title: string; parentId: string | null; breadcrumb: { title: string }[]; updatedAt: string; template: boolean; icon?: string | null; cover?: string | null; coverPosition?: number; propertiesDisplay?: string | null; font?: string | null };
+        page: { id: string; kind: string; title: string; parentId: string | null; breadcrumb: { title: string }[]; updatedAt: string; template: boolean; fullWidth?: boolean; locked?: boolean; icon?: string | null; cover?: string | null; coverPosition?: number; propertiesDisplay?: string | null; font?: string | null };
       }>("GET", `/pages/${pid}`);
       if (page.kind === "database") return text(`"${page.title}" is a database: use get_database and query_database with id ${page.id}.`);
       const content = await call<{ markdown: string; content: ProseMirrorNode }>("GET", `/pages/${pid}/content`);
@@ -423,6 +423,9 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
         ...(page.kind === "row" ? { propertiesDisplay: page.propertiesDisplay ?? null } : {}),
         ...(page.cover ? { cover: page.cover, coverPosition: page.coverPosition } : {}),
         ...(page.font ? { font: page.font } : {}),
+        ...(page.fullWidth ? { fullWidth: true } : {}),
+        ...(page.locked ? { locked: true } : {}),
+        ...(page.template ? { template: true } : {}),
         ...(pageFiles.length ? { attachments: pageFiles } : {}),
       };
       // Map blocks have no Markdown: they are listed here, with what update_map_block and delete_page_block need.
@@ -457,6 +460,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     },
     async ({ databaseId }) => {
       const { database } = await call<DatabaseAnswer>("GET", `/databases/${encodeURIComponent(databaseId)}`);
+      const { page } = await call<{ page: { description?: string | null } }>("GET", `/pages/${encodeURIComponent(databaseId)}`);
       return json({
         id: database.id,
         title: database.title,
@@ -464,6 +468,8 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
         views: database.views.map((v) => ({ id: v.id, name: v.name, type: v.type,
           ...(v.config.formatRules?.length ? { formatRules: describeFormatRules(v.config.formatRules, database.properties) } : {}) })),
         rowCount: database.rows.length,
+        ...(page.description ? { description: page.description } : {}),
+        ...(database.locked ? { locked: true } : {}),
       });
     },
   );
@@ -763,7 +769,141 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     async ({ pageId }) => json(await call("GET", "/pages/" + encodeURIComponent(pageId) + "/blocks")),
   );
 
+  tool(
+    "list_row_templates",
+    { title: "List row templates", description: "The row templates of a database and which one new rows start from (defaultTemplateId, null for blank rows).", inputSchema: { databaseId: id("database") }, annotations: read },
+    async ({ databaseId }) => {
+      const { database } = await call<{ database: { templates: unknown[]; defaultTemplateId: string | null } }>("GET", `/databases/${encodeURIComponent(databaseId)}`);
+      return json({ defaultTemplateId: database.defaultTemplateId, templates: database.templates });
+    },
+  );
+
   if (scope.readOnly) return server;
+
+  tool(
+    "duplicate_page",
+    {
+      title: "Duplicate a page",
+      description:
+        "Copies a page or database with its subpages, databases (columns, views, rows, row templates), content and attached files, right after the original, and returns the copy's id and title. Not copied: database automations, unique constraints, public forms and links, shares, comments, history and recurrence. Copied buttons keep only the steps and choices a token may write. Database rows are duplicated with duplicate_database_row. Not idempotent: each call makes another copy, so look for it before retrying.",
+      inputSchema: { pageId: id("page") },
+      annotations: { ...write, idempotentHint: false },
+    },
+    async ({ pageId }) => {
+      const { page } = await call<{ page: { id: string; title: string } }>("POST", `/pages/${encodeURIComponent(pageId)}/duplicate`);
+      return json({ id: page.id, title: page.title });
+    },
+  );
+
+  tool(
+    "list_trash",
+    { title: "List the trash", description: "The pages, databases and rows of a space that are in the trash and that you may restore, the latest first. Their subpages come back with them.", inputSchema: { spaceId: id("space") }, annotations: read },
+    async ({ spaceId }) => json((await call<{ pages: unknown[] }>("GET", `/workspaces/${encodeURIComponent(spaceId)}/trash`)).pages),
+  );
+
+  tool(
+    "restore_from_trash",
+    {
+      title: "Restore from the trash",
+      description: "Takes a page, database or row listed by list_trash out of the trash, with its subpages. It comes back where it was, or at the root of its space when its parent is still in the trash.",
+      inputSchema: { pageId: id("page") },
+      annotations: write,
+    },
+    async ({ pageId }) => {
+      await call("POST", `/pages/${encodeURIComponent(pageId)}/restore`);
+      return json({ ok: true });
+    },
+  );
+
+  tool(
+    "duplicate_database_row",
+    {
+      title: "Duplicate a database row",
+      description: "Copies a row (cells, content, subpages, files) right after it and returns the copy's id. Unique ids, values under a unique constraint and sub-items are left out. Automations on added rows run. Not idempotent.",
+      inputSchema: { databaseId: id("database"), rowId: id("row") },
+      annotations: { ...write, idempotentHint: false },
+    },
+    async ({ databaseId, rowId }) => {
+      const { row } = await call<{ row: { id: string } }>("POST", `/databases/${encodeURIComponent(databaseId)}/rows/${encodeURIComponent(rowId)}/duplicate`);
+      return json({ id: row.id });
+    },
+  );
+
+  tool(
+    "move_database_row",
+    {
+      title: "Reorder a database row",
+      description: "Changes a row's place in the manual order, which views without a sort show.",
+      inputSchema: { databaseId: id("database"), rowId: id("row"), afterRowId: z.string().min(1).max(64).nullable().describe("The row it comes right after; null for first.") },
+      annotations: { ...write, idempotentHint: true },
+    },
+    async ({ databaseId, rowId, afterRowId }) => {
+      await call("POST", `/databases/${encodeURIComponent(databaseId)}/rows/${encodeURIComponent(rowId)}/move`, { after: afterRowId });
+      return json({ ok: true });
+    },
+  );
+
+  tool(
+    "create_row_template",
+    {
+      title: "Create a row template",
+      description: "Creates an empty row template in a database and returns its id. Fill it as a row: update_database_row for its cells, append_to_page for its content. Not idempotent.",
+      inputSchema: { databaseId: id("database"), title: z.string().max(500).optional() },
+      annotations: write,
+    },
+    async ({ databaseId, title }) => {
+      const { template } = await call<{ template: { id: string } }>("POST", `/databases/${encodeURIComponent(databaseId)}/templates`);
+      if (title) await call("PATCH", `/pages/${encodeURIComponent(template.id)}`, { title });
+      return json({ id: template.id });
+    },
+  );
+
+  tool(
+    "set_default_row_template",
+    {
+      title: "Set the default row template",
+      description: "Chooses the template that new rows of a database start from, or null for blank rows.",
+      inputSchema: { databaseId: id("database"), templateId: z.string().min(1).max(64).nullable() },
+      annotations: { ...write, idempotentHint: true },
+    },
+    async ({ databaseId, templateId }) => {
+      await call("PUT", `/databases/${encodeURIComponent(databaseId)}/default-template`, { templateId });
+      return json({ ok: true });
+    },
+  );
+
+  /** Gives each listed item its place; every item must be listed, so none is left at an unknown one. */
+  const reorder = async (databaseId: string, kind: "properties" | "views", ids: string[]) => {
+    const { database } = await call<DatabaseAnswer>("GET", `/databases/${encodeURIComponent(databaseId)}`);
+    const current = new Set((database[kind] as { id: string }[]).map((x) => x.id));
+    if (ids.length !== current.size || new Set(ids).size !== ids.length || ids.some((x) => !current.has(x))) {
+      throw new ApiError(`List every one of the database's ${current.size} ${kind} exactly once.`);
+    }
+    for (const [position, item] of ids.entries()) await call("PATCH", `/databases/${encodeURIComponent(databaseId)}/${kind}/${encodeURIComponent(item)}`, { position });
+    return json({ ok: true });
+  };
+
+  tool(
+    "reorder_database_properties",
+    {
+      title: "Order database properties",
+      description: "Sets the order of a database's properties: list every property id (get_database_schema) once, in the new order.",
+      inputSchema: { databaseId: id("database"), propertyIds: z.array(id("property")).min(1).max(200) },
+      annotations: { ...write, idempotentHint: true },
+    },
+    async ({ databaseId, propertyIds }) => reorder(databaseId, "properties", propertyIds),
+  );
+
+  tool(
+    "reorder_database_views",
+    {
+      title: "Order database views",
+      description: "Sets the order of a database's own views (tabs): list every view id (list_database_views) once, in the new order. Views of linked database blocks are not concerned.",
+      inputSchema: { databaseId: id("database"), viewIds: z.array(id("view")).min(1).max(100) },
+      annotations: { ...write, idempotentHint: true },
+    },
+    async ({ databaseId, viewIds }) => reorder(databaseId, "views", viewIds),
+  );
 
   tool(
     "create_form_button",
@@ -1210,7 +1350,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     {
       title: "Update a page",
       description:
-        "Changes a page's title, icon, cover or font, and, for a database row, how its properties are listed above its content. A cover is an image attachment of this page (upload it first with upload_attachment or create_upload_url) or a built-in gradient; null removes it; a file nothing shows any more is deleted after a delay (7 days by default), or at once with delete_attachment.",
+        "Changes a page's title, icon, cover, font, width, lock or template status, a database's description, and, for a database row, how its properties are listed above its content. A cover is an image attachment of this page (upload it first with upload_attachment or create_upload_url) or a built-in gradient; null removes it; a file nothing shows any more is deleted after a delay (7 days by default), or at once with delete_attachment.",
       inputSchema: {
         pageId: id("page"),
         title: z.string().max(500).optional(),
@@ -1223,15 +1363,21 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
         coverPosition: z.number().int().min(0).max(100).optional().describe("Part of the cover image shown, from 0 (top) to 100 (bottom). Default 50 when the cover changes."),
         font: z.string().regex(/^(sans|serif|mono|font-[a-f0-9]{16})$/).nullable().optional().describe("The page's own font: sans, serif, mono, or the id of a font that administrators added (read_page of a page lists none; an unknown id is refused with the list). Null follows the server's default."),
         propertiesDisplay: propertiesDisplaySchema.nullable().optional().describe("Database rows only: how the row's properties are listed above its content: shown (all, those hidden one by one under \"N more properties\"), collapsed (one \"Properties\" line that opens the list) or hidden. Null goes back to the reader's own choice from Appearance."),
+        fullWidth: z.boolean().optional().describe("Use the whole width of the window."),
+        locked: z.boolean().optional().describe("A locked page or database can't be edited until unlocked. Unlocking needs confirm: true."),
+        confirm: z.boolean().optional().describe("Required with locked: false."),
+        template: z.boolean().optional().describe("Pages only: offered as a template when starting an empty page."),
+        description: z.string().max(DESCRIPTION_MAX).optional().describe("Databases only: the lines under the title."),
       },
       annotations: { ...write, idempotentHint: true },
     },
-    async ({ pageId, title, icon, cover, coverPosition, font, propertiesDisplay }) => {
+    async ({ pageId, title, icon, cover, coverPosition, font, propertiesDisplay, fullWidth, locked, confirm, template, description }) => {
+      if (locked === false && !confirm) throw new ApiError("Unlocking opens the page to changes again: pass confirm: true if that is intended. Nothing was changed.");
       if (font?.startsWith("font-")) {
         const { fonts } = await call<{ fonts: { fonts: { id: string; name: string }[] } }>("GET", "/fonts");
         if (!fonts.fonts.some((f) => f.id === font)) return { isError: true, content: [{ type: "text", text: `Unknown font. Available: sans, serif, mono${fonts.fonts.map((f) => `, ${f.id} (${f.name})`).join("")}.` }] };
       }
-      const body: Record<string, unknown> = { ...(font !== undefined ? { font } : {}), ...(title !== undefined ? { title } : {}), ...(icon !== undefined ? { icon } : {}), ...(propertiesDisplay !== undefined ? { propertiesDisplay } : {}) };
+      const body: Record<string, unknown> = { ...(fullWidth !== undefined ? { fullWidth } : {}), ...(locked !== undefined ? { locked } : {}), ...(template !== undefined ? { template } : {}), ...(description !== undefined ? { description } : {}), ...(font !== undefined ? { font } : {}), ...(title !== undefined ? { title } : {}), ...(icon !== undefined ? { icon } : {}), ...(propertiesDisplay !== undefined ? { propertiesDisplay } : {}) };
       if (cover !== undefined) {
         body.cover = cover === null ? null : "attachmentId" in cover ? `/api/attachments/${cover.attachmentId}` : `gradient:${cover.gradient}`;
         body.coverPosition = coverPosition ?? 50;
@@ -1299,13 +1445,26 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     "move_page",
     {
       title: "Move a page",
-      description: "Moves a page under another page of the same space, or to its root.",
-      inputSchema: { pageId: id("page"), parentId: z.string().nullable().describe("The new parent's id, or null for the root.") },
-      annotations: { ...write, idempotentHint: true },
+      description: "Moves a page or database with its subpages under another page or to the root, and/or places it among its siblings (index; with the current parent it only reorders). With workspaceId it moves to another space, parentId then being a page of that space or null: members of the old space lose access unless it is shared with them, members of the new one gain it, and direct shares and public links follow the page. Such a move needs confirm: true. Database rows and synced spaces are refused.",
+      inputSchema: {
+        pageId: id("page"),
+        parentId: z.string().nullable().describe("The new parent's id, or null for the root."),
+        workspaceId: z.string().min(1).optional().describe("Another space (list_spaces) to move it to."),
+        index: z.number().int().min(0).optional().describe("Position among the new siblings, 0 first; last when omitted."),
+        confirm: z.boolean().optional().describe("Required to move to another space."),
+      },
+      annotations: { ...write, destructiveHint: true, idempotentHint: true },
     },
-    async ({ pageId, parentId }) => {
-      await call("POST", `/pages/${encodeURIComponent(pageId)}/move`, { parentId });
-      return json({ ok: true });
+    async ({ pageId, parentId, workspaceId, index, confirm }) => {
+      const pid = encodeURIComponent(pageId);
+      if (workspaceId && !confirm) {
+        const { page } = await call<{ page: { workspaceId: string } }>("GET", `/pages/${pid}`);
+        if (page.workspaceId !== workspaceId) {
+          throw new ApiError("Moving to another space changes who can see the page and its subpages: members of the old space lose access, members of the new one gain it. Pass confirm: true if that is intended. Nothing was moved.");
+        }
+      }
+      const { moved } = await call<{ moved: number }>("POST", `/pages/${pid}/move`, { parentId, workspaceId, index });
+      return json({ ok: true, moved });
     },
   );
 

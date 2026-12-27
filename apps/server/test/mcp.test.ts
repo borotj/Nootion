@@ -57,7 +57,7 @@ describe("MCP server", () => {
     const client = await connect(await token([personal], true));
     const names = (await client.listTools()).tools.map((t) => t.name);
     const readTools = ["search", "list_spaces", "list_pages", "read_page", "list_databases", "get_database", "get_database_schema", "query_database", "download_attachment", "list_database_views", "list_database_charts", "list_linked_database_views", "list_dashboard_widgets", "list_page_blocks",
-      "list_dashboard_layout", "list_page_versions", "read_page_version", "get_bulk_receipts", "aggregate_database", "list_database_automations", "create_database_export", "list_daily_notes", "list_templates", "list_form_buttons"];
+      "list_dashboard_layout", "list_page_versions", "read_page_version", "get_bulk_receipts", "aggregate_database", "list_database_automations", "create_database_export", "list_daily_notes", "list_templates", "list_form_buttons", "list_row_templates"];
     const writeTools = [
       "create_form_button",
       "update_form_button",
@@ -113,6 +113,15 @@ describe("MCP server", () => {
       "import_images_from_urls",
       "open_daily_note",
       "use_template",
+      "duplicate_page",
+      "list_trash",
+      "restore_from_trash",
+      "duplicate_database_row",
+      "move_database_row",
+      "create_row_template",
+      "set_default_row_template",
+      "reorder_database_properties",
+      "reorder_database_views",
     ];
     expect(names.sort()).toEqual([...readTools].sort());
     const full = await connect(await token([personal], false));
@@ -324,7 +333,7 @@ describe("MCP server", () => {
       const client = await connect(await token([personal], readOnly));
       try {
         const { tools } = await client.listTools();
-        expect(tools).toHaveLength(readOnly ? 24 : 78);
+        expect(tools).toHaveLength(readOnly ? 25 : 88);
         for (const tool of tools) checkPatterns(tool.inputSchema, tool.name);
         for (const name of ["read_page", "query_database"]) {
           const schema = tools.find(t => t.name === name)!.inputSchema;

@@ -382,8 +382,8 @@ export async function buildApp(opts: {
     }
     if (action.endsWith(".create") && typeof payload === "string") {
       try {
-        const body = JSON.parse(payload) as { page?: { id?: string }; database?: { id?: string }; row?: { id?: string } };
-        pageId = body.page?.id ?? body.database?.id ?? body.row?.id ?? null;
+        const body = JSON.parse(payload) as { page?: { id?: string }; database?: { id?: string }; row?: { id?: string }; template?: { id?: string } };
+        pageId = body.page?.id ?? body.database?.id ?? body.row?.id ?? body.template?.id ?? null;
       } catch {
         // Not JSON: no page named.
       }

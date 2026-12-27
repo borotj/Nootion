@@ -105,7 +105,7 @@ const ALLOWED: [methods: string, path: RegExp][] = [
   ["PUT", /^\/api\/sync\/[^/]+\/attachments\/[^/]+$/],
   ["GET", /^\/api\/users$/],
   ["GET", /^\/api\/workspaces$/],
-  ["GET", /^\/api\/workspaces\/[^/]+\/pages$/],
+  ["GET", /^\/api\/workspaces\/[^/]+\/(pages|trash)$/],
   ["GET", /^\/api\/search$/],
   // Reading a file, or renaming it (an editor of its page); deleting goes through the route under its page.
   ["GET PATCH", /^\/api\/attachments\/[^/]+$/],
@@ -125,7 +125,7 @@ const ALLOWED: [methods: string, path: RegExp][] = [
   ["GET POST PATCH", /^\/api\/pages\/[^/]+\/map-blocks$/],
   ["GET POST PATCH", /^\/api\/pages\/[^/]+\/dashboard-layout$/],
   ["POST PATCH", /^\/api\/pages\/[^/]+\/linked-database-views\/tabs$/],
-  ["POST", /^\/api\/pages\/[^/]+\/(move|restore|apply-template)$/],
+  ["POST", /^\/api\/pages\/[^/]+\/(move|restore|apply-template|duplicate)$/],
   ["GET", /^\/api\/pages\/[^/]+\/(backlinks|history(\/[^/]+)?)$/],
   ["GET POST", /^\/api\/pages\/[^/]+\/comments$/],
   ["POST", /^\/api\/comments\/threads\/[^/]+\/(replies|resolve)$/],
@@ -168,6 +168,7 @@ export function tokenRefusal(scope: TokenScope, method: string, url: string): "n
 // What a change made with a token is, by method and route.
 const ACTIONS: Record<string, AgentAction> = {
   "POST /api/pages": "page.create",
+  "POST /api/pages/:id/duplicate": "page.create",
   "PATCH /api/pages/:id": "page.update",
   "DELETE /api/pages/:id": "page.trash",
   "POST /api/pages/:id/move": "page.move",
@@ -208,6 +209,9 @@ const ACTIONS: Record<string, AgentAction> = {
   "POST /api/databases/:id/image-imports": "file.upload",
   "PATCH /api/databases/:id/rows/:rowId": "row.update",
   "POST /api/databases/:id/rows/delete": "row.trash",
+  "POST /api/databases/:id/rows/:rowId/duplicate": "row.create",
+  "POST /api/databases/:id/rows/:rowId/move": "row.update",
+  "POST /api/databases/:id/templates": "row.create",
 };
 
 /** What a successful request made with a token changed, or null when it only read. */
