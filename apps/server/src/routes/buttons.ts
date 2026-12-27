@@ -5,6 +5,7 @@ import { z } from "zod";
 import { publicLinkProtectionInput, publicLinkUnlockInput, runButtonInput, t, type ButtonConfig } from "@nootion/shared";
 import { HttpError, notFound, parseBody, requireUser } from "../http.js";
 import { actingAs, findButtonBlock, requestRunner, resolveButton, runButton } from "../buttons.js";
+import { readFormUpload, removeFormFiles } from "../button-files.js";
 import { readsRows, resolveFields } from "../button-choices.js";
 import { publicForms, users } from "../db/schema.js";
 import { getChain, isTrashed, requirePageRole } from "../permissions.js";
@@ -28,8 +29,14 @@ export const buttonRoutes: FastifyPluginAsync = async (app) => {
 
   app.post("/run", { config: { rateLimit: { max: 60, timeWindow: "1 minute" } } }, async (req) => {
     const user = requireUser(req);
-    const input = parseBody(runButtonInput, req.body);
-    return runButton(app, requestRunner(req), resolveButton(app, user, input.source), input);
+    // A form with files is sent as multipart, the answers in one of its parts.
+    const upload = req.isMultipart() ? await readFormUpload(app, req) : null;
+    try {
+      const input = parseBody(runButtonInput, upload ? upload.input : req.body);
+      return await runButton(app, requestRunner(req), resolveButton(app, user, input.source), input, upload?.files);
+    } finally {
+      if (upload) await removeFormFiles(upload.files);
+    }
   });
 
   // The form of a button, with the choices its fields read from columns, as this person sees them.
@@ -76,6 +83,7 @@ export const buttonRoutes: FastifyPluginAsync = async (app) => {
     const config = findButtonBlock(app.collab, db, pageId, blockId);
     if (!config) throw notFound();
     if (!config.form) throw new HttpError(400, "no_form", t("button.publicNeedsForm"));
+    if (config.form.fields.some((f) => f.type === "file")) throw new HttpError(400, "public_files", t("button.publicNoFiles"));
     if (readsRows(db, user.id, config)) throw new HttpError(400, "public_rows", t("button.publicNoRows"));
     const protection = await protectionUpdate(input);
     const existing = findLink(pageId, blockId);
@@ -143,7 +151,7 @@ export const publicFormRoutes: FastifyPluginAsync = async (app) => {
     if (!config?.form || !author || author.disabled) throw notFound();
     if (approvalHash(config) !== link.configHash) throw new HttpError(410, "form_closed", t("dbForm.closed"));
     // A column changed into a relation after the approval must not list its rows to strangers.
-    if (readsRows(db, author.id, config)) throw new HttpError(410, "form_closed", t("dbForm.closed"));
+    if (config.form.fields.some((f) => f.type === "file") || readsRows(db, author.id, config)) throw new HttpError(410, "form_closed", t("dbForm.closed"));
     return { link, config, form: config.form, author };
   };
 

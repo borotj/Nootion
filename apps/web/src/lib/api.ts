@@ -68,14 +68,16 @@ async function request<T>(path: string, init: { method?: string; body?: unknown;
   const startedGeneration = getConnectivityGeneration();
   let res: Response;
   const headers: Record<string, string> = {};
-  if (init.body !== undefined) headers["content-type"] = "application/json";
+  // Files go as they are; the browser names their format.
+  const upload = init.body instanceof FormData;
+  if (init.body !== undefined && !upload) headers["content-type"] = "application/json";
   if (init.etag) headers["if-none-match"] = init.etag;
   try {
     res = await fetch(`/api${path}`, {
       method: init.method ?? "GET",
       credentials: "same-origin",
       headers,
-      body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+      body: upload ? (init.body as FormData) : init.body !== undefined ? JSON.stringify(init.body) : undefined,
     });
   } catch {
     setReachable(false);

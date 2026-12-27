@@ -39,7 +39,7 @@ export const buttonStepSchema = z.discriminatedUnion("type", [
 ]);
 export type ButtonStep = z.infer<typeof buttonStepSchema>;
 
-export const FORM_FIELD_TYPES = ["text", "long_text", "number", "date", "select", "checkbox", "person"] as const;
+export const FORM_FIELD_TYPES = ["text", "long_text", "number", "date", "select", "checkbox", "person", "file"] as const;
 export type FormFieldType = (typeof FORM_FIELD_TYPES)[number];
 
 /** A column a select field reads its choices from. */
@@ -49,6 +49,10 @@ export interface FormChoice {
   value: string;
   label: string;
 }
+
+/** The file fields whose answer a value takes: "{{form.<label>}}". */
+export const fileFieldsIn = <F extends { type: string; label: string }>(text: string, fields: F[]): F[] =>
+  fields.filter((f) => f.type === "file" && [...text.matchAll(/\{\{\s*form\.([^{}]+?)\s*\}\}/gi)].some((m) => m[1]!.toLowerCase() === f.label.toLowerCase()));
 
 export const formFieldSchema = z.object({
   id: z.string().min(1).max(64),

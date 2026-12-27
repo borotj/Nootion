@@ -96,6 +96,12 @@ write into a multi-select or relation column (an option name can't hold a comma)
 including choices added to the column later. A date field can start on **today**, the day of the device filling it in.
 The person can change either before sending.
 
+### Files
+
+A **File** field takes photos or documents from the device, up to 5 per field and 10 per send, each within the
+instance's upload limit. Put `{{form.<label>}}` in a files column of an **add row** step: the files are attached to the
+new row. A form with a file field has no public link.
+
 ### Several buttons on one line
 
 In a page, a button's **Placement** setting puts it on its own line (the default), beside the previous one, or makes it

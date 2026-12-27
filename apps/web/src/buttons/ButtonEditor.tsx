@@ -267,7 +267,7 @@ export function ButtonEditor({
                         <Trash2 size={14} />
                       </IconButton>
                     </div>
-                    <StepEditor step={s} onChange={(ns) => setStep(i, ns)} rowDb={rowDb.data ?? null} pageId={pageId} />
+                    <StepEditor step={s} onChange={(ns) => setStep(i, ns)} rowDb={rowDb.data ?? null} pageId={pageId} takesFiles={fields.some((f) => f.type === "file")} />
                   </li>
                 ))}
               </ol>
@@ -478,11 +478,14 @@ function useDatabases() {
 }
 
 function StepEditor({
+  takesFiles,
   step,
   onChange,
   rowDb,
   pageId,
 }: {
+  /** The form takes files, so an added row can receive them in its files columns. */
+  takesFiles: boolean;
   step: ButtonStep;
   onChange: (s: ButtonStep) => void;
   rowDb: DatabaseData | null;
@@ -526,7 +529,7 @@ function StepEditor({
               </Select>,
             )}
           </TemplateFree>
-          {target.data && <ColumnValues properties={target.data.properties} values={step.values} onChange={(values) => onChange({ ...step, values })} />}
+          {target.data && <ColumnValues properties={target.data.properties} files={takesFiles} values={step.values} onChange={(values) => onChange({ ...step, values })} />}
           {field(
             t("button.content"),
             <TemplateInput multiline label={t("button.content")} value={step.content ?? ""} onChange={(content) => onChange({ ...step, content })} />,
@@ -624,14 +627,16 @@ const VALUE_HINTS: Partial<Record<DatabaseProperty["type"], MessageKey>> = {
 /** A text per column: what the step writes there (empty leaves the cell as it is). */
 function ColumnValues({
   properties,
+  files = false,
   values,
   onChange,
 }: {
+  files?: boolean;
   properties: DatabaseProperty[];
   values: Record<string, string>;
   onChange: (v: Record<string, string>) => void;
 }) {
-  const editable = properties.filter((p) => !COMPUTED_TYPES.includes(p.type) && p.type !== "file");
+  const editable = properties.filter((p) => !COMPUTED_TYPES.includes(p.type) && (files || p.type !== "file"));
   return (
     <div className="space-y-1.5" data-column-values>
       {editable.map((p) => {

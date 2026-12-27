@@ -64,7 +64,7 @@ export function ButtonAction({
     setBusy(true);
     setError(null);
     try {
-      const res = await api<RunButtonResult>("/buttons/run", { method: "POST", body: { source, form: answers, now: localNow() } });
+      const res = await api<RunButtonResult>("/buttons/run", { method: "POST", body: runBody(source!, answers) });
       if (closeForm.current) closeForm.current();
       else setForm(false);
       setDone(true);
@@ -188,6 +188,17 @@ const inputClass =
 
 const choicesShown = (field: ResolvedFormField) => field.choices ?? (field.options ?? []).map((o) => ({ value: o, label: o }));
 
+/** The request of a run: JSON, or multipart when files were picked, each under its field's id. */
+function runBody(source: RunButtonInput["source"], answers: Record<string, unknown>) {
+  const files = Object.entries(answers).filter((e): e is [string, File[]] => Array.isArray(e[1]) && e[1][0] instanceof File);
+  const input = { source, form: Object.fromEntries(Object.entries(answers).filter(([id]) => !files.some(([f]) => f === id))), now: localNow() };
+  if (!files.length) return input;
+  const data = new FormData();
+  data.append("input", JSON.stringify(input));
+  for (const [id, list] of files) for (const file of list) data.append(id, file, file.name);
+  return data;
+}
+
 function startingValue(field: ResolvedFormField): unknown {
   if (field.default === "all" && field.multiple) return choicesShown(field).map((c) => c.value);
   if (field.default === "today" && field.type === "date") {
@@ -219,6 +230,13 @@ function FormFieldInput({ field, value, onChange }: { field: ResolvedFormField; 
         <label className="block">
           {label}
           <textarea className={inputClass} rows={4} value={text} required={field.required} onChange={(e) => onChange(e.target.value)} />
+        </label>
+      );
+    case "file":
+      return (
+        <label className="block">
+          {label}
+          <input type="file" multiple className="w-full text-sm" required={field.required} onChange={(e) => onChange(e.target.files?.length ? [...e.target.files] : undefined)} />
         </label>
       );
     case "select":
