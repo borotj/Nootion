@@ -16,6 +16,7 @@ import { viewSettings, viewSettingsError } from "./view-settings.js";
 import { linkedCreate, linkedAdd, linkedUpdate } from "./linked-view-contract.js";
 import { chartDisplayConfig, widgetCreate, widgetUpdate } from "./dashboard-widget-contract.js";
 import { blockDelete } from "./block-delete-contract.js";
+import { blockInsert, blockMove, blockUpdate } from "./block-edit-contract.js";
 
 import { columnGroupCreate, columnGroupResize } from "./dashboard-layout-contract.js";
 import { bulkId, bulkIcon, bulkValues, operationId as bulkOperationId, bulkCreateItem, bulkUpdateItem, conflictPolicy, bytes, itemLimitError, issuanceTargets, normalizeOperationId, identityStop, nonRetryableTail, BULK_BUDGET_MS, MAX_BULK_BYTES, MAX_BULK_ROWS, type BulkResult } from "./bulk-row-contract.js";
@@ -28,7 +29,7 @@ const INSTRUCTIONS = `Nootion is a self-hosted notes and databases app, like Not
 A page can be a plain page, a database (a table whose rows are pages with cell values) or a database row.
 Find things with search or list_pages, read pages as Markdown with read_page, and query databases with query_database.
 Columns and select options are named by their names. Changes show at once to people who have the page open, and each version you write is kept in the page's history, marked with your name.
-Prefer append_to_page to add to a page and replace_page_section to change one part; replace_page_content rewrites all of it.`;
+To edit one place, list_page_blocks then insert_page_blocks, update_page_block or move_page_block. Prefer append_to_page to add to a page and replace_page_section to change one part; replace_page_content rewrites all of it.`;
 
 /** An error to show the agent: what the API answered. */
 class ApiError extends Error {
@@ -756,6 +757,12 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     async ({ databaseId, expiresInSeconds }) => json(await call("POST", `/databases/${encodeURIComponent(databaseId)}/export-urls`, expiresInSeconds ? { expiresInSeconds } : {})),
   );
 
+  tool(
+    "list_page_blocks",
+    { title: "List a page's blocks", description: "Every block of a page with its address (path), type, color and the start of its Markdown, including blocks in columns, quotes, callouts and toggles, plus the page revision. Use it before insert_page_blocks, update_page_block or move_page_block.", inputSchema: { pageId: id("page") }, annotations: read },
+    async ({ pageId }) => json(await call("GET", "/pages/" + encodeURIComponent(pageId) + "/blocks")),
+  );
+
   if (scope.readOnly) return server;
 
   tool(
@@ -883,10 +890,28 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
   );
 
   tool(
+    "insert_page_blocks",
+    { title: "Insert blocks in a page", description: "Inserts Markdown, or one block Markdown cannot write, before or after a block or at the end of a container. Nothing else changes. Prefer this to rewriting the page.", inputSchema: { pageId: id("page"), ...blockInsert.shape }, annotations: write },
+    async ({ pageId, ...body }) => json(await call("POST", "/pages/" + encodeURIComponent(pageId) + "/blocks/insert", body)),
+  );
+
+  tool(
+    "update_page_block",
+    { title: "Rewrite one block", description: "Rewrites one block from Markdown (to add a link at the end of a line, send the whole line with it), or sets its color. A block of the same type keeps its color and page links. Charts, widgets, buttons, views and maps have their own tools and are refused unless confirmLoss.", inputSchema: { pageId: id("page"), ...blockUpdate.shape }, annotations: { ...write, destructiveHint: true } },
+    async ({ pageId, ...body }) => json(await call("POST", "/pages/" + encodeURIComponent(pageId) + "/blocks/update", body)),
+  );
+
+  tool(
+    "move_page_block",
+    { title: "Move or duplicate blocks", description: "Moves adjacent blocks unchanged (settings, files and ids included) to another place of the page or, for blocks not tied to their page, to another page; copy duplicates them instead. Prefer this to rewriting the page.", inputSchema: { pageId: id("page"), ...blockMove.shape }, annotations: { ...write, destructiveHint: true } },
+    async ({ pageId, ...body }) => json(await call("POST", "/pages/" + encodeURIComponent(pageId) + "/blocks/move", body)),
+  );
+
+  tool(
     "delete_page_block",
     {
       title: "Delete one block of a page",
-      description: "Removes exactly one block of the page root or of a native column: a dashboard widget or linked database block (by blockId or linkId), or any other block such as text, a list or an image (by path from list_dashboard_layout). Needs a fresh expectedRevision and confirm: true; refused when the address is missing or ambiguous, the revision is stale or the page is locked. A column group is deleted only when its columns hold nothing but empty paragraphs, a single column or a database page is never deleted here, and a column or page left empty keeps one empty paragraph. The previous content is kept as a page version: undo with restore_page_version.",
+      description: "Removes exactly one block of the page root or of a native column: a dashboard widget or linked database block (by blockId or linkId), or any other block such as text, a list or an image (by path from list_dashboard_layout). Needs a fresh expectedRevision and confirm: true; refused when the address is missing or ambiguous, the revision is stale or the page is locked. A column group is deleted only when its columns hold nothing but empty paragraphs, only an empty column of a group of three can be deleted, a database page is never deleted here, and a column or page left empty keeps one empty paragraph. The previous content is kept as a page version: undo with restore_page_version.",
       inputSchema: { pageId: id("page"), ...blockDelete.shape },
       annotations: { ...write, destructiveHint: true },
     },
