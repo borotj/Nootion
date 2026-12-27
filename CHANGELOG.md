@@ -20,6 +20,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- Turning "Near me" off in a Map block shows every place again and no longer leaves the button looking pressed on a phone. A plugin's browser code is fetched anew when it changes, even if its version does not.
 - In a Map block, pressing "Near me" again turns it off, and on a phone or tablet pressing a button, a chip or a place of the block no longer opens the keyboard.
 - A public link of a button's form takes no answers once the button's form or steps change, until an editor approves the current version in the button's settings. Links made before this change need that approval once.
 - On a phone or tablet, pressing a button, a link or a checkbox in any block of a page or of a row's body (view bar buttons such as Properties, Format or Templates, button blocks, widgets, synced blocks…) no longer opens the keyboard: one guard on the editor replaces the one on database and calendar blocks. The menus for picking from a list (add filter, select options, view menu, property menu, relation picker, linked view picker, row menu) no longer focus their text field when they open on a touch screen; tapping the field does.

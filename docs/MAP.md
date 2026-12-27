@@ -32,7 +32,7 @@ The block then shows:
 - **the search**: type a place of the list, an address, a town or a monument. Places of the list come first; a found
   address moves the map there and offers to add it to the list. Coordinates and Google Maps or OpenStreetMap links can
   be pasted too;
-- **Near me**: the map goes to where you are (the browser asks first; Nootion must be opened over **https**); press it again to stop;
+- **Near me**: the map goes to where you are (the browser asks first; Nootion must be opened over **https**); press it again to stop and see every place;
 - **Add a place**: click on the map where the place is (or right-click, or press long on a phone, without the
   button). Nootion looks up what is there to name it; change the name if needed, pick the status, then
   **Add to the list**. The pin can be dragged to adjust it first;

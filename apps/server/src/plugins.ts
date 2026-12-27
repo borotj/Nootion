@@ -2,7 +2,7 @@ import { decryptSecret, encryptSecret, secretKey } from "./secrets.js";
 import { isPrivateAddress, outboundRequest } from "./net.js";
 import fs from "node:fs";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { FastifyBaseLogger, FastifyReply, FastifyRequest } from "fastify";
@@ -746,12 +746,17 @@ export class PluginManager {
         name: localized(p.manifest.name),
         version: p.manifest.version,
         enabled,
-        clientUrl: enabled && p.manifest.client ? `/api/plugins/${p.manifest.id}/client.js?v=${encodeURIComponent(p.manifest.version)}` : null,
+        clientUrl: enabled && p.manifest.client ? `/api/plugins/${p.manifest.id}/client.js?v=${encodeURIComponent(p.manifest.version)}-${this.fingerprint(p)}` : null,
         blocks: p.manifest.blocks.map(localizeBlock),
         propertyTypes: p.manifest.propertyTypes.map(localizePropertyType),
         formulaFunctions: p.runtime?.formulas.map((f) => f.info) ?? [],
       };
     });
+  }
+
+  /** Changes with the code itself: a bundled plugin's code can change in an update without its version doing so. */
+  private fingerprint(p: Installed): string {
+    return createHash("sha256").update(fs.readFileSync(this.resolveFile(p.dir, p.manifest.client!))).digest("hex").slice(0, 12);
   }
 
   /** What the server code of an enabled plugin exports. */
