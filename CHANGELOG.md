@@ -19,6 +19,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- In a Map block, pressing "Near me" again turns it off, and on a phone or tablet pressing a button, a chip or a place of the block no longer opens the keyboard.
 - A public link of a button's form takes no answers once the button's form or steps change, until an editor approves the current version in the button's settings. Links made before this change need that approval once.
 - On a phone or tablet, pressing a button, a link or a checkbox in any block of a page or of a row's body (view bar buttons such as Properties, Format or Templates, button blocks, widgets, synced blocks…) no longer opens the keyboard: one guard on the editor replaces the one on database and calendar blocks. The menus for picking from a list (add filter, select options, view menu, property menu, relation picker, linked view picker, row menu) no longer focus their text field when they open on a touch screen; tapping the field does.
 - On a phone or tablet, pressing a button ("Show more", "Show all"), a link or a checkbox inside a database or calendar block of a page no longer opens the keyboard: the focus is no longer handed to the page's editor around the block.

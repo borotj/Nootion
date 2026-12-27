@@ -887,6 +887,42 @@ try {
   console.log("Chromium distinguished empty discovery from a failed partial import and reopened the stored failed report.");
   assert.ok(!layoutExceptions.some(message => /Cannot read properties of undefined \(reading 'other'\)/.test(message)));
 
+  // A Map block on a touch screen: its presses leave the editor unfocused (no keyboard), and "Near me" toggles.
+  async function send(method: "POST" | "PATCH", url: string, payload: Record<string, unknown>) {
+    const response = await app.inject({ method, url, headers: { cookie }, payload });
+    assert.equal(response.statusCode, 200, response.body);
+    return response.json();
+  }
+  await send("PATCH", "/api/admin/plugins/map", { enabled: true });
+  const mapPage = (await send("POST", "/api/pages", { workspaceId, parentId: null, title: "Map touch" })).page.id;
+  const mapDatabase = (await send("POST", "/api/plugins/map/databases", { pageId: mapPage })).databaseId;
+  await send("POST", "/api/plugins/map/places", { db: mapDatabase, title: "Example place", lat: 48.85, lng: 2.35 });
+  await send("POST", "/api/pages/" + mapPage + "/map-blocks", { databaseId: mapDatabase, blockId: randomUUID() });
+  await cdp("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  await cdp("Emulation.setTouchEmulationEnabled", { enabled: true });
+  await cdp("Browser.grantPermissions", { origin: base, permissions: ["geolocation"] });
+  await cdp("Emulation.setGeolocationOverride", { latitude: 45, longitude: 5, accuracy: 10 });
+  await navigate(base + "/page/" + mapPage);
+  await visible("!!document.querySelector('[data-map] .mp-item')");
+  async function tapInMap(selector: string) {
+    const point = await cdp("Runtime.evaluate", { expression: "(() => { document.activeElement?.blur(); const el = document.querySelector(" + JSON.stringify(selector) + "); el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()", returnByValue: true });
+    await cdp("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point.result.value] });
+    await cdp("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await sleep(300);
+    await visible("document.activeElement === document.body");
+  }
+  const nearMe = "[data-map] .mp-bar .mp-btn[aria-pressed]";
+  await tapInMap(nearMe);
+  await visible("!!document.querySelector('.mp-me') && document.querySelector(" + JSON.stringify(nearMe) + ").getAttribute('aria-pressed') === 'true'");
+  await tapInMap(nearMe);
+  await visible("!document.querySelector('.mp-me') && document.querySelector(" + JSON.stringify(nearMe) + ").getAttribute('aria-pressed') === 'false'");
+  await tapInMap("[data-map] .mp-chip");
+  await tapInMap("[data-map] .mp-bar .mp-icon"); // every place in view again, so that the list has one
+  await tapInMap("[data-map] .mp-item");
+  await cdp("Emulation.setTouchEmulationEnabled", { enabled: false });
+  await cdp("Emulation.clearDeviceMetricsOverride");
+  console.log("Chromium touch verified the Map block: presses keep the editor unfocused and Near me toggles.");
+
 } finally {
   socket?.close();
   if (browser && browser.exitCode === null && browser.signalCode === null) {
