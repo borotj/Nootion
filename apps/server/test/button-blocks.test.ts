@@ -117,6 +117,17 @@ describe("form buttons for agents", () => {
     expect((await list()).blocks[0].label).toBe("Send");
   });
 
+  it("puts a button before the empty line at the end of the page, next to the one before it", async () => {
+    const content = async () => (await owner.get(`/api/pages/${page}/content`)).json().content.content as { type: string; attrs?: object }[];
+    const types = async () => (await content()).map((n) => n.type);
+    await create();
+    expect(await types()).toEqual(["buttonBlock"]);
+    // The editor keeps an empty line after a last block that is not text.
+    await owner.put(`/api/pages/${page}/content`, { content: { type: "doc", content: [...(await content()), { type: "paragraph" }] } });
+    await create();
+    expect(await types()).toEqual(["buttonBlock", "buttonBlock", "paragraph"]);
+  });
+
   it("keeps how a button sits on its line", async () => {
     const { blockId } = (await create([addRow()], { layout: "tile" })).json();
     expect((await list()).blocks[0].layout).toBe("tile");
