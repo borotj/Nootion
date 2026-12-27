@@ -301,7 +301,7 @@ export async function insertPageBlock(collab: Collab, db: Db, pageId: string, no
     const doc = yDocToProsemirrorJSON(d);
     const physical = (target: InsertionTarget) => {
       const parent = target.parentPath.length ? physicalElement(fragment, target.parentPath) : fragment;
-      if (!parent || (parent instanceof Y.XmlElement && parent.nodeName !== "column" && !(element.nodeName === "column" && parent.nodeName === "columns" && !target.node)) ||
+      if (!parent || (parent instanceof Y.XmlElement && parent.nodeName !== "column") ||
           parent.toArray().some(item => !(item instanceof Y.XmlElement)) ||
           !Number.isSafeInteger(target.index) || target.index < 0 || target.index > parent.length) {
         throw new HttpError(409, "conflict", "Invalid physical placement; list again.");
