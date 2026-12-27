@@ -760,7 +760,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     "create_form_button",
     {
       title: "Add a form button to a page",
-      description: "Appends a button that opens a form and adds rows from the answers, for a signed-in person to fill in, on a phone for instance. Step values are by property id (get_database_schema) and may hold {{form.<field label>}}, {{today}}, {{now}}, {{user}} and {{me}}. Only add_row steps, into databases this connection reaches; no formulas or calculations. It makes no public link.",
+      description: "Appends a button that opens a form and adds rows from the answers, for a signed-in person to fill in, on a phone for instance. Step values are by property id (get_database_schema) and may hold {{form.<field label>}}, {{today}}, {{now}}, {{user}} and {{me}}. A select field takes typed options, or source {databaseId, propertyId} to offer the current options of a select, multi-select or status column, or the rows a relation column points to (the answer is then the row id: map it to a relation column). Only add_row steps, into databases this connection reaches; no formulas or calculations. It makes no public link.",
       inputSchema: { pageId: id("host page"), ...buttonBlockCreate.shape },
       annotations: write,
     },

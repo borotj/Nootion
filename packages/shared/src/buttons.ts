@@ -42,6 +42,14 @@ export type ButtonStep = z.infer<typeof buttonStepSchema>;
 export const FORM_FIELD_TYPES = ["text", "long_text", "number", "date", "select", "checkbox", "person"] as const;
 export type FormFieldType = (typeof FORM_FIELD_TYPES)[number];
 
+/** A column a select field reads its choices from. */
+export const formChoiceSourceSchema = z.object({ databaseId: z.string().min(1).max(64), propertyId: z.string().min(1).max(64) });
+export type FormChoiceSource = z.infer<typeof formChoiceSourceSchema>;
+export interface FormChoice {
+  value: string;
+  label: string;
+}
+
 export const formFieldSchema = z.object({
   id: z.string().min(1).max(64),
   label: z.string().trim().min(1).max(100),
@@ -49,8 +57,12 @@ export const formFieldSchema = z.object({
   required: z.boolean().default(false),
   /** select: the choices. */
   options: z.array(z.string().trim().min(1).max(100)).max(100).optional(),
+  /** select: read the choices from this column instead, when the form opens. */
+  source: formChoiceSourceSchema.optional(),
 });
 export type FormField = z.infer<typeof formFieldSchema>;
+/** A field as a form shows it, its choices read. */
+export type ResolvedFormField = FormField & { choices?: FormChoice[] };
 
 export const BUTTON_COLORS = ["default", "blue", "green", "orange", "red", "purple"] as const;
 export type ButtonColor = (typeof BUTTON_COLORS)[number];

@@ -82,6 +82,13 @@ button is clicked; its answers then fill the steps' `{{form.<field>}}`.
 Agents connected through [MCP](MCP.md#form-buttons) can add and change form buttons that add rows. A button written with an
 API token never reaches further than the token.
 
+### Choices from a column
+
+A select field takes choices typed in the button, or reads them from a column: the options of a select, multi-select or
+status column, or the rows a relation column points to (up to 500). They are read when the form opens and checked again
+when it is sent, with the rights of the person filling it in. With a relation, `{{form.<label>}}` holds the chosen row's
+id, to write into a relation column. A public link can show options, never the rows of a database.
+
 ### Public link
 
 In a page's button with a form, **Create a public link** gives an address (`/f/…`) anyone can open, without an account,
