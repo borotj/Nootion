@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { fileFieldsIn, buttonBlockCreate, buttonBlockUpdate, buttonConfigSchema, type ButtonConfig } from "@nootion/shared";
 import { choicesOf } from "../button-choices.js";
 import { assertTokenButton } from "../button-guard.js";
-import { insertPageBlock, readContent, updatePageBlockAttributes, type ProseMirrorNode } from "../collab.js";
+import { appendContent, readContent, updatePageBlockAttributes, type ProseMirrorNode } from "../collab.js";
 import { pages } from "../db/schema.js";
 import { contentRevision, conflict, invalid, pageBlocks } from "../dashboard-blocks.js";
 import { listProperties } from "../databases.js";
@@ -84,7 +84,7 @@ export const buttonBlockRoutes: FastifyPluginAsync = async (app) => {
     check(user.id, config);
     const blockId = randomUUID();
     recordSnapshot(db, page.id, { content: readContent(app.collab, db, page.id), force: true });
-    await insertPageBlock(app.collab, db, page.id, { type: "buttonBlock", attrs: { id: blockId, config } }, (doc) => doc.content?.length ?? 0);
+    await appendContent(app.collab, db, page.id, [{ type: "buttonBlock", attrs: { id: blockId, config } }], { beforeBlankLine: true });
     record(user.id, page.id);
     return { blockId };
   });
