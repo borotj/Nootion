@@ -378,7 +378,8 @@ function FieldEditor({ field, onChange, onRemove }: { field: FormField; onChange
         <IconButton label={t("button.removeField")} onClick={onRemove}>
           <Trash2 size={14} />
         </IconButton>
-        {field.type === "select" && (
+        {field.type === "select" && <ChoiceSource field={field} onChange={onChange} />}
+        {field.type === "select" && !field.source && (
           <input
             className={`${inputClass} basis-full`}
             defaultValue={(field.options ?? []).join(", ")}
@@ -397,6 +398,51 @@ function FieldEditor({ field, onChange, onRemove }: { field: FormField; onChange
         )}
       </div>
     </TemplateFree>
+  );
+}
+
+/** Where a select field's choices come from: typed in the button, or a column of a database. */
+function ChoiceSource({ field, onChange }: { field: FormField; onChange: (f: FormField) => void }) {
+  const databases = useDatabases();
+  const [databaseId, setDatabaseId] = useState(field.source?.databaseId ?? "");
+  const database = useQuery({
+    queryKey: ["database", databaseId],
+    queryFn: async () => (await api<{ database: DatabaseData }>(`/databases/${databaseId}`)).database,
+    enabled: !!databaseId,
+  });
+  const columns = (database.data?.properties ?? []).filter((p) => ["select", "multi_select", "status", "relation"].includes(p.type));
+  return (
+    <div className="flex basis-full flex-wrap gap-2" data-choice-source>
+      <Select
+        value={databaseId}
+        aria-label={t("button.choicesDatabase")}
+        onChange={(e) => {
+          setDatabaseId(e.target.value);
+          onChange({ ...field, source: undefined });
+        }}
+      >
+        <option value="">{`${t("button.choices")}: ${t("button.choicesTyped")}`}</option>
+        {(databases.data ?? []).map((d) => (
+          <option key={d.id} value={d.id}>
+            {d.title || t("common.untitled")}
+          </option>
+        ))}
+      </Select>
+      {databaseId && (
+        <Select
+          value={field.source?.propertyId ?? ""}
+          aria-label={t("button.choicesColumn")}
+          onChange={(e) => onChange({ ...field, source: e.target.value ? { databaseId, propertyId: e.target.value } : undefined })}
+        >
+          <option value="">{t("button.choicesColumn")}</option>
+          {columns.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </Select>
+      )}
+    </div>
   );
 }
 

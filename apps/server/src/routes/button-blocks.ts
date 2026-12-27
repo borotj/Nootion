@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { FastifyPluginAsync } from "fastify";
 import { eq } from "drizzle-orm";
 import { buttonBlockCreate, buttonBlockUpdate, buttonConfigSchema, type ButtonConfig } from "@nootion/shared";
+import { choicesOf } from "../button-choices.js";
 import { assertTokenButton } from "../button-guard.js";
 import { insertPageBlock, readContent, updatePageBlockAttributes, type ProseMirrorNode } from "../collab.js";
 import { pages } from "../db/schema.js";
@@ -39,6 +40,11 @@ export const buttonBlockRoutes: FastifyPluginAsync = async (app) => {
       if (unknown) throw invalid(`Unknown property: ${unknown}.`);
     }
     assertTokenButton(db, userId, config);
+    for (const field of config.form?.fields ?? []) {
+      if (!field.source) continue;
+      if (field.type !== "select") throw invalid("Only a select field has a source.");
+      choicesOf(db, userId, field.source);
+    }
   };
 
   const record = (userId: string, pageId: string) => {

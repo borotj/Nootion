@@ -15,12 +15,13 @@ import {
   type ButtonConfig,
   type ButtonStep,
   type DatabaseProperty,
-  type FormField,
+  type ResolvedFormField,
   type FormulaResult,
   type RunButtonInput,
   type RunButtonResult,
 } from "@nootion/shared";
 import type { Db } from "./db/index.js";
+import { resolveFields } from "./button-choices.js";
 import { databaseViews, pages, users } from "./db/schema.js";
 import { readContent, type Collab, type ProseMirrorNode } from "./collab.js";
 import { canReadAs, evaluateExpression, listProperties, getRowPage, toRow } from "./databases.js";
@@ -73,7 +74,7 @@ export function resolveButton(app: FastifyInstance, user: UserRow, source: RunBu
 }
 
 /** A form answer as text, checked against its field. */
-function answerText(field: FormField, value: unknown): string {
+function answerText(field: ResolvedFormField, value: unknown): string {
   if (value === null || value === undefined || value === "" || (Array.isArray(value) && !value.length)) {
     if (field.required) throw new HttpError(400, "form_required", t("button.fieldRequired", { name: field.label }));
     return field.type === "checkbox" ? "false" : "";
@@ -87,7 +88,7 @@ function answerText(field: FormField, value: unknown): string {
       return String(n);
     }
     case "select":
-      if (!field.options?.includes(String(value))) throw new HttpError(400, "form_invalid", t("button.fieldInvalid", { name: field.label }));
+      if (!(field.choices ? field.choices.some((c) => c.value === value) : field.options?.includes(String(value)))) throw new HttpError(400, "form_invalid", t("button.fieldInvalid", { name: field.label }));
       return String(value);
     case "date":
       if (!/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/.test(String(value))) throw new HttpError(400, "form_invalid", t("button.fieldInvalid", { name: field.label }));
@@ -191,7 +192,8 @@ export async function runButton(app: FastifyInstance, runner: Runner, ctx: Butto
   const page = getPageMeta(db, ctx.pageId);
   if (page) Object.assign(vars, { "page.id": page.id, "page.title": page.title, "page.url": `${base}/page/${page.id}` });
   const form: Record<string, string> = {};
-  for (const field of config.form?.fields ?? []) {
+  // Choices read from a column are read again now: a source that is gone stops the button before it writes.
+  for (const field of resolveFields(db, user.id, config)) {
     form[field.label] = answerText(field, input.form[field.id]);
     vars[`form.${field.label}`] = form[field.label]!;
   }

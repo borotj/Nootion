@@ -1,9 +1,9 @@
 import { useRef, useState, type FormEvent, type MutableRefObject } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Loader2 } from "lucide-react";
-import { t, type ButtonColor, type ButtonConfig, type FormField, type RunButtonInput, type RunButtonResult } from "@nootion/shared";
+import { t, type ButtonColor, type ButtonConfig, type ResolvedFormField, type RunButtonInput, type RunButtonResult } from "@nootion/shared";
 import { api } from "../lib/api";
 import { useUserDirectory } from "../lib/queries";
 import { Button, CancelButton, ErrorText, Modal, Select } from "../components/ui";
@@ -50,6 +50,15 @@ export function ButtonAction({
   const [done, setDone] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const runnable = !!source && config.steps.length > 0;
+  // Choices read from columns are fetched each time the form opens.
+  const sourced = !!config.form?.fields.some((f) => f.source);
+  const choices = useQuery({
+    queryKey: ["button-choices", source],
+    queryFn: async () => (await api<{ fields: ResolvedFormField[] }>("/buttons/choices", { method: "POST", body: { source } })).fields,
+    enabled: form && sourced && !!source,
+    staleTime: 0,
+    gcTime: 0,
+  });
 
   async function run(answers: Record<string, unknown>) {
     setBusy(true);
@@ -105,9 +114,9 @@ export function ButtonAction({
         createPortal(
           <ButtonForm
             title={config.form.title || config.label || label}
-            fields={config.form.fields}
+            fields={(sourced && choices.data) || config.form.fields}
             busy={busy}
-            error={error}
+            error={error ?? choices.error}
             onSubmit={(answers) => run(answers).catch(() => undefined)}
             closeRef={closeForm}
             onClose={() => {
@@ -134,7 +143,7 @@ export function ButtonForm({
   submitLabel = t("button.submit"),
 }: {
   title: string;
-  fields: FormField[];
+  fields: ResolvedFormField[];
   busy: boolean;
   error: unknown;
   onSubmit: (answers: Record<string, unknown>) => void;
@@ -175,7 +184,7 @@ export function ButtonForm({
 const inputClass =
   "w-full rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 dark:border-neutral-700 dark:bg-neutral-900";
 
-function FormFieldInput({ field, value, onChange }: { field: FormField; value: unknown; onChange: (v: unknown) => void }) {
+function FormFieldInput({ field, value, onChange }: { field: ResolvedFormField; value: unknown; onChange: (v: unknown) => void }) {
   const users = useUserDirectory();
   const label = (
     <span className="mb-1 block text-sm font-medium text-neutral-700 dark:text-neutral-300">
@@ -205,9 +214,9 @@ function FormFieldInput({ field, value, onChange }: { field: FormField; value: u
           {label}
           <Select className="w-full py-2" value={text} required={field.required} onChange={(e) => onChange(e.target.value)}>
             <option value="">-</option>
-            {(field.options ?? []).map((o) => (
-              <option key={o} value={o}>
-                {o}
+            {(field.choices ?? (field.options ?? []).map((o) => ({ value: o, label: o }))).map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
               </option>
             ))}
           </Select>
