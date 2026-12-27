@@ -7,7 +7,7 @@ import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/
 import { contentRevision, pageBlocks } from "./dashboard-blocks.js";
 import { mapBlockCreate, mapBlockUpdate } from "./map-block-contract.js";
 import { MAP_NODE } from "./map-blocks.js";
-import { allViewFilters, describeFormatRules, COVER_GRADIENTS, CALC_FUNCTIONS, hostRelationProperty, visualNumericProperty, visualGroupProperty, OPTION_COLORS, SEARCH_KINDS, VIEW_TYPES, ROW_LIMIT_VIEWS, isRelationIdentityOperator, isRelationIdentityValue, propertyConfigSchema, propertiesDisplaySchema, propertyVisibilitySchema, type DatabaseRow, type DatabaseViewInfo, uniqueIdText, type PropertyConfig, type PropertyType, type CellValue, type DatabaseProperty, type RelatedRow, type UniqueConstraint, type WorkspaceSummary, automationTriggerSchema, buttonStepSchema, type Automation } from "@nootion/shared";
+import { allViewFilters, describeFormatRules, COVER_GRADIENTS, CALC_FUNCTIONS, hostRelationProperty, visualNumericProperty, visualGroupProperty, OPTION_COLORS, SEARCH_KINDS, VIEW_TYPES, ROW_LIMIT_VIEWS, isRelationIdentityOperator, isRelationIdentityValue, propertyConfigSchema, propertiesDisplaySchema, propertyVisibilitySchema, type DatabaseRow, type DatabaseViewInfo, uniqueIdText, type PropertyConfig, type PropertyType, type CellValue, type DatabaseProperty, type RelatedRow, type UniqueConstraint, type WorkspaceSummary, automationTriggerSchema, buttonStepSchema, buttonBlockCreate, buttonBlockUpdate, type Automation } from "@nootion/shared";
 import { findTokenUser, type TokenScope } from "./api-tokens.js";
 import { englishErrorsHeader } from "./i18n.js";
 import type { FilePropertyReadback } from "./databases.js";
@@ -623,6 +623,17 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
   );
 
   tool(
+    "list_form_buttons",
+    {
+      title: "List the buttons of a page",
+      description: "Lists the button blocks of a page with their label, color, form and steps, and the page revision. A step other than add_row only shows its type.",
+      inputSchema: { pageId: id("host page") },
+      annotations: read,
+    },
+    async ({ pageId }) => json(await call("GET", "/pages/" + encodeURIComponent(pageId) + "/button-blocks")),
+  );
+
+  tool(
     "list_dashboard_widgets",
     {
       title: "List database-backed dashboard widgets",
@@ -744,6 +755,28 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
   );
 
   if (scope.readOnly) return server;
+
+  tool(
+    "create_form_button",
+    {
+      title: "Add a form button to a page",
+      description: "Appends a button that opens a form and adds rows from the answers, for a signed-in person to fill in, on a phone for instance. Step values are by property id (get_database_schema) and may hold {{form.<field label>}}, {{today}}, {{now}}, {{user}} and {{me}}. Only add_row steps, into databases this connection reaches; no formulas or calculations. It makes no public link.",
+      inputSchema: { pageId: id("host page"), ...buttonBlockCreate.shape },
+      annotations: write,
+    },
+    async ({ pageId, ...body }) => json(await call("POST", "/pages/" + encodeURIComponent(pageId) + "/button-blocks", body)),
+  );
+
+  tool(
+    "update_form_button",
+    {
+      title: "Change a form button",
+      description: "Changes one button of list_form_buttons at its page revision; what is left out is kept, and form and steps are replaced whole. A button with steps other than add_row is refused. A public link of the button stops taking answers until a person approves the new version.",
+      inputSchema: { pageId: id("host page"), ...buttonBlockUpdate.shape },
+      annotations: write,
+    },
+    async ({ pageId, ...body }) => json(await call("PATCH", "/pages/" + encodeURIComponent(pageId) + "/button-blocks", body)),
+  );
 
   tool(
     "open_daily_note",
