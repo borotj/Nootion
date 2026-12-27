@@ -67,10 +67,11 @@ import {
 } from "../collab.js";
 import { toMarkdown } from "../markdown.js";
 import { fromAutomation, rowSnapshot } from "../automations.js";
-import { checkContent, parseMarkdown } from "../markdown-in.js";
+import { checkContent, markdownOptions, parseMarkdown } from "../markdown-in.js";
 import { assertUnlocked, lockedError } from "../locks.js";
 import { appendDocToPage } from "../attachments.js";
-import { keepMapBlocks } from "../map-blocks.js";
+import { keepMapBlocks, MAP_NODE } from "../map-blocks.js";
+import { blocksMarkdown, keepBlocks } from "../markdown-keep.js";
 import { canReadSynced, inlineSyncedBlocks } from "../synced-blocks.js";
 import { audit, personTarget } from "../audit.js";
 
@@ -80,6 +81,8 @@ const contentBody = z
     content: z.unknown().optional(),
     // Replacing (PUT): refuse when the page has a map block.
     keepMapBlocks: z.boolean().optional(),
+    // Replacing from MCP Markdown: accept losing what Markdown cannot write back.
+    confirmLoss: z.boolean().optional(),
     // Adding (POST): before the empty line at the end of the page, as blocks moved there from the editor.
     beforeBlankLine: z.boolean().optional(),
   })
@@ -103,7 +106,7 @@ export const pageRoutes: FastifyPluginAsync = async (app) => {
       requireWorkspaceRole(db, user.id, input.workspaceId, CAN_CREATE_ROOT_PAGES);
     }
     // Content given at once (API): Markdown or editor JSON, checked before the page is made.
-    const body = contentInput(req.body, user.id, true);
+    const body = contentInput(req.body, user.id, req.headers, true);
     if (body) assertTokenButtons(db, user.id, body);
     const page = db
       .insert(pages)
@@ -127,9 +130,9 @@ export const pageRoutes: FastifyPluginAsync = async (app) => {
   });
 
   /** Content sent through the API: `markdown`, or `content` as the editor's JSON. Null when neither is given. */
-  const contentInput = (raw: unknown, userId: string, optional = false): ProseMirrorNode | null => {
+  const contentInput = (raw: unknown, userId: string, headers: Record<string, unknown>, optional = false): ProseMirrorNode | null => {
     const input = parseBody(contentBody, raw ?? {});
-    if (input.markdown !== undefined) return parseMarkdown(input.markdown);
+    if (input.markdown !== undefined) return parseMarkdown(input.markdown, markdownOptions(headers));
     if (input.content !== undefined) {
       try {
         return checkContent(input.content, userId);
@@ -162,10 +165,20 @@ export const pageRoutes: FastifyPluginAsync = async (app) => {
     const { page } = requirePageRole(db, user.id, req.params.id, "editor");
     if (page.kind === "database") throw new HttpError(400, "not_a_page", t("error.notAPage"));
     assertUnlocked(page);
-    const doc = contentInput(req.body, user.id)!;
+    const doc = contentInput(req.body, user.id, req.headers)!;
     const current = readContent(app.collab, db, page.id);
+    const { keepMapBlocks: keepMaps, confirmLoss, markdown } = parseBody(contentBody, req.body ?? {});
+    const options = markdownOptions(req.headers);
+    if (keepMaps) keepMapBlocks(current.content ?? []);
+    if (options && markdown !== undefined) {
+      const ctx = { db, userId: user.id, appUrl: app.config.appUrl, options };
+      // Written back as read: nothing to do.
+      if (markdown.trim() === blocksMarkdown(ctx, current.content ?? [])) return { ok: true };
+      // Map blocks have their own flag, checked above.
+      const blocks = (current.content ?? []).filter((n) => keepMaps !== false || n.type !== MAP_NODE);
+      doc.content = keepBlocks(ctx, blocks, doc.content ?? [], !!confirmLoss);
+    }
     assertTokenButtons(db, user.id, doc, current);
-    if (parseBody(contentBody, req.body ?? {}).keepMapBlocks) keepMapBlocks(current.content ?? []);
     recordSnapshot(db, page.id, { content: current, force: true });
     await writeContent(app.collab, db, page.id, doc);
     recordAgentVersion(db, page.id, readContent(app.collab, db, page.id), user.id);
@@ -178,7 +191,7 @@ export const pageRoutes: FastifyPluginAsync = async (app) => {
     const { page } = requirePageRole(db, user.id, req.params.id, "editor");
     if (page.kind === "database") throw new HttpError(400, "not_a_page", t("error.notAPage"));
     assertUnlocked(page);
-    const doc = contentInput(req.body, user.id)!;
+    const doc = contentInput(req.body, user.id, req.headers)!;
     const { beforeBlankLine } = parseBody(contentBody, req.body ?? {});
     assertTokenButtons(db, user.id, doc, readContent(app.collab, db, page.id));
     await appendDocToPage(app, page.id, user.id, doc.content ?? [], { beforeBlankLine });

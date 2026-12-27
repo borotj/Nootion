@@ -10,6 +10,7 @@ import { MAP_NODE } from "./map-blocks.js";
 import { allViewFilters, describeFormatRules, COVER_GRADIENTS, CALC_FUNCTIONS, hostRelationProperty, visualNumericProperty, visualGroupProperty, OPTION_COLORS, SEARCH_KINDS, VIEW_TYPES, ROW_LIMIT_VIEWS, isRelationIdentityOperator, isRelationIdentityValue, propertyConfigSchema, propertiesDisplaySchema, propertyVisibilitySchema, type DatabaseRow, type DatabaseViewInfo, uniqueIdText, type PropertyConfig, type PropertyType, type CellValue, type DatabaseProperty, type RelatedRow, type UniqueConstraint, type WorkspaceSummary, automationTriggerSchema, buttonStepSchema, buttonBlockCreate, buttonBlockUpdate, type Automation } from "@nootion/shared";
 import { findTokenUser, type TokenScope } from "./api-tokens.js";
 import { englishErrorsHeader } from "./i18n.js";
+import { MARKDOWN_HEADER } from "./markdown-in.js";
 import type { FilePropertyReadback } from "./databases.js";
 import { viewSettings, viewSettingsError } from "./view-settings.js";
 import { linkedCreate, linkedAdd, linkedUpdate } from "./linked-view-contract.js";
@@ -45,6 +46,7 @@ function apiCaller(app: FastifyInstance, req: FastifyRequest): Call {
       headers: {
         authorization: req.headers.authorization!,
         ...englishErrorsHeader,
+        [MARKDOWN_HEADER]: "extended",
         ...(body === undefined ? {} : { "content-type": "application/json" }),
       },
       ...(body === undefined ? {} : { payload: JSON.stringify(body) }),
@@ -158,7 +160,7 @@ function automationAnswer(a: Automation) {
 }
 
 const id = (what: string) => z.string().min(1).describe(`The ${what}'s id.`);
-const markdown = z.string().max(2_000_000).describe("Content in Markdown: headings, lists, to-dos (- [ ]), quotes, code, tables, links, images.");
+const markdown = z.string().max(2_000_000).describe("Content in Markdown: headings, lists, to-dos (- [ ]), quotes, code, tables, links, images, callouts (> 💡 text), toggles (<details><summary>…</summary>), <u>underline</u> and ==highlight==.");
 const cellValues = z
   .record(z.string(), z.unknown())
   .describe(
@@ -1232,12 +1234,12 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     "replace_page_content",
     {
       title: "Rewrite a page",
-      description: "Replaces all of a page's content with this Markdown. The previous content stays in the page's history. Read the page first.",
-      inputSchema: { pageId: id("page"), markdown, removeMapBlocks: z.boolean().optional().describe("Accept that map blocks in the replaced content are removed. Default false: the call is refused.") },
+      description: "Replaces all of a page's content with this Markdown. The previous content stays in the page's history. Read the page first. A block written back as read_page returns it is kept as it is (colors, page links, files, columns); changing or leaving out a block that Markdown cannot express (charts, widgets, buttons, column groups, colors…) is refused unless confirmLoss.",
+      inputSchema: { pageId: id("page"), markdown, removeMapBlocks: z.boolean().optional().describe("Accept that map blocks in the replaced content are removed. Default false: the call is refused."), confirmLoss: z.boolean().optional().describe("Accept losing what Markdown cannot write back (the refusal lists it). Default false.") },
       annotations: { ...write, destructiveHint: true, idempotentHint: true },
     },
-    async ({ pageId, markdown: md, removeMapBlocks }) => {
-      await call("PUT", `/pages/${encodeURIComponent(pageId)}/content`, { markdown: md, keepMapBlocks: !removeMapBlocks });
+    async ({ pageId, markdown: md, removeMapBlocks, confirmLoss }) => {
+      await call("PUT", `/pages/${encodeURIComponent(pageId)}/content`, { markdown: md, keepMapBlocks: !removeMapBlocks, confirmLoss });
       return json({ ok: true });
     },
   );
@@ -1246,12 +1248,12 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     "replace_page_section",
     {
       title: "Rewrite a page section",
-      description: "Replaces the blocks under one unique top-level heading (up to the next heading of the same or a higher level) with this Markdown. The heading and every other block, including charts, widgets and linked views, are kept. The previous content stays in the page's history. Pass contentRevision from read_page as expectedRevision to refuse if the page changed.",
-      inputSchema: { pageId: id("page"), heading: z.string().trim().min(1).max(500).describe("Exact text of the top-level heading."), markdown: markdown.describe("New section body; empty clears it."), expectedRevision: z.string().min(1).max(64).optional(), removeMapBlocks: z.boolean().optional().describe("Accept that map blocks in the replaced content are removed. Default false: the call is refused.") },
+      description: "Replaces the blocks under one unique top-level heading (up to the next heading of the same or a higher level) with this Markdown. The heading and every other block, including charts, widgets and linked views, are kept. The same rule as replace_page_content applies to the blocks of the section (confirmLoss). The previous content stays in the page's history. Pass contentRevision from read_page as expectedRevision to refuse if the page changed.",
+      inputSchema: { pageId: id("page"), heading: z.string().trim().min(1).max(500).describe("Exact text of the top-level heading."), markdown: markdown.describe("New section body; empty clears it."), expectedRevision: z.string().min(1).max(64).optional(), removeMapBlocks: z.boolean().optional().describe("Accept that map blocks in the replaced content are removed. Default false: the call is refused."), confirmLoss: z.boolean().optional().describe("Accept losing what Markdown cannot write back (the refusal lists it). Default false.") },
       annotations: { ...write, destructiveHint: true },
     },
-    async ({ pageId, heading, markdown: md, expectedRevision, removeMapBlocks }) =>
-      json(await call("PUT", `/pages/${encodeURIComponent(pageId)}/section`, { heading, markdown: md, keepMapBlocks: !removeMapBlocks, ...(expectedRevision ? { expectedRevision } : {}) })),
+    async ({ pageId, heading, markdown: md, expectedRevision, removeMapBlocks, confirmLoss }) =>
+      json(await call("PUT", `/pages/${encodeURIComponent(pageId)}/section`, { heading, markdown: md, keepMapBlocks: !removeMapBlocks, confirmLoss, ...(expectedRevision ? { expectedRevision } : {}) })),
   );
 
   tool(
