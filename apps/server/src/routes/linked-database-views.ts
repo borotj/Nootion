@@ -12,6 +12,7 @@ import { assertUnlocked } from "../locks.js";
 import { notFound, parseBody, requireUser } from "../http.js";
 import { recordAgentVersion } from "../history.js";
 import { linkedCreate, linkedAdd, linkedUpdate } from "../linked-view-contract.js";
+import { requireMappable } from "../map-blocks.js";
 import { viewSettings, viewSettingsError, validateBodyPreview, validateRowLimit, validatePreviewSelection, withOptionIds } from "../view-settings.js";
 import { pageBlocks, placementTarget, checkNestedRetry, contentRevision, conflict, invalid, type BlockAddress } from "../dashboard-blocks.js";
 
@@ -150,6 +151,7 @@ export const linkedDatabaseViewRoutes: FastifyPluginAsync = async (app) => {
       validatePreviewSelection(data.properties, input.type ?? first?.type ?? "table", input.config?.previewPropertyId);
       validateBodyPreview(input.type ?? first?.type ?? "table", input.config?.bodyPreview);
       validateRowLimit(input.type ?? first?.type ?? "table", input.config?.rowLimit);
+      if (input.type === "map") requireMappable(app.plugins, data.properties);
       return { id: viewId(databaseId, owner, "", true), name: input.name ?? first?.name ?? t("view.defaultTable"), type: input.type ?? first?.type ?? "table", config, position: 0 };
     };
     assertUnlocked(host(user.id, pageId, true).page);
@@ -222,6 +224,7 @@ export const linkedDatabaseViewRoutes: FastifyPluginAsync = async (app) => {
       return projected(user.id, databaseId, [existing])[0]!;
     }
     checkName(views, name);
+    if (type === "map") requireMappable(app.plugins, data.properties);
     insertView(databaseId, owner, { id, name, type, config, position: Math.max(-1, ...views.map(v => v.position)) + 1 });
     return projected(user.id, databaseId, owned(databaseId, owner)).find(v => v.id === id)!;
   });
@@ -245,6 +248,7 @@ export const linkedDatabaseViewRoutes: FastifyPluginAsync = async (app) => {
     validatePreviewSelection(data.properties, type ?? view.type, config?.previewPropertyId);
     validateBodyPreview(type ?? view.type, config?.bodyPreview);
     validateRowLimit(type ?? view.type, config?.rowLimit);
+    if (type === "map" && view.type !== "map") requireMappable(app.plugins, data.properties);
     db.update(databaseViews).set({ ...(name !== undefined ? { name } : {}), ...(type !== undefined ? { type } : {}), config: merged }).where(eq(databaseViews.id, id)).run();
     if (input.markImportReviewed) markImportedViewReviewed(db, id);
     return projected(user.id, databaseId, owned(databaseId, owner)).find(v => v.id === id)!;

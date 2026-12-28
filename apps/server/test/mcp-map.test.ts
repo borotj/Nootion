@@ -48,6 +48,17 @@ async function places(mcp: Mcp) {
 const mapBlocks = async (mcp: Mcp) => (await mcp("read_page", { pageId })).json().mapBlocks;
 
 describe("MCP maps", () => {
+  it("creates a map view of a database, with its distance", async () => {
+    await enable();
+    const mcp = await connect();
+    const databaseId = await places(mcp);
+    const created = await mcp("create_database_view", { databaseId, name: "Map", type: "map", config: { mapRadius: 20 } });
+    expect(created.error, created.text).toBe(false);
+    expect(JSON.parse(created.text)).toMatchObject({ type: "map", config: { mapRadius: 20 } });
+    await enable(false);
+    expect((await mcp("create_database_view", { databaseId, name: "Other", type: "map" })).error).toBe(true);
+  });
+
   it("creates a Place column, fills it and puts a map of the database on a page", async () => {
     await enable();
     const mcp = await connect();

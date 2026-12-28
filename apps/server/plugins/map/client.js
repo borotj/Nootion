@@ -413,7 +413,7 @@ export function activate(nootion) {
     });
   }
 
-  function MapView({ data, setData, editable }) {
+  function MapView({ data, setData, editable, rowIds, onRowsChanged }) {
     const boxRef = useRef(null);
     const mapEl = useRef(null);
     const map = useRef(null);
@@ -426,7 +426,15 @@ export function activate(nootion) {
     const modeRef = useRef({ adding: false, canAdd: false });
 
     const [ready, setReady] = useState(false);
-    const [info, setInfo] = useState(null);
+    const [all, setInfo] = useState(null);
+    // In a database view, only the rows the view shows (its filters and search box) are on the map.
+    const idsKey = rowIds ? [...rowIds].sort().join() : null;
+    const info = useMemo(() => {
+      if (!all || idsKey === null) return all;
+      const ids = new Set(idsKey.split(",").filter(Boolean));
+      const places = all.places.filter((p) => ids.has(p.id));
+      return { ...all, places, unplaced: Math.max(0, ids.size - places.length) };
+    }, [all, idsKey]);
     const [error, setError] = useState(null);
     const [signIn, setSignIn] = useState(false);
     const [query, setQuery] = useState("");
@@ -476,6 +484,17 @@ export function activate(nootion) {
         clearInterval(timer);
       };
     }, [load]);
+
+    // The view's rows changed: read their places again, and frame them.
+    const lastIds = useRef(idsKey);
+    useEffect(() => {
+      if (lastIds.current === idsKey) return;
+      lastIds.current = idsKey;
+      fitted.current = false;
+      // Typing in the search box changes the rows at each letter: read the places once it pauses.
+      const timer = setTimeout(load, 400);
+      return () => clearTimeout(timer);
+    }, [idsKey, load]);
 
     // The map itself, made once.
     useEffect(() => {
@@ -596,6 +615,7 @@ export function activate(nootion) {
             try {
               await nootion.api(`/places/${p.id}`, { method: "PATCH", body: { db: data.databaseId, lat, lng } });
               await load();
+              onRowsChanged?.();
             } catch (e) {
               setError(message(e));
             }
@@ -659,6 +679,7 @@ export function activate(nootion) {
         });
         setDraft(null);
         await load();
+        onRowsChanged?.();
       } catch (e) {
         setDraft((d) => ({ ...d, busy: false, error: message(e) }));
       }
@@ -891,7 +912,7 @@ export function activate(nootion) {
                 const r = Number(e.target.value);
                 setRadius(r);
                 setLimit(PAGE);
-                if (editable) setData({ ...data, radius: r });
+                if (editable || rowIds) setData({ ...data, radius: r });
               },
             },
             RADII.map((r) => h("option", { key: r, value: r }, r ? fmt(T.km, { n: r }) : T.anywhere)),
@@ -924,13 +945,34 @@ export function activate(nootion) {
           "div",
           { className: "mp-foot" },
           info && h("a", { className: "mp-link", href: pageUrl(info.database.id) }, `${isEmoji(info.database.icon) ? info.database.icon : "🗂️"} ${T.openDb}`),
-          editable && h("button", { type: "button", className: "mp-link", onClick: () => setData({}) }, T.otherDb),
+          editable && !rowIds && h("button", { type: "button", className: "mp-link", onClick: () => setData({}) }, T.otherDb),
           info?.unplaced > 0 && h("span", { className: "mp-sub" }, fmt(T.unplaced, { n: info.unplaced })),
           info && editable && !canAdd && info.database && !info.database.canEdit && h("span", { className: "mp-sub" }, T.readOnly),
         ),
       ),
     );
   }
+
+  // A database view of type "map": the same map, with only the rows the view shows.
+  function MapDatabaseView({ databaseId, rowIds, settings, saveSettings, editable, onRowsChanged }) {
+    return h(MapView, {
+      data: { databaseId, radius: settings.mapRadius },
+      setData: (d) => saveSettings?.({ mapRadius: d.radius }),
+      editable,
+      rowIds,
+      onRowsChanged,
+      pageId: null,
+    });
+  }
+
+  // The columns the server reads coordinates from (detectColumns in server.js).
+  const hasCoords = (properties) =>
+    properties.some(
+      (p) =>
+        (p.type === "plugin" && p.config?.plugin?.id === nootion.id && p.config.plugin.type === "place") ||
+        ((p.type === "text" || p.type === "url") && /coord|gps|position|location|lieu|place|lat.*lon/.test(norm(p.name))),
+    ) ||
+    (properties.some((p) => p.type === "number" && /^lat/.test(norm(p.name))) && properties.some((p) => p.type === "number" && /^(lng|lon)/.test(norm(p.name))));
 
   function MapBlock(props) {
     return props.data?.databaseId ? h(MapView, { ...props, key: props.data.databaseId }) : h(Setup, props);
@@ -1047,5 +1089,6 @@ export function activate(nootion) {
   }
 
   nootion.registerBlock("map", MapBlock);
+  nootion.registerDatabaseView?.("map", { accepts: hasCoords, component: MapDatabaseView });
   nootion.registerPropertyType("place", { Cell: PlaceCell });
 }

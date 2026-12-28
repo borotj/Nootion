@@ -1,6 +1,15 @@
+import type { DatabaseProperty } from "@nootion/shared";
 import type { ProseMirrorNode } from "./collab.js";
+import type { PluginManager } from "./plugins.js";
 import { pageBlocks } from "./dashboard-blocks.js";
 import { HttpError } from "./http.js";
+
+/** Refuses a map of a database the Map plugin cannot draw: plugin off, or no column it reads coordinates from. */
+export function requireMappable(plugins: PluginManager, properties: DatabaseProperty[]) {
+  if (!plugins.propertyType("map", "place")) throw new HttpError(409, "plugin_disabled", "The Map plugin is not enabled; an administrator can enable it.");
+  const map = plugins.module("map") as { detectColumns: (properties: unknown[], id: string) => { sources: unknown[] } };
+  if (!map.detectColumns(properties, "map").sources.length) throw new HttpError(400, "invalid_input", "This database has no column for coordinates.");
+}
 
 /** The editor node of the Map plugin's block. */
 export const MAP_NODE = "plugin_map__map";

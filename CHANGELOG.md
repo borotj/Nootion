@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- A database view can be a map (with the Map plugin): pins follow the view's filters, on database pages and linked views, also through the MCP view tools.
 - A button's form can take photos and documents, attached to the row it adds (signed-in people only).
 - A select field of a button's form can take several choices, all ticked at first if wanted, and a date field can start on today.
 - A column group can stay on one line on phones, for number widgets: a setting of the widget, also in the MCP column group tools.

@@ -159,7 +159,7 @@ every cell passed over takes that cell's value. Only that cell is copied, not th
 ## Searching a view
 
 The **magnifier** in a view's toolbar opens a search box: the rows of the view are filtered as you type, on top of the
-view's own filters and sort, in every layout (table, board, list, gallery, calendar, timeline), on a database's page
+view's own filters and sort, in every layout (table, board, list, gallery, calendar, timeline, map), on a database's page
 as in a database inside a page, and on phones.
 
 - Words are looked for in the row title, the text, URL, email and phone columns, and the names of the options chosen
@@ -168,3 +168,10 @@ as in a database inside a page, and on phones.
 - Escape, or the cross, empties the box and closes it. The search is not saved in the view: it is gone when the page
   is left.
 - A row added while searching stays shown, even if it doesn't match yet.
+
+## Map view
+
+With the Map plugin on, a database that has coordinates (a **Place** column, latitude and longitude numbers, or a text
+column such as *Coordinates*) offers a **Map** view. Its pins are the rows left by the view's filters and search box,
+so two map views of one database can show different places. It has the same tools as the map block, and places can be
+added and moved by whoever can edit the database.

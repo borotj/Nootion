@@ -204,6 +204,8 @@ export function activate(nootion) {
   }
 
   nootion.registerBlock("map", Map);
+  // Also possible: nootion.registerDatabaseView("map", { accepts(properties), component }) draws the app's
+  // "map" database view from `rowIds`, the rows the view shows. "map" is the only type a plugin can draw.
 }
 ```
 

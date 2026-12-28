@@ -1,7 +1,7 @@
 import * as React from "react";
 import { createRoot } from "react-dom/client";
 import { useQuery } from "@tanstack/react-query";
-import { currentLocale, FormulaError, t, registerFormulaFunction, type ClientPluginInfo, type Locale } from "@nootion/shared";
+import { currentLocale, FormulaError, t, registerFormulaFunction, type ClientPluginInfo, type DatabaseProperty, type Locale } from "@nootion/shared";
 import { api, ApiError } from "../lib/api";
 import type { SelectionPanel } from "../editor/selectionPanel";
 import type { JSONContent } from "@tiptap/core";
@@ -101,6 +101,26 @@ export interface PluginPagePanel {
   render: (ctx: PagePanelContext) => React.ReactNode;
 }
 
+export interface PluginDatabaseViewProps {
+  databaseId: string;
+  /** The rows the view shows, after its filters and the search box. */
+  rowIds: string[];
+  /** The view's own settings. */
+  settings: { mapRadius?: number };
+  /** Absent when this person cannot change the view. */
+  saveSettings?: (patch: { mapRadius: number }) => void;
+  /** Rows can be added and changed here. */
+  editable: boolean;
+  /** A row was added or changed by the view: the database is read again. */
+  onRowsChanged: () => void;
+}
+
+export interface DatabaseViewRenderer {
+  /** Whether a database with these columns can be shown this way. */
+  accepts: (properties: DatabaseProperty[]) => boolean;
+  component: React.ComponentType<PluginDatabaseViewProps>;
+}
+
 /** The object given to a plugin's browser code: `export function activate(nootion) { … }`. */
 export interface ClientPluginApi {
   id: string;
@@ -119,6 +139,8 @@ export interface ClientPluginApi {
   registerPagePanel: (panel: PluginPagePanel) => void;
   /** Renders a block declared in the manifest. */
   registerBlock: (blockId: string, component: React.ComponentType<PluginBlockProps>) => void;
+  /** Draws a database view of a type the app knows ("map"), from the rows the view shows. */
+  registerDatabaseView: (type: string, spec: DatabaseViewRenderer) => void;
   /** Draws and edits the cells of a column type declared in the manifest. */
   registerPropertyType: (typeId: string, spec: { Cell: React.ComponentType<PluginPropertyCellProps> }) => void;
   /** Language of the interface ("en", "fr"…). The page reloads when it changes. */
@@ -156,6 +178,7 @@ const loaded = new Map<string, Promise<void>>();
 const formulaStubs = new Map<string, () => void>();
 const enabled = new Set<string>();
 const sources = new Map<string, PluginFileSource>();
+const viewRenderers = new Map<string, DatabaseViewRenderer & { pluginId: string }>();
 const cells = new Map<string, React.ComponentType<PluginPropertyCellProps>>();
 const selectionMenuList = new Map<string, PluginSelectionMenu>();
 const pagePanelList = new Map<string, PluginPagePanel>();
@@ -193,6 +216,15 @@ async function pluginFetch(pluginId: string, path: string, init: { method?: stri
 /** Places to pick files from, of enabled plugins. */
 export const fileSources = () => [...sources.entries()].filter(([id]) => enabled.has(id)).map(([, s]) => s);
 
+/** The renderer of a database view type drawn by a plugin, when the plugin is on. */
+export const databaseView = (type: string) => {
+  const found = viewRenderers.get(type);
+  return found && enabled.has(found.pluginId) ? found : undefined;
+};
+
+/** Whether a view type can be offered for a database: the app's own always, a plugin's when it can draw it. */
+export const offersViewType = (type: string, properties: DatabaseProperty[]) => type !== "map" || !!databaseView(type)?.accepts(properties);
+
 /** The cell component of a plugin's column type, when the plugin is on. */
 export const propertyCell = (pluginId: string, typeId: string) => (enabled.has(pluginId) ? cells.get(`${pluginId}.${typeId}`) : undefined);
 
@@ -213,6 +245,9 @@ async function loadClient(p: ClientPluginInfo) {
     },
     registerBlock: (blockId, component) => {
       renderers.set(`${p.id}.${blockId}`, component);
+    },
+    registerDatabaseView: (type, spec) => {
+      viewRenderers.set(type, { ...spec, pluginId: p.id });
     },
     registerPropertyType: (typeId, spec) => {
       cells.set(`${p.id}.${typeId}`, spec.Cell);

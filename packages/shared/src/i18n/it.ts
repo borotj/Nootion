@@ -3010,6 +3010,8 @@ export const it: Catalogue = {
   "view.table": "Tabella",
   "view.tabs": "Viste",
   "view.timeline": "Cronologia",
+  "view.map": "Mappa",
+  "view.mapUnavailable": "Il plugin Mappa è disattivato o questo database non ha una colonna di coordinate: la vista conserva le impostazioni.",
   "weather.clear": "Sereno",
   "weather.cloudy": "Nuvoloso",
   "weather.drizzle": "Pioviggine",

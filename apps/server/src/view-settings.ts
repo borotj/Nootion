@@ -7,7 +7,7 @@ export const viewSettings = viewConfigSchema.pick({
   columns: true, calculations: true, groupHeaderCalcs: true, filters: true, filterMode: true, filterGroup: true, simpleFilters: true, sorts: true,
   groupBy: true, dateProperty: true, calendarMode: true, timelineScale: true, showPreview: true, cardSize: true, previewPropertyId: true,
   imageFit: true, previewAspect: true,
-  bodyPreview: true, bodyPreviewBlocks: true, rowLimit: true, formatRules: true,
+  bodyPreview: true, bodyPreviewBlocks: true, rowLimit: true, mapRadius: true, formatRules: true,
 }).strict();
 
 export function viewSettingsError(database: { properties: DatabaseProperty[]; rows: DatabaseRow[] }, settings: z.infer<typeof viewSettings>) {

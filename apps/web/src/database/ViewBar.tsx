@@ -1,3 +1,4 @@
+import { offersViewType } from "../plugins/registry";
 import { useRef, useState, type ReactNode } from "react";
 import {
   ArrowUpDown,
@@ -23,7 +24,7 @@ import {
   List,
   LayoutGrid,
   CalendarDays,
-  GanttChart,
+  GanttChart, Map as MapIcon,
   Trash2,
   Upload,
   X,
@@ -73,7 +74,7 @@ type Actions = ReturnType<typeof useDatabaseActions>;
 
 export const viewTypeLabel = (type: ViewType) => t(`view.${type}` as MessageKey);
 
-const VIEW_ICONS: Record<ViewType, typeof Table2> = { table: Table2, board: SquareKanban, list: List, gallery: LayoutGrid, calendar: CalendarDays, timeline: GanttChart };
+const VIEW_ICONS: Record<ViewType, typeof Table2> = { table: Table2, board: SquareKanban, list: List, gallery: LayoutGrid, calendar: CalendarDays, timeline: GanttChart, map: MapIcon };
 const DATE_TYPES = ["date", "created_time", "last_edited_time"];
 
 export function ViewIcon({ type, size = 14 }: { type: ViewType; size?: number }) {
@@ -200,14 +201,16 @@ export function ViewBar({
                   <CalendarDays size={14} /> {dateProp?.name ?? t("view.dateProperty")}
                 </button>
               )}
-              {view.type !== "timeline" && (
+              {view.type !== "timeline" && view.type !== "map" && (
                 <button className={tool(!!config.formatRules?.length)} onClick={(e) => setMenu({ kind: "format", anchor: e.currentTarget })} data-format-button>
                   <Palette size={14} /> {t("format.button")}{config.formatRules?.length ? ` (${config.formatRules.length})` : ""}
                 </button>
               )}
-              <button className={tool(false)} onClick={(e) => setMenu({ kind: "props", anchor: e.currentTarget })}>
-                <Eye size={14} /> {t("row.properties")}
-              </button>
+              {view.type !== "map" && (
+                <button className={tool(false)} onClick={(e) => setMenu({ kind: "props", anchor: e.currentTarget })}>
+                  <Eye size={14} /> {t("row.properties")}
+                </button>
+              )}
               <button className={tool(data.templates.length > 0)} onClick={(e) => setMenu({ kind: "templates", anchor: e.currentTarget })}>
                 <LayoutTemplate size={14} /> {t("template.button")}
               </button>
@@ -259,13 +262,13 @@ export function ViewBar({
 
       {menu?.kind === "view" && actions && (
         <Popover anchor={menu.anchor} onClose={close} width={240}>
-          <ViewMenu view={view} canDelete={data.views.length > 1} actions={actions} onDuplicated={onSelect} onClose={close} />
+          <ViewMenu view={view} properties={data.properties} canDelete={data.views.length > 1} actions={actions} onDuplicated={onSelect} onClose={close} />
         </Popover>
       )}
       {menu?.kind === "add" && actions && (
         <Popover anchor={menu.anchor} onClose={close} width={200}>
           <div className="px-2 py-1 text-xs text-neutral-500">{t("view.new")}</div>
-          {VIEW_TYPES.map((type) => (
+          {VIEW_TYPES.filter((type) => offersViewType(type, data.properties)).map((type) => (
             <button
               key={type}
               className={menuItem}
@@ -609,12 +612,14 @@ function PropertiesMenu({
 
 function ViewMenu({
   view,
+  properties,
   canDelete,
   actions,
   onDuplicated,
   onClose,
 }: {
   view: DatabaseViewInfo;
+  properties: DatabaseProperty[];
   canDelete: boolean;
   actions: Actions;
   onDuplicated: (id: string) => void;
@@ -634,7 +639,7 @@ function ViewMenu({
         className={`${control} mb-1 w-full`}
       />
       <div className="px-2 py-1 text-xs text-neutral-500">{t("view.layout")}</div>
-      {VIEW_TYPES.map((type) => (
+      {VIEW_TYPES.filter((type) => type === view.type || offersViewType(type, properties)).map((type) => (
         <button key={type} className={menuItem} onClick={() => actions.updateView.mutate({ viewId: view.id, type })}>
           <ViewIcon type={type} /> {viewTypeLabel(type)}
           {view.type === type && <span className="ml-auto text-blue-600">✓</span>}

@@ -55,6 +55,7 @@ import { CalcSummary } from "./CalcSummary";
 import { GalleryView, ListView } from "./MoreViews";
 import { CalendarView } from "./Calendar";
 import { TimelineView } from "./TimelineView";
+import { PluginDatabaseView } from "./PluginDatabaseView";
 import { useIsMobile } from "../lib/mobile";
 import { OptionChip } from "./OptionPicker";
 import { useSession } from "../lib/session";
@@ -203,6 +204,11 @@ export function DatabaseViews(props: ViewProps) {
       ) : view?.type === "timeline" ? (
         <div className="pt-2">
           <TimelineView {...props} view={view} ctx={ctx} rows={rows} editable={editable} />
+        </div>
+      ) : view?.type === "map" ? (
+        <div className="pt-2">
+          <PluginDatabaseView data={data} view={view} rows={rows} editable={editable}
+            save={viewsEditable && online ? (config) => actions?.updateView.mutate({ viewId: view.id, config }) : undefined} />
         </div>
       ) : view?.type === "calendar" ? (
         <div className="pt-2">
