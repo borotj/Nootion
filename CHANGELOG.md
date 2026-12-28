@@ -28,6 +28,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- A gallery with a row limit in a linked view offers again to show more rows, or all of them.
 - A page button read by an app still on an older version keeps its label and offers a reload instead of showing an empty button, and tapping a disabled button no longer opens the keyboard.
 - Turning "Near me" off in a Map block shows every place again and no longer leaves the button looking pressed on a phone. A plugin's browser code is fetched anew when it changes, even if its version does not.
 - In a Map block, pressing "Near me" again turns it off, and on a phone or tablet pressing a button, a chip or a place of the block no longer opens the keyboard.
