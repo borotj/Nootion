@@ -322,11 +322,8 @@ export function GalleryView(props: MoreViewProps) {
           </div>
         </article>
       ))}
-      {(rows.length > limit || (paging && rows.length > paging.step)) && (
-        <div className="col-span-full">
-          <ShowMoreRows shown={Math.min(limit, rows.length)} total={rows.length} onMore={more} paging={paging} />
-        </div>
-      )}
+      {/* Renders nothing when there is nothing to page. Not gated on the rows here: the server may have sent only the first. */}
+      <ShowMoreRows shown={Math.min(limit, rows.length)} total={rows.length} onMore={more} paging={paging} className="col-span-full justify-self-start" />
       {editable && (
         <button
           onClick={() => add()}
