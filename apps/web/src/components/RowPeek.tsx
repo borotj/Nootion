@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronsRight, ExternalLink, Maximize2 } from "lucide-react";
-import { atLeast, t, type PageDetail } from "@nootion/shared";
+import { atLeast, t, type CoverCredit, type PageDetail } from "@nootion/shared";
 import { sendOrQueue } from "../lib/offline";
 import { keys, usePage } from "../lib/queries";
 import { pageTitle } from "../lib/tree";
@@ -13,6 +13,7 @@ import { RowProperties } from "../database/RowProperties";
 import { PageEditor } from "../editor/PageEditor";
 import { Backlinks } from "./Backlinks";
 import { IconPicker } from "./IconPicker";
+import { PageCover } from "./PageCover";
 import { useClosing } from "./ui";
 import { focusTitle, takeNewPage, useNameNewPages } from "../lib/newPage";
 
@@ -197,7 +198,7 @@ function PeekContent({ page }: { page: PageDetail }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page.id]);
 
-  async function save(patch: { title?: string; icon?: string | null }) {
+  async function save(patch: { title?: string; icon?: string | null; cover?: string | null; coverPosition?: number; coverCredit?: CoverCredit | null }) {
     await sendOrQueue(`/pages/${page.id}`, patch);
     qc.setQueryData(keys.page(page.id), (old: PageDetail | undefined) => (old ? { ...old, ...patch } : old));
     await qc.invalidateQueries({ queryKey: ["pages"] });
@@ -205,34 +206,39 @@ function PeekContent({ page }: { page: PageDetail }) {
   }
 
   return (
-    <div className="px-6 pb-24 pt-6 sm:px-12" style={{ fontFamily }} data-page-font={page.font ?? "default"}>
-      <IconPicker icon={page.icon} editable={canEdit} onChange={(icon) => save({ icon })} />
-      <textarea
-        ref={titleRef}
-        rows={1}
-        value={title}
-        readOnly={!canEdit}
-        onChange={(e) => {
-          const value = e.target.value;
-          setTitle(value);
-          window.clearTimeout(saveTimer.current);
-          saveTimer.current = window.setTimeout(() => save({ title: value }), 400);
-        }}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") {
-            e.preventDefault();
-            bodyRef.current?.querySelector<HTMLElement>(".nootion-content")?.focus();
-          }
-        }}
-        placeholder={t("common.untitled")}
-        aria-label={t("page.titleLabel")}
-        className="w-full resize-none overflow-hidden bg-transparent text-3xl font-bold outline-none placeholder:text-neutral-300 dark:placeholder:text-neutral-600"
-      />
-      {page.kind === "row" && page.parentId && <RowProperties databaseId={page.parentId} rowId={page.id} locked={page.locked} display={page.propertiesDisplay} />}
-      <div ref={bodyRef} className="mt-4">
-        <PageEditor page={page} canEdit={canEdit} />
+    <>
+      {page.cover && (
+        <PageCover pageId={page.id} cover={page.cover} position={page.coverPosition} credit={page.coverCredit} editable={canEdit} onChange={save} />
+      )}
+      <div className="px-6 pb-24 pt-6 sm:px-12" style={{ fontFamily }} data-page-font={page.font ?? "default"}>
+        <IconPicker icon={page.icon} editable={canEdit} onChange={(icon) => save({ icon })} />
+        <textarea
+          ref={titleRef}
+          rows={1}
+          value={title}
+          readOnly={!canEdit}
+          onChange={(e) => {
+            const value = e.target.value;
+            setTitle(value);
+            window.clearTimeout(saveTimer.current);
+            saveTimer.current = window.setTimeout(() => save({ title: value }), 400);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              bodyRef.current?.querySelector<HTMLElement>(".nootion-content")?.focus();
+            }
+          }}
+          placeholder={t("common.untitled")}
+          aria-label={t("page.titleLabel")}
+          className="w-full resize-none overflow-hidden bg-transparent text-3xl font-bold outline-none placeholder:text-neutral-300 dark:placeholder:text-neutral-600"
+        />
+        {page.kind === "row" && page.parentId && <RowProperties databaseId={page.parentId} rowId={page.id} locked={page.locked} display={page.propertiesDisplay} />}
+        <div ref={bodyRef} className="mt-4">
+          <PageEditor page={page} canEdit={canEdit} />
+        </div>
+        <Backlinks pageId={page.id} />
       </div>
-      <Backlinks pageId={page.id} />
-    </div>
+    </>
   );
 }
