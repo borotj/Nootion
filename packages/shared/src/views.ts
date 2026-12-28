@@ -27,7 +27,7 @@ export function orderedOptions(prop: Pick<DatabaseProperty, "type" | "config">):
 
 /** Filters, sorts and groups of database views. Applied in the browser, on rows the reader can already see. */
 
-export const VIEW_TYPES = ["table", "board", "list", "gallery", "calendar", "timeline"] as const;
+export const VIEW_TYPES = ["table", "board", "list", "gallery", "calendar", "timeline", "map"] as const;
 export type ViewType = (typeof VIEW_TYPES)[number];
 
 /** A remembered local choice wins; otherwise prefer an imported view without degradation. */

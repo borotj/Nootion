@@ -64,6 +64,7 @@ import { nextPosition } from "../pages.js";
 import { copyTree } from "../templates.js";
 import { readContent, writeContent } from "../collab.js";
 import { pageBlocks } from "../dashboard-blocks.js";
+import { requireMappable } from "../map-blocks.js";
 import { validateBodyPreview, validateRowLimit, validatePreviewSelection, withOptionIds } from "../view-settings.js";
 import { findSessionUser, SESSION_COOKIE } from "../auth/sessions.js";
 import { guestsAllowed, isGuest } from "../guests.js";
@@ -1318,6 +1319,7 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
     const properties = listProperties(db, req.params.id);
     const named = (c: typeof input.config) => (c ? withOptionIds(properties, c) : c);
     const config = input.configPatch === undefined ? named(input.config) : mergeViewConfig(view.config, named(input.configPatch)!);
+    if (input.type === "map" && view.type !== "map") requireMappable(app.plugins, properties);
     if (input.configPatch !== undefined) validatePreviewSelection(properties, input.type ?? view.type, input.configPatch.previewPropertyId);
     else if (input.config?.previewPropertyId !== view.config.previewPropertyId) validatePreviewSelection(properties, input.type ?? view.type, input.config?.previewPropertyId);
     if (input.configPatch !== undefined) validateBodyPreview(input.type ?? view.type, input.configPatch.bodyPreview);
@@ -1353,6 +1355,7 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
       }
       config = source.config as Record<string, unknown>;
     }
+    if (input.type === "map") requireMappable(app.plugins, listProperties(db, req.params.id));
     const last = db.select({ p: max(databaseViews.position) }).from(databaseViews).where(viewScope(req.params.id, owner)).get();
     const view = { id: randomUUID(), databaseId: req.params.id, name: input.name, type: input.type, config, position: (last?.p ?? -1) + 1 };
     db.insert(databaseViews)

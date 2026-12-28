@@ -3011,6 +3011,8 @@ export const es: Catalogue = {
   "view.table": "Tabla",
   "view.tabs": "Vistas",
   "view.timeline": "Cronología",
+  "view.map": "Mapa",
+  "view.mapUnavailable": "El complemento Mapa está desactivado o esta base no tiene columna de coordenadas: la vista conserva sus ajustes.",
   "weather.clear": "Despejado",
   "weather.cloudy": "Nublado",
   "weather.drizzle": "Llovizna",

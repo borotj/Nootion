@@ -242,7 +242,13 @@ export interface ViewColumn {
   hidden?: boolean;
 }
 
+/** The distances a map offers for its nearest places, in kilometres; 0 is anywhere. */
+export const mapRadiusSchema = z.union([z.literal(0), z.literal(5), z.literal(20), z.literal(50), z.literal(100), z.literal(300)])
+  .describe("Map views: distance of the nearest places list, in km (default 50); 0 is anywhere.");
+
 export interface ViewConfig {
+  /** Map: distance of the nearest places list, in km. */
+  mapRadius?: z.infer<typeof mapRadiusSchema>;
   /** Column order and display settings. Properties missing from the list are shown at the end. */
   columns?: ViewColumn[];
   /** Calculation shown under each column, by property id. */
@@ -387,6 +393,8 @@ export const viewConfigSchema = z
       .describe("Gallery: shape of the preview frame: auto (default) takes the orientation most of the view's images have; landscape (16:9) or portrait (5:7) fix it."),
     bodyPreview: z.enum(BODY_PREVIEW_MODES).optional(),
     bodyPreviewBlocks: z.number().int().min(1).max(BODY_PREVIEW_MAX_BLOCKS).optional(),
+    /** Map: distance of the nearest places list, in km (default 50); 0 is anywhere. */
+    mapRadius: mapRadiusSchema.optional(),
     rowLimit: z.number().int().min(1).max(ROW_LIMIT_MAX).nullable().optional()
       .describe("Rows the app shows before Show more (1-500), after filters and sorts; per column on a board; null shows every row. Not for calendar views."),
     formatRules: formatRulesSchema.optional(),

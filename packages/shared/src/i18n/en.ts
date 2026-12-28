@@ -2989,6 +2989,8 @@ export const en = {
   "view.table": "Table",
   "view.tabs": "Views",
   "view.timeline": "Timeline",
+  "view.map": "Map",
+  "view.mapUnavailable": "The Map plugin is off, or this database has no column for coordinates: the view keeps its settings.",
   "weather.clear": "Clear",
   "weather.cloudy": "Cloudy",
   "weather.drizzle": "Drizzle",

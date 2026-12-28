@@ -3013,6 +3013,8 @@ export const fr: Messages = {
   "view.table": "Tableau",
   "view.tabs": "Vues",
   "view.timeline": "Chronologie",
+  "view.map": "Carte",
+  "view.mapUnavailable": "Le plugin Carte est désactivé, ou cette base n'a pas de colonne pour les coordonnées : la vue garde ses réglages.",
   "weather.clear": "Ensoleillé",
   "weather.cloudy": "Couvert",
   "weather.drizzle": "Bruine",

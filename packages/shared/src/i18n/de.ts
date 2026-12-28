@@ -3016,6 +3016,8 @@ export const de: Catalogue = {
   "view.table": "Tabelle",
   "view.tabs": "Ansichten",
   "view.timeline": "Zeitleiste",
+  "view.map": "Karte",
+  "view.mapUnavailable": "Das Karten-Plugin ist deaktiviert oder diese Datenbank hat keine Koordinatenspalte: Die Ansicht behält ihre Einstellungen.",
   "weather.clear": "Klar",
   "weather.cloudy": "Bewölkt",
   "weather.drizzle": "Nieselregen",

@@ -273,7 +273,7 @@ export function convertNotionView(raw: unknown, ctx: ViewConversionContext): Con
     issues.push({ path, reason, ...(broadens ? { mayShowMoreRows: true as const } : {}) });
   const v = object(raw);
   if (!v || v.object !== "view" || !text(v.id) || !text(v.name) || v.dashboard_view_id != null ||
-      !(VIEW_TYPES as readonly unknown[]).includes(v.type)) {
+      v.type === "map" || !(VIEW_TYPES as readonly unknown[]).includes(v.type)) {
     note("type", "unrepresentable_view");
     return { outcome: "omitted", issues };
   }
