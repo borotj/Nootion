@@ -10,8 +10,8 @@ tables, filling cells by dragging and searching a view.
 
 A row opens in a **side panel**, beside the page, instead of leaving it: from *Open* in a table, a card of a board,
 gallery or list, the calendar, the timeline or the row menu, in a database's page as in a view inside a page. The
-panel shows the row's icon, title, properties and content, all editable. It slides in from the right and closes with
-its **»** button, Escape, or a click on the page beside it.
+panel shows the row's cover, icon, title, properties and content, all editable. A first cover is added from the full
+page. It slides in from the right and closes with its **»** button, Escape, or a click on the page beside it.
 
 - Its buttons open the row as a full page, or in a new tab. Ctrl+click (⌘-click on a Mac) on *Open* still opens it in
   a new tab directly.

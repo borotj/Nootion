@@ -471,6 +471,24 @@ try {
   await reload();
   await visible("(() => { const c = document.querySelector('[data-chart=bar]'); return !!c && /A/.test(c.textContent) && /13/.test(c.textContent); })()");
   console.log("Chromium verified filtered table, gallery layout and recalculated native chart.");
+  // A row opened in the side panel shows its cover, as its full page does; a row without one has no banner.
+  await navigate(base + "/page/" + database.id + "?peek=" + low.id);
+  await visible("!!document.querySelector('[data-row-peek] [data-cover]')");
+  // Changing it from the panel keeps the panel open and saves it on the row.
+  const gradient = "document.querySelector('.nt-pop .grid button:last-child')";
+  await visible("(() => { const b = document.querySelector('[data-row-peek] [data-cover] button'); if (!document.querySelector('.nt-pop')) b.click(); return !!" + gradient + "; })()");
+  await cdp("Runtime.evaluate", { expression: "(() => { const g = " + gradient + "; g.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); g.click(); })()" });
+  // The panel stays open with the new banner, which survives a reload.
+  const changed = "(() => { const c = document.querySelector('[data-row-peek] [data-cover] > div'); return !!c && !c.style.background.includes('rgb(137, 247, 254)'); })()";
+  await visible(changed);
+  await reload();
+  await visible(changed);
+  await cdp("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  await visible("(() => { const p = document.querySelector('[data-row-peek]'); const c = p && p.querySelector('[data-cover]'); return innerWidth === 390 && !!c && c.getBoundingClientRect().width > 380 && c.getBoundingClientRect().right <= innerWidth; })()");
+  await cdp("Emulation.clearDeviceMetricsOverride");
+  await navigate(base + "/page/" + database.id + "?peek=" + row.id);
+  await visible("!!document.querySelector('[data-row-peek] .nootion-content') && !document.querySelector('[data-row-peek] [data-cover]')");
+  console.log("Chromium verified the row cover in the side panel.");
   await navigate(base + "/page/" + pubDashboard.id);
   await visible("(() => { const blocks = document.querySelectorAll('[data-linked-view]'); return blocks.length === 2 && document.body.textContent.includes('Editorial introduction.') && document.body.textContent.includes('Editorial conclusion.'); })()");
   const firstLinked = "document.querySelectorAll('[data-linked-view]')[0]";
