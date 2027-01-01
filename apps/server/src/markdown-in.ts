@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { randomUUID } from "node:crypto";
 import type { ProseMirrorNode } from "./collab.js";
 import { isPlayableAudio, OPTION_COLORS } from "@nootion/shared";
@@ -423,8 +424,15 @@ export class ContentError extends Error {}
  * Checks ProseMirror JSON sent through the API: known blocks and marks only, safe addresses, at most `maxNodes` nodes.
  * Dates keep a reminder only when it is the sender's own; others get new ids.
  */
-export function checkContent(json: unknown, userId: string, maxNodes = 20_000): ProseMirrorNode {
+export function checkContent(json: unknown, userId: string, maxNodes = 20_000, kept: ProseMirrorNode[] = []): ProseMirrorNode {
   let count = 0;
+  // Mentions and dates already there: one written back unchanged stays its author's, with its reminder (each once).
+  const stamped: ProseMirrorNode[] = [];
+  const collect = (node: ProseMirrorNode) => {
+    if (node.type === "userMention" || node.type === "dateMention") stamped.push(node);
+    node.content?.forEach(collect);
+  };
+  kept.forEach(collect);
   const walk = (value: unknown, depth: number): ProseMirrorNode => {
     if (++count > maxNodes || depth > 50) throw new ContentError("too large");
     if (!value || typeof value !== "object") throw new ContentError("not a node");
@@ -444,7 +452,9 @@ export function checkContent(json: unknown, userId: string, maxNodes = 20_000): 
       return marks.length ? { type: "text", text: n.text, marks: marks.map(copy) } : { type: "text", text: n.text };
     }
     let attrs = n.attrs && typeof n.attrs === "object" ? { ...n.attrs } : undefined;
-    if (attrs) {
+    const same = stamped.findIndex((k) => k.type === n.type && isDeepStrictEqual(k.attrs, attrs));
+    if (same >= 0) stamped.splice(same, 1);
+    else if (attrs) {
       for (const key of ["src", "url", "href"]) if (key in attrs && attrs[key] !== null && !SAFE_URL.test(String(attrs[key]))) attrs[key] = null;
       // A mention sent through the API is the sender's.
       if (n.type === "userMention") attrs = { ...attrs, id: typeof attrs.id === "string" && attrs.id ? attrs.id : randomUUID(), by: userId };

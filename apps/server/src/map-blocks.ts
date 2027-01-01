@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { DatabaseProperty } from "@nootion/shared";
 import type { ProseMirrorNode } from "./collab.js";
 import type { PluginManager } from "./plugins.js";
@@ -21,6 +22,17 @@ export function mapData(node: ProseMirrorNode): Record<string, unknown> {
   } catch {
     return {};
   }
+}
+
+/** The map blocks of a page that another content no longer holds as they are. */
+export function missingMapBlocks(current: ProseMirrorNode, next: ProseMirrorNode): ProseMirrorNode[] {
+  const maps = (doc: ProseMirrorNode) => pageBlocks(doc).filter((b) => b.node.type === MAP_NODE).map((b) => b.node);
+  const left = maps(next);
+  return maps(current).filter((node) => {
+    const i = left.findIndex((other) => isDeepStrictEqual(other.attrs, node.attrs));
+    if (i >= 0) left.splice(i, 1);
+    return i < 0;
+  });
 }
 
 /** Refuses a rewrite that would take map blocks out of the page: Markdown cannot write them back. */

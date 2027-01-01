@@ -23,10 +23,11 @@ import { bulkId, bulkIcon, bulkValues, operationId as bulkOperationId, bulkCreat
 import type { ProseMirrorNode } from "./collab.js";
 import { toMarkdown } from "./markdown.js";
 
-const VERSION = "1.3.0";
+const VERSION = "1.4.0";
 
 const INSTRUCTIONS = `Nootion is a self-hosted notes and databases app, like Notion. Content is organised in spaces; a space holds a tree of pages.
 A page can be a plain page, a database (a table whose rows are pages with cell values) or a database row.
+whoami tells who you act as: your user id fills a person column or the author filter of search.
 Find things with search or list_pages, read pages as Markdown with read_page, and query databases with query_database.
 Columns and select options are named by their names. Changes show at once to people who have the page open, and each version you write is kept in the page's history, marked with your name.
 To edit one place, list_page_blocks then insert_page_blocks, update_page_block or move_page_block. Prefer append_to_page to add to a page and replace_page_section to change one part; replace_page_content rewrites all of it.`;
@@ -162,6 +163,19 @@ function automationAnswer(a: Automation) {
 
 const id = (what: string) => z.string().min(1).describe(`The ${what}'s id.`);
 const markdown = z.string().max(2_000_000).describe("Content in Markdown: headings, lists, to-dos (- [ ]), quotes, code, tables, links, images, callouts (> 💡 text), toggles (<details><summary>…</summary>), <u>underline</u> and ==highlight==.");
+const content = z
+  .record(z.string(), z.unknown())
+  .describe(
+    'Instead of markdown, for what Markdown cannot say (colors, columns, mentions, dates, indented blocks…): the editor\'s JSON, {"type": "doc", "content": [...]}. Read a page with read_page and format "json" to see how its blocks are written.',
+  );
+/** The body of a content request: exactly one of Markdown and the editor's JSON. */
+function contentBody(md: string | undefined, doc: Record<string, unknown> | undefined) {
+  if ((md === undefined) === (doc === undefined)) throw new ApiError("Give the content as markdown or as content (the editor's JSON), not both.");
+  return md !== undefined ? { markdown: md } : { content: doc };
+}
+/** For a new page or row, whose content is optional. */
+const optionalContent = (md: string | undefined, doc: Record<string, unknown> | undefined) =>
+  doc === undefined ? (md ? { markdown: md } : {}) : contentBody(md, doc);
 const cellValues = z
   .record(z.string(), z.unknown())
   .describe(
@@ -187,7 +201,7 @@ const schemaPropertyTypes = ["text", "number", "currency", "percent", "date", "s
 const schemaConfig = propertyConfigSchema.pick({
   options: true, currency: true, decimals: true, includeTime: true, showAs: true,
   databaseId: true, relationPropertyId: true, targetPropertyId: true, rollupFunction: true, rollupFilter: true, rollupDateProperty: true,
-  expression: true, formulaFormat: true,
+  expression: true, formulaFormat: true, description: true,
 }).extend({
   pageVisibility: propertyVisibilitySchema.optional().describe("Any type: where the property shows when a row is opened as a page, for every row of the database: always (default), hideEmpty (only when it has a value) or hide (always under \"N more properties\")."),
   // Keep native validation at runtime without exporting Unicode property escapes to MCP clients.
@@ -206,8 +220,8 @@ const configKeys: Partial<Record<PropertyType, readonly string[]>> = {
 };
 
 function validateSchemaConfig(type: PropertyType, config: PropertyConfig, existing?: DatabaseProperty) {
-  // pageVisibility (where the property shows on an opened row) applies to every type, a relation included.
-  const { pageVisibility: _pageVisibility, ...typed } = config;
+  // pageVisibility (where the property shows on an opened row) and the description apply to every type, a relation included.
+  const { pageVisibility: _pageVisibility, description: _description, ...typed } = config;
   if (Object.keys(typed).some((key) => !(configKeys[type] ?? []).includes(key))) throw new ApiError("Unsupported setting for this property type.");
   if (existing && type === "relation" && Object.keys(typed).length) throw new ApiError("Relation targets and reciprocal columns are fixed at creation.");
   const merged = { ...existing?.config, ...config };
@@ -370,6 +384,20 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
   );
 
   tool(
+    "whoami",
+    {
+      title: "Who am I",
+      description: "The user this connection acts as (what it writes is marked with their name): id, name, e-mail and role, and what the connection may do: the spaces it reaches and whether it is read-only.",
+      inputSchema: {},
+      annotations: read,
+    },
+    async () => {
+      const { user } = await call<{ user: { id: string; name: string; email: string; role: string } }>("GET", "/auth/me");
+      return json({ id: user.id, name: user.name, email: user.email, role: user.role, connection: { name: scope.name, spaceIds: scope.workspaceIds, readOnly: scope.readOnly } });
+    },
+  );
+
+  tool(
     "list_spaces",
     { title: "List spaces", description: "The spaces this connection can reach, with your role in each.", inputSchema: {}, annotations: read },
     async () => {
@@ -382,16 +410,16 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     "list_pages",
     {
       title: "List pages",
-      description: "Every page and database of a space, as a tree (parentId null at the root). Database rows are not listed: use query_database.",
+      description: "Every page and database of a space, as a tree (parentId null at the root). Pages have fullWidth and locked when set. Database rows are not listed: use query_database.",
       inputSchema: { spaceId: id("space") },
       annotations: read,
     },
     async ({ spaceId }) => {
-      const { pages } = await call<{ pages: { id: string; parentId: string | null; kind: string; title: string; icon: string | null }[] }>(
+      const { pages } = await call<{ pages: { id: string; parentId: string | null; kind: string; title: string; icon: string | null; fullWidth?: boolean; locked?: boolean }[] }>(
         "GET",
         `/workspaces/${encodeURIComponent(spaceId)}/pages`,
       );
-      return json(pages.map((p) => ({ id: p.id, parentId: p.parentId, kind: p.kind, title: p.title, ...(p.icon ? { icon: p.icon } : {}) })));
+      return json(pages.map((p) => ({ id: p.id, parentId: p.parentId, kind: p.kind, title: p.title, ...(p.icon ? { icon: p.icon } : {}), ...(p.fullWidth ? { fullWidth: true } : {}), ...(p.locked ? { locked: true } : {}) })));
     },
   );
 
@@ -400,11 +428,11 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     {
       title: "Read a page",
       description:
-        "A page's title, place and content as Markdown. For a database row, also its cell values. For a database, use get_database and query_database.",
-      inputSchema: { pageId: id("page"), includeFileProperties, includeRowRevision },
+        "A page's title, place and content as Markdown (or as the editor's JSON). For a database row, also its cell values. For a database, use get_database and query_database.",
+      inputSchema: { pageId: id("page"), format: z.enum(["markdown", "json"]).optional().describe("json: the content as the editor's JSON, as the content argument of the writing tools takes it."), includeFileProperties, includeRowRevision },
       annotations: read,
     },
-    async ({ pageId, includeFileProperties: files, includeRowRevision: revision }) => {
+    async ({ pageId, format, includeFileProperties: files, includeRowRevision: revision }) => {
       const pid = encodeURIComponent(pageId);
       const { page } = await call<{
         page: { id: string; kind: string; title: string; parentId: string | null; breadcrumb: { title: string }[]; updatedAt: string; template: boolean; fullWidth?: boolean; locked?: boolean; icon?: string | null; cover?: string | null; coverPosition?: number; propertiesDisplay?: string | null; font?: string | null };
@@ -441,7 +469,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
           if (revision && db.revision) head.revision = db.revision;
         }
       }
-      return text(`${JSON.stringify(head, null, 1)}\n\n${content.markdown}`);
+      return text(`${JSON.stringify(head, null, 1)}\n\n${format === "json" ? JSON.stringify(content.content) : content.markdown}`);
     },
   );
 
@@ -1304,23 +1332,26 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     "create_page",
     {
       title: "Create a page",
-      description: "Creates a page at the root of a space or inside another page, with its content in Markdown.",
+      description: "Creates a page at the root of a space or inside another page, with its content in Markdown (or the editor's JSON).",
       inputSchema: {
         spaceId: id("space"),
         parentId: z.string().nullable().optional().describe("The parent page's id; none for the root of the space."),
         title: z.string().max(500),
         icon: z.string().max(16).optional().describe("An emoji."),
+        fullWidth: z.boolean().optional().describe("Use the whole window width; by default, as the user chose for new pages."),
         markdown: markdown.optional(),
+        content: content.optional(),
       },
       annotations: write,
     },
-    async ({ spaceId, parentId, title, icon, markdown: md }) => {
+    async ({ spaceId, parentId, title, icon, fullWidth, markdown: md, content: doc }) => {
       const { page } = await call<{ page: { id: string } }>("POST", "/pages", {
         workspaceId: spaceId,
         parentId: parentId ?? null,
         title,
         ...(icon ? { icon } : {}),
-        ...(md ? { markdown: md } : {}),
+        ...(fullWidth !== undefined ? { fullWidth } : {}),
+        ...optionalContent(md, doc),
       });
       return json({ id: page.id, created: true });
     },
@@ -1391,12 +1422,12 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     "append_to_page",
     {
       title: "Add to a page",
-      description: "Adds Markdown at the end of a page or database row.",
-      inputSchema: { pageId: id("page"), markdown },
+      description: "Adds Markdown (or the editor's JSON) at the end of a page or database row.",
+      inputSchema: { pageId: id("page"), markdown: markdown.optional(), content: content.optional() },
       annotations: write,
     },
-    async ({ pageId, markdown: md }) => {
-      await call("POST", `/pages/${encodeURIComponent(pageId)}/content`, { markdown: md });
+    async ({ pageId, markdown: md, content: doc }) => {
+      await call("POST", `/pages/${encodeURIComponent(pageId)}/content`, contentBody(md, doc));
       return json({ ok: true });
     },
   );
@@ -1405,12 +1436,12 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     "replace_page_content",
     {
       title: "Rewrite a page",
-      description: "Replaces all of a page's content with this Markdown. The previous content stays in the page's history. Read the page first. A block written back as read_page returns it is kept as it is (colors, page links, files, columns); changing or leaving out a block that Markdown cannot express (charts, widgets, buttons, column groups, colors…) is refused unless confirmLoss. A block with no Markdown at all (table of contents) stays in place; delete_page_block removes it.",
-      inputSchema: { pageId: id("page"), markdown, removeMapBlocks: z.boolean().optional().describe("Accept that map blocks in the replaced content are removed. Default false: the call is refused."), confirmLoss: z.boolean().optional().describe("Accept losing what Markdown cannot write back (the refusal lists it). Default false.") },
+      description: "Replaces all of a page's content with this Markdown (or the editor's JSON: what it leaves out is removed, unchanged mentions and dates stay as they are). The previous content stays in the page's history. Read the page first. A block written back as read_page returns it is kept as it is (colors, page links, files, columns); changing or leaving out a block that Markdown cannot express (charts, widgets, buttons, column groups, colors…) is refused unless confirmLoss. A block with no Markdown at all (table of contents) stays in place; delete_page_block removes it.",
+      inputSchema: { pageId: id("page"), markdown: markdown.optional(), content: content.optional(), removeMapBlocks: z.boolean().optional().describe("Accept that map blocks in the replaced content are removed. Default false: the call is refused."), confirmLoss: z.boolean().optional().describe("Accept losing what Markdown cannot write back (the refusal lists it). Default false.") },
       annotations: { ...write, destructiveHint: true, idempotentHint: true },
     },
-    async ({ pageId, markdown: md, removeMapBlocks, confirmLoss }) => {
-      await call("PUT", `/pages/${encodeURIComponent(pageId)}/content`, { markdown: md, keepMapBlocks: !removeMapBlocks, confirmLoss });
+    async ({ pageId, markdown: md, content: doc, removeMapBlocks, confirmLoss }) => {
+      await call("PUT", `/pages/${encodeURIComponent(pageId)}/content`, { ...contentBody(md, doc), keepMapBlocks: !removeMapBlocks, confirmLoss });
       return json({ ok: true });
     },
   );
@@ -1538,6 +1569,22 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
       const validated = validateSchemaConfig(native, config ?? {});
       await checkSchemaTarget(call, native, validated, database.properties);
       const { property } = await call<{ property: DatabaseProperty }>("POST", `/databases/${encodeURIComponent(databaseId)}/properties`, { name, type: native, config: type === "place" ? { ...validated, ...PLACE.config } : validated, ...(twoWay !== undefined ? { twoWay } : {}) });
+      return json(property);
+    },
+  );
+
+  tool(
+    "duplicate_database_property",
+    {
+      title: "Duplicate database property",
+      description: "Copies a column, with its settings and values, right after the original. A two-way relation's copy is one-way; computed values and unique ids are not copied but worked out again.",
+      inputSchema: { databaseId: id("database"), propertyId: id("property"), name: z.string().trim().min(1).max(100).describe("The copy's name, not used by another column.") },
+      annotations: write,
+    },
+    async ({ databaseId, propertyId, name }) => {
+      const database = await readSchema(call, databaseId);
+      if (database.properties.some((p) => p.name.toLowerCase() === name.toLowerCase())) throw new ApiError("A property with this name already exists.");
+      const { property } = await call<{ property: DatabaseProperty }>("POST", `/databases/${encodeURIComponent(databaseId)}/properties/${encodeURIComponent(propertyId)}/duplicate`, { name });
       return json(property);
     },
   );
@@ -1733,14 +1780,14 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     "add_database_row",
     {
       title: "Add a row",
-      description: "Adds a row to a database, with its cell values by column name and, optionally, page content in Markdown.",
-      inputSchema: { databaseId: id("database"), values: cellValues, markdown: markdown.optional() },
+      description: "Adds a row to a database, with its cell values by column name and, optionally, page content in Markdown (or the editor's JSON).",
+      inputSchema: { databaseId: id("database"), values: cellValues, markdown: markdown.optional(), content: content.optional() },
       annotations: write,
     },
-    async ({ databaseId, values, markdown: md }) => {
+    async ({ databaseId, values, markdown: md, content: doc }) => {
       const { row } = await call<{ row: { id: string } }>("POST", `/databases/${encodeURIComponent(databaseId)}/rows`, {
         values,
-        ...(md ? { markdown: md } : {}),
+        ...optionalContent(md, doc),
       });
       return json({ id: row.id, created: true });
     },

@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- MCP: `whoami`, `duplicate_database_property`, property descriptions and frozen columns; `read_page` gives the editor's JSON (`format: "json"`), the writing tools take it (`content`), `create_page` takes `fullWidth`. A `content` argument that is not the editor's JSON is now refused instead of ignored.
 - A database view can be a map (with the Map plugin): pins follow the view's filters, on database pages and linked views, also through the MCP view tools.
 - A button's form can take photos and documents, attached to the row it adds (signed-in people only).
 - A select field of a button's form can take several choices, all ticked at first if wanted, and a date field can start on today.
