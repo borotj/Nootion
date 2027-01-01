@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { Client, makeApp, setupAdmin } from "./helpers.js";
+import { writeContent } from "../src/collab.js";
+import { Client, inviteUser, makeApp, setupAdmin } from "./helpers.js";
 
 let app: FastifyInstance;
 let boris: Client;
@@ -284,5 +285,126 @@ describe("MCP block edits", () => {
     expect(nodes.map((n) => n.type)).toEqual(["details", "details", "codeBlock"]);
     expect(nodes[0]!.content![1]!.content!.map((n) => n.type)).toEqual(["paragraph"]);
     expect(nodes[1]!.content![1]!.content!.map((n) => n.type)).toEqual(["details"]);
+  });
+});
+
+describe("MCP tools for upstream 6.3 and 6.4", () => {
+  const json = async (mcp: Awaited<ReturnType<typeof connect>>, name: string, args: Record<string, unknown> = {}) => {
+    const res = await mcp(name, args);
+    expect(res.error, res.text).toBe(false);
+    return JSON.parse(res.text);
+  };
+  /** The editor's JSON of a page, as read_page gives it after its description. */
+  const readJson = async (mcp: Awaited<ReturnType<typeof connect>>, id = pageId) => {
+    const { text } = await mcp("read_page", { pageId: id, format: "json" });
+    return JSON.parse(text.slice(text.indexOf("\n\n") + 2)) as { type: "doc"; content: Node[] };
+  };
+
+  it("says who the connection acts as", async () => {
+    const me = await json(await connect(), "whoami");
+    expect(me).toMatchObject({ role: "admin", connection: { name: "Agent", spaceIds: [space], readOnly: false } });
+    expect(me.id).toBeTruthy();
+  });
+
+  it("creates and adds to pages with the editor's JSON, one form of content at a time", async () => {
+    const mcp = await connect();
+    const doc = { type: "doc", content: [p("Tinted", { color: "red" })] };
+    const { id } = await json(mcp, "create_page", { spaceId: space, title: "Wide", fullWidth: true, content: doc });
+    expect((await readJson(mcp, id)).content[0]!.attrs).toMatchObject({ color: "red" });
+    expect(await json(mcp, "list_pages", { spaceId: space })).toContainEqual(expect.objectContaining({ id, fullWidth: true }));
+    await json(mcp, "append_to_page", { pageId: id, content: doc });
+    expect((await readJson(mcp, id)).content.filter((n) => n.attrs?.color === "red")).toHaveLength(2);
+    expect((await mcp("append_to_page", { pageId: id, content: doc, markdown: "Both" })).error).toBe(true);
+    expect((await mcp("append_to_page", { pageId: id })).error).toBe(true);
+    // The token limits on buttons hold for JSON content too.
+    const button = { type: "buttonBlock", attrs: { config: { label: "Go", steps: [{ type: "webhook", url: "https://example.org/hook" }], form: null } } };
+    expect((await mcp("append_to_page", { pageId: id, content: { type: "doc", content: [button] } })).error).toBe(true);
+    expect((await mcp("replace_page_content", { pageId: id, content: { type: "doc", content: [button] } })).error).toBe(true);
+  });
+
+  it("keeps mentions, dates and map blocks written back unchanged", async () => {
+    const other = await (await inviteUser(app, boris, { name: "Ana", email: "ana@example.com", password: "motdepasse-ana" })).id();
+    const line: Node = {
+      type: "paragraph",
+      content: [
+        { type: "userMention", attrs: { id: "m1", userId: other, by: other } },
+        { type: "dateMention", attrs: { id: "d1", date: "2030-01-01", reminder: "0", remindAt: "2030-01-01T09:00:00.000Z", remindUser: other } },
+      ],
+    };
+    const map: Node = { type: "plugin_map__map", attrs: { data: "{}" } };
+    await writeContent(app.collab, app.db, pageId, { type: "doc", content: [line, map, p("Old")] });
+    const mcp = await connect();
+    const before = await readJson(mcp);
+    const edited = { type: "doc", content: [...before.content.slice(0, -1), p("New")] };
+    expect((await mcp("replace_page_content", { pageId, content: edited })).error).toBe(false);
+    expect((await readJson(mcp)).content.slice(0, 2)).toEqual(before.content.slice(0, 2));
+    // A copy of a mention is a new one, and the sender's.
+    const twice = { type: "doc", content: [before.content[0]!, before.content[0]!, before.content[1]!] };
+    expect((await mcp("replace_page_content", { pageId, content: twice })).error).toBe(false);
+    const copies = (await readJson(mcp)).content.slice(0, 2).map((n) => n.content![0]!.attrs!.by);
+    expect(copies[0]).toBe(other);
+    expect(copies[1]).not.toBe(other);
+    // Dropping the map block takes the same flag as with Markdown.
+    const without = { type: "doc", content: [p("Bare")] };
+    expect((await mcp("replace_page_content", { pageId, content: without })).text).toContain("map block");
+    expect((await mcp("replace_page_content", { pageId, content: without, removeMapBlocks: true })).error).toBe(false);
+  });
+
+  it("hides webhook addresses from the JSON an agent reads, and keeps them when written back", async () => {
+    const config = { label: "Ping", steps: [{ type: "webhook", url: "https://example.org/hook", body: "token" }], form: null };
+    await set([{ type: "buttonBlock", attrs: { id: "b1", config } }, p("Old")]);
+    const before = await content();
+    const mcp = await connect();
+    const shown = await mcp("read_page", { pageId, format: "json" });
+    expect(shown.text).not.toContain("example.org");
+    expect(shown.text).not.toContain("token");
+    const doc = await readJson(mcp);
+    const res = await mcp("replace_page_content", { pageId, content: { type: "doc", content: [doc.content[0]!, p("New")] } });
+    expect(res.error, res.text).toBe(false);
+    expect((await content())[0]).toEqual(before[0]);
+  });
+
+  it("refuses content the editor would drop, and keeps links already there", async () => {
+    await set([{ type: "paragraph", content: [{ type: "text", text: "Call", marks: [{ type: "link", attrs: { href: "tel:+15550100" } } as never] }] }]);
+    const mcp = await connect();
+    await writeContent(app.collab, app.db, pageId, { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Call", marks: [{ type: "link", attrs: { href: "tel:+15550100" } }] }] }] });
+    const doc = await readJson(mcp);
+    expect((await mcp("replace_page_content", { pageId, content: { type: "doc", content: [...doc.content, p("More")] } })).error).toBe(false);
+    expect((await content())[0]).toEqual(doc.content[0]);
+    const text = { type: "text", text: "x" };
+    for (const bad of [{ type: "paragraph", content: [p("In")] }, { type: "blockquote", content: [text] }, { type: "listItem", content: [p("Alone")] }, { type: "details", content: [{ type: "detailsSummary", content: [{ type: "hardBreak" }] }, { type: "detailsContent", content: [p("In")] }] }, { type: "bulletList", content: [{ type: "listItem", content: [{ type: "bulletList" }] }] }, text]) {
+      for (const name of ["append_to_page", "replace_page_content"]) expect((await mcp(name, { pageId, content: { type: "doc", content: [bad] } })).error, JSON.stringify(bad)).toBe(true);
+    }
+  });
+
+  it("only adds a synced block whose source the token can read", async () => {
+    const hidden = (await boris.post("/api/workspaces", { name: "Hidden" })).json().workspace.id;
+    const source = await boris.post(`/api/pages/${await boris.createPage(hidden, "Secret")}/synced-blocks`, {});
+    const sourceId = source.json().id as string;
+    expect(sourceId).toBeTruthy();
+    const other = (await boris.post("/api/databases", { workspaceId: space, parentId: null, title: "Rows" })).json().database.id as string;
+    const mcp = await connect();
+    const synced = { type: "doc", content: [{ type: "syncedBlock", attrs: { sourceId } }] };
+    for (const name of ["append_to_page", "replace_page_content"]) expect((await mcp(name, { pageId, content: synced })).text).toContain("synced");
+    for (const [name, args] of [["create_page", { spaceId: space, title: "New" }], ["add_database_row", { databaseId: other, values: {} }]] as const)
+      expect((await mcp(name, { ...args, content: synced })).text, name).toContain("synced");
+    expect((await (await connect([space, hidden]))("append_to_page", { pageId, content: synced })).error).toBe(false);
+  });
+
+  it("describes, duplicates and freezes columns", async () => {
+    const mcp = await connect();
+    const database = (await boris.post("/api/databases", { workspaceId: space, parentId: null, title: "Items" })).json().database.id as string;
+    const property = await json(mcp, "create_database_property", { databaseId: database, name: "Price", type: "number", config: { description: "Before tax" } });
+    expect(property.config.description).toBe("Before tax");
+    const renamed = await json(mcp, "update_database_property", { databaseId: database, propertyId: property.id, config: { description: "With tax" } });
+    expect(renamed.config.description).toBe("With tax");
+    await json(mcp, "add_database_row", { databaseId: database, values: { Price: 3 } });
+    const copy = await json(mcp, "duplicate_database_property", { databaseId: database, propertyId: property.id, name: "Price 2" });
+    expect(copy.config.description).toBe("With tax");
+    expect((await json(mcp, "query_database", { databaseId: database })).rows[0].values["Price 2"]).toBe(3);
+    const view = await json(mcp, "create_database_view", { databaseId: database, name: "Grid" });
+    const frozen = await json(mcp, "update_database_view", { databaseId: database, viewId: view.id, config: { frozenUntil: property.id } });
+    expect(frozen.config.frozenUntil).toBe(property.id);
+    expect((await mcp("update_database_view", { databaseId: database, viewId: view.id, config: { frozenUntil: "nowhere" } })).error).toBe(true);
   });
 });

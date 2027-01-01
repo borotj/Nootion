@@ -1,3 +1,4 @@
+import { add, nodeKey, take } from "./node-keys.js";
 import type { DatabaseProperty } from "@nootion/shared";
 import type { ProseMirrorNode } from "./collab.js";
 import type { PluginManager } from "./plugins.js";
@@ -23,8 +24,16 @@ export function mapData(node: ProseMirrorNode): Record<string, unknown> {
   }
 }
 
+/** The map blocks of a page that another content no longer holds as they are. */
+export function missingMapBlocks(current: ProseMirrorNode, next: ProseMirrorNode): ProseMirrorNode[] {
+  const maps = (doc: ProseMirrorNode) => pageBlocks(doc).filter((b) => b.node.type === MAP_NODE).map((b) => b.node);
+  const left = new Map<string, number>();
+  for (const node of maps(next)) add(left, nodeKey({ type: node.type, attrs: node.attrs }));
+  return maps(current).filter((node) => !take(left, nodeKey({ type: node.type, attrs: node.attrs })));
+}
+
 /** Refuses a rewrite that would take map blocks out of the page: Markdown cannot write them back. */
 export function keepMapBlocks(removed: ProseMirrorNode[]) {
   if (pageBlocks({ type: "doc", content: removed }).some(b => b.node.type === MAP_NODE))
-    throw new HttpError(409, "map_block_removal", "This would remove a map block, which Markdown cannot write back. Rewrite another section, or pass removeMapBlocks: true.");
+    throw new HttpError(409, "map_block_removal", "This would remove or change a map block, which this rewrite cannot write back. Keep it as it is, or pass removeMapBlocks: true.");
 }

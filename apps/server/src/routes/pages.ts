@@ -53,7 +53,7 @@ import { syncReminders } from "../reminders.js";
 import { listBacklinks } from "../backlinks.js";
 import { getSnapshot, listVersions, recordAgentVersion, recordSnapshot } from "../history.js";
 import { currentTokenScope } from "../api-tokens.js";
-import { assertTokenButtons } from "../button-guard.js";
+import { assertTokenButtons, restoreWebhooks } from "../button-guard.js";
 import { applyBlockPlan, planBlockRestore, type BlockPlan } from "../block-restore.js";
 import {
   editContent,
@@ -67,10 +67,10 @@ import {
 } from "../collab.js";
 import { toMarkdown } from "../markdown.js";
 import { fromAutomation, rowSnapshot } from "../automations.js";
-import { checkContent, fromMcp, markdownOptions, parseMarkdown } from "../markdown-in.js";
+import { checkContent, checkStructure, fromMcp, markdownOptions, parseMarkdown } from "../markdown-in.js";
 import { assertUnlocked, lockedError } from "../locks.js";
 import { appendDocToPage } from "../attachments.js";
-import { keepMapBlocks, MAP_NODE } from "../map-blocks.js";
+import { keepMapBlocks, MAP_NODE, missingMapBlocks } from "../map-blocks.js";
 import { blocksMarkdown, keepBlocks } from "../markdown-keep.js";
 import { canReadSynced, inlineSyncedBlocks } from "../synced-blocks.js";
 import { audit, personTarget } from "../audit.js";
@@ -132,12 +132,14 @@ export const pageRoutes: FastifyPluginAsync = async (app) => {
   });
 
   /** Content sent through the API: `markdown`, or `content` as the editor's JSON. Null when neither is given. */
-  const contentInput = (raw: unknown, userId: string, headers: Record<string, unknown>, optional = false): ProseMirrorNode | null => {
+  const contentInput = (raw: unknown, userId: string, headers: Record<string, unknown>, optional = false, kept: ProseMirrorNode[] = []): ProseMirrorNode | null => {
     const input = parseBody(contentBody, raw ?? {});
     if (input.markdown !== undefined) return parseMarkdown(input.markdown, markdownOptions(headers));
     if (input.content !== undefined) {
       try {
-        return checkContent(input.content, userId);
+        const doc = checkContent(input.content, userId, undefined, kept);
+        if (fromMcp(headers)) checkStructure(doc, kept);
+        return doc;
       } catch (e) {
         throw new HttpError(400, "bad_content", t("error.badContent", { reason: (e as Error).message }));
       }
@@ -167,11 +169,14 @@ export const pageRoutes: FastifyPluginAsync = async (app) => {
     const { page } = requirePageRole(db, user.id, req.params.id, "editor");
     if (page.kind === "database") throw new HttpError(400, "not_a_page", t("error.notAPage"));
     assertUnlocked(page);
-    const doc = contentInput(req.body, user.id, req.headers)!;
     const current = readContent(app.collab, db, page.id);
+    // An agent rewriting the editor's JSON it read keeps the mentions and dates it left as they were.
+    const doc = contentInput(req.body, user.id, req.headers, false, fromMcp(req.headers) ? current.content : [])!;
     const { keepMapBlocks: keepMaps, confirmLoss, markdown } = parseBody(contentBody, req.body ?? {});
+    if (fromMcp(req.headers) && markdown === undefined) restoreWebhooks(doc, current);
     const options = markdownOptions(req.headers);
-    if (keepMaps) keepMapBlocks(current.content ?? []);
+    // Markdown cannot write map blocks back, so any is lost; the editor's JSON loses those it no longer holds.
+    if (keepMaps) keepMapBlocks(markdown !== undefined ? (current.content ?? []) : missingMapBlocks(current, doc));
     if (fromMcp(req.headers) && markdown !== undefined) {
       const ctx = { db, userId: user.id, appUrl: app.config.appUrl, options };
       // Written back as read: nothing to do.

@@ -7,7 +7,7 @@ export const viewSettings = viewConfigSchema.pick({
   columns: true, calculations: true, groupHeaderCalcs: true, filters: true, filterMode: true, filterGroup: true, simpleFilters: true, sorts: true,
   groupBy: true, dateProperty: true, calendarMode: true, timelineScale: true, showPreview: true, cardSize: true, previewPropertyId: true,
   imageFit: true, previewAspect: true,
-  bodyPreview: true, bodyPreviewBlocks: true, rowLimit: true, mapRadius: true, formatRules: true,
+  bodyPreview: true, bodyPreviewBlocks: true, rowLimit: true, mapRadius: true, formatRules: true, frozenUntil: true,
 }).strict();
 
 export function viewSettingsError(database: { properties: DatabaseProperty[]; rows: DatabaseRow[] }, settings: z.infer<typeof viewSettings>) {
@@ -19,6 +19,7 @@ export function viewSettingsError(database: { properties: DatabaseProperty[]; ro
     ...(settings.sorts ?? []).map(s => s.propertyId),
     ...(settings.groupBy ? [settings.groupBy] : []),
     ...(settings.dateProperty ? [settings.dateProperty] : []),
+    ...(settings.frozenUntil ? [settings.frozenUntil] : []),
     ...(settings.formatRules ?? []).flatMap(rule => formatRuleProperties(rule)),
   ];
   if (referenced.some(id => !ids.has(id))) return "A view setting refers to an unknown property.";

@@ -56,7 +56,8 @@ describe("MCP server", () => {
   it("gives read-only tokens the reading tools only", async () => {
     const client = await connect(await token([personal], true));
     const names = (await client.listTools()).tools.map((t) => t.name);
-    const readTools = ["search", "list_spaces", "list_pages", "read_page", "list_databases", "get_database", "get_database_schema", "query_database", "download_attachment", "list_database_views", "list_database_charts", "list_linked_database_views", "list_dashboard_widgets", "list_page_blocks",
+    const readTools = ["search", "whoami",
+      "list_spaces", "list_pages", "read_page", "list_databases", "get_database", "get_database_schema", "query_database", "download_attachment", "list_database_views", "list_database_charts", "list_linked_database_views", "list_dashboard_widgets", "list_page_blocks",
       "list_dashboard_layout", "list_page_versions", "read_page_version", "get_bulk_receipts", "aggregate_database", "list_database_automations", "create_database_export", "list_daily_notes", "list_templates", "list_form_buttons", "list_row_templates"];
     const writeTools = [
       "create_form_button",
@@ -122,6 +123,7 @@ describe("MCP server", () => {
       "set_default_row_template",
       "reorder_database_properties",
       "reorder_database_views",
+      "duplicate_database_property",
     ];
     expect(names.sort()).toEqual([...readTools].sort());
     const full = await connect(await token([personal], false));
@@ -333,7 +335,7 @@ describe("MCP server", () => {
       const client = await connect(await token([personal], readOnly));
       try {
         const { tools } = await client.listTools();
-        expect(tools).toHaveLength(readOnly ? 25 : 88);
+        expect(tools).toHaveLength(readOnly ? 26 : 90);
         for (const tool of tools) checkPatterns(tool.inputSchema, tool.name);
         for (const name of ["read_page", "query_database"]) {
           const schema = tools.find(t => t.name === name)!.inputSchema;
@@ -1211,7 +1213,7 @@ describe("MCP server", () => {
     const host = await invoke("create_database", { spaceId: personal, title: "Synthetic hosts", columns: [] });
     const link = (await boris.post(`/api/databases/${months.id}/properties`, { name: "Host", type: "relation", config: { databaseId: host.id } })).json().property;
     const col = (name: string) => months.columns.find((c: { name: string }) => c.name === name).id;
-    const page = await invoke("create_page", { spaceId: personal, title: "Synthetic report", content: "# Top\n\nIntro\n\n# Bottom" });
+    const page = await invoke("create_page", { spaceId: personal, title: "Synthetic report" });
 
     // Legacy append keeps its defaults and now returns the block ID.
     const appended = await invoke("append_database_chart", { pageId: page.id, databaseId: months.id, kind: "line", groupBy: col("Month"), measure: col("Amount"), sort: "axisAsc", valueLabels: "vertical", valueAxis: false, fromZero: false, chartTitle: "Monthly amount - synthetic" });
@@ -1374,7 +1376,7 @@ describe("MCP server", () => {
     const col = (name: string) => sales.columns.find((c: { name: string }) => c.name === name).id;
     const row = await invoke("add_database_row", { databaseId: sales.id, values: { Amount: 3 } });
     const foreign = await invoke("add_database_row", { databaseId: other.id, values: {} });
-    const page = await invoke("create_page", { spaceId: personal, title: "Synthetic value page", content: "Intro" });
+    const page = await invoke("create_page", { spaceId: personal, title: "Synthetic value page" });
     let layout = await invoke("list_dashboard_widgets", { pageId: page.id });
 
     // Chart options: defaults keep the previous behavior, then each is set and refused when invalid.
