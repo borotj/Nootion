@@ -267,6 +267,7 @@ Features integrated from upstream (tracker issue #215). Delivered with the v6.0.
 - Mini-sites, deliberately not exposed: they publish content to anyone (domain, password, end date) and are an administrator's and owner's decision.
 - Block restore, deliberately not exposed: the same result comes from `read_page_version` with `replace_page_section` or `append_to_page`, and the native contract addresses blocks by internal paths an agent cannot read.
 - PDF annotations (highlights), not exposed: reading them was judged of no use, and creating them needs page coordinates an agent cannot compute.
+- Photos of the [Immich plugin](IMMICH.md) (a downstream feature): no tool yet. Plugin routes are closed to API tokens, so searching and inserting photos needs a native contract; `read_page` and Markdown export keep a link to a block's first photo.
 
 ### Form buttons
 

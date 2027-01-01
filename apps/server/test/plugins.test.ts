@@ -74,6 +74,7 @@ describe("plugins", () => {
       ["caldav", false, true],
       ["embed", true, true],
       ["google_calendar", false, true],
+      ["immich", false, true],
       ["map", false, true],
       ["nextcloud", false, true],
       ["qa", false, true],

@@ -1,0 +1,32 @@
+{
+  "id": "immich",
+  "name": "Immich",
+  "version": "1.0.0",
+  "description": {
+    "en": "Show photos of your Immich library in pages, without copying them. Each person connects with their own API key. Command \"/immich\". Photos don't show on public pages.",
+    "fr": "Affichez des photos de votre photothèque Immich dans les pages, sans les copier. Chacun se connecte avec sa propre clé d'API. Commande « /immich ». Les photos ne s'affichent pas sur les pages publiques."
+  },
+  "author": "Nootion",
+  "server": "server.js",
+  "client": "client.js",
+  "blocks": [
+    {
+      "id": "photos",
+      "title": { "en": "Immich photos", "fr": "Photos Immich" },
+      "description": { "en": "Photos of your Immich library", "fr": "Des photos de votre photothèque Immich" },
+      "icon": "🖼️",
+      "keywords": { "en": "immich photo picture gallery album", "fr": "immich photo image galerie album" }
+    }
+  ],
+  "settings": [
+    {
+      "key": "url",
+      "label": { "en": "Immich address", "fr": "Adresse d'Immich" },
+      "type": "text",
+      "help": {
+        "en": "The address Nootion's server uses to reach Immich, e.g. https://photos.example.org or http://immich:2283.",
+        "fr": "L'adresse à laquelle le serveur de Nootion joint Immich, par exemple https://photos.exemple.fr ou http://immich:2283."
+      }
+    }
+  ]
+}
