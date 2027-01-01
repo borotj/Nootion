@@ -6,6 +6,7 @@ import { CONTENT_FIELD, yDocToProsemirrorJSON, type ProseMirrorNode } from "./co
 import { listProperties } from "./databases.js";
 import type { Db } from "./db/index.js";
 import { HttpError } from "./http.js";
+import { nodeKey } from "./node-keys.js";
 import { getPageRole } from "./permissions.js";
 
 /**
@@ -76,9 +77,47 @@ export function assertTokenButton(db: Db, userId: string, config: unknown, exist
   if (limitedButton(db, userId, config, existing)) throw refused();
 }
 
+/** Content as an agent reads its JSON: a button's webhook addresses and bodies can hold secrets, so they are not shown. */
+export function withoutWebhooks(node: ProseMirrorNode): ProseMirrorNode {
+  const config = node.type === "buttonBlock" ? (node.attrs?.config as ButtonConfig | undefined) : undefined;
+  if (Array.isArray(config?.steps) && config.steps.some((s) => s?.type === "webhook"))
+    return { ...node, attrs: { ...node.attrs, config: { ...config, steps: config.steps.map((s) => (s?.type === "webhook" ? { type: "webhook", url: "[redacted]" } : s)) } } };
+  return node.content ? { ...node, content: node.content.map(withoutWebhooks) } : node;
+}
+
+/** A button written back as read, webhooks hidden, is the button as it was (each once). */
+export function restoreWebhooks(doc: ProseMirrorNode, current: ProseMirrorNode) {
+  const hidden = new Map<string, ProseMirrorNode[]>();
+  const each = (node: ProseMirrorNode, fn: (button: ProseMirrorNode) => void) => {
+    if (node.type === "buttonBlock") fn(node);
+    node.content?.forEach((n) => each(n, fn));
+  };
+  each(current, (button) => {
+    const shown = withoutWebhooks(button);
+    if (shown === button) return;
+    const key = nodeKey(shown);
+    hidden.set(key, [...(hidden.get(key) ?? []), button]);
+  });
+  each(doc, (button) => {
+    const was = hidden.get(nodeKey(button))?.shift();
+    if (was) button.attrs = was.attrs;
+  });
+}
+
+const syncedSources = (doc: ProseMirrorNode | null | undefined, out = new Set<string>()) => {
+  if (doc?.type === "syncedBlock" && typeof doc.attrs?.sourceId === "string") out.add(doc.attrs.sourceId);
+  doc?.content?.forEach((n) => syncedSources(n, out));
+  return out;
+};
+
 /** The same check for every button of content a token sends, against the buttons the page already has. */
 export function assertTokenButtons(db: Db, userId: string, doc: ProseMirrorNode, current: ProseMirrorNode | null = null) {
   if (!currentTokenScope()) return;
+  // A synced block shows its source to whoever reads the page: a token only adds those it can read itself.
+  const held = syncedSources(current);
+  for (const id of syncedSources(doc))
+    if (!held.has(id) && !getPageRole(db, userId, id))
+      throw new HttpError(403, "synced_out_of_scope", "A synced block written with an API token must show a block the token can read.");
   const existing = buttonsOf(current);
   for (const config of buttonsOf(doc)) assertTokenButton(db, userId, config, existing);
 }
