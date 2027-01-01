@@ -67,7 +67,7 @@ import {
 } from "../collab.js";
 import { toMarkdown } from "../markdown.js";
 import { fromAutomation, rowSnapshot } from "../automations.js";
-import { checkContent, markdownOptions, parseMarkdown } from "../markdown-in.js";
+import { checkContent, fromMcp, markdownOptions, parseMarkdown } from "../markdown-in.js";
 import { assertUnlocked, lockedError } from "../locks.js";
 import { appendDocToPage } from "../attachments.js";
 import { keepMapBlocks, MAP_NODE } from "../map-blocks.js";
@@ -116,6 +116,7 @@ export const pageRoutes: FastifyPluginAsync = async (app) => {
         parentId: input.parentId,
         title: input.title,
         icon: input.icon ?? null,
+        fullWidth: input.fullWidth ?? user.fullWidthPages,
         position: nextPosition(db, input.workspaceId, input.parentId),
         createdBy: user.id,
       })
@@ -126,6 +127,7 @@ export const pageRoutes: FastifyPluginAsync = async (app) => {
       recordAgentVersion(db, page.id, readContent(app.collab, db, page.id), user.id);
     }
     if (page.parentId && input.linkInParent) await linkChildPage(app.collab, db, page.parentId, page);
+    if (!fromAutomation(req)) await app.automations.pageAdded(page.parentId, page.id);
     return { page: toSummary(page) };
   });
 
@@ -170,7 +172,7 @@ export const pageRoutes: FastifyPluginAsync = async (app) => {
     const { keepMapBlocks: keepMaps, confirmLoss, markdown } = parseBody(contentBody, req.body ?? {});
     const options = markdownOptions(req.headers);
     if (keepMaps) keepMapBlocks(current.content ?? []);
-    if (options && markdown !== undefined) {
+    if (fromMcp(req.headers) && markdown !== undefined) {
       const ctx = { db, userId: user.id, appUrl: app.config.appUrl, options };
       // Written back as read: nothing to do.
       if (markdown.trim() === blocksMarkdown(ctx, current.content ?? [])) return { ok: true };
@@ -496,6 +498,7 @@ export const pageRoutes: FastifyPluginAsync = async (app) => {
     }
     // Open editors are checked again: members of the old space who lost access are cut off.
     if (crossing) app.collab.revalidateAll();
+    if (input.parentId !== page.parentId && !fromAutomation(req)) await app.automations.pageAdded(input.parentId, page.id);
     return { page: toSummary(getPageMeta(db, page.id)!), moved: crossing ? ids.length : 0 };
   });
 

@@ -161,6 +161,8 @@ export const createPageInput = z.object({
   parentId: z.string().min(1).nullable().default(null),
   title: titleSchema.default(""),
   icon: iconSchema.optional(),
+  /** Full width from the start; by default, as the creator chose in My account › Appearance. */
+  fullWidth: z.boolean().optional(),
   /** Adds a link to the new page at the end of its parent (the default). False when the caller places the link itself. */
   linkInParent: z.boolean().default(true),
 });
@@ -357,6 +359,12 @@ export const ICON_MAX_BYTES = 1024 * 1024;
 export const customIconId = (icon: string | null | undefined): string | null =>
   icon?.startsWith(CUSTOM_ICON_PREFIX) ? icon.slice(CUSTOM_ICON_PREFIX.length) : null;
 export const customIconUrl = (id: string) => `/api/icons/${id}/image`;
+/** A callout's icon can also come from the built-in library of neutral icons ("lucide:<name>"). */
+export const LIBRARY_ICON_PREFIX = "lucide:";
+export const libraryIconName = (icon: string | null | undefined): string | null =>
+  icon?.startsWith(LIBRARY_ICON_PREFIX) && /^[a-z0-9-]+$/.test(icon.slice(LIBRARY_ICON_PREFIX.length)) ? icon.slice(LIBRARY_ICON_PREFIX.length) : null;
+/** An icon that is an emoji (not an uploaded image nor a library icon), which can be written as text. */
+export const isEmojiIcon = (icon: string | null | undefined): icon is string => !!icon && !customIconId(icon) && !icon.startsWith(LIBRARY_ICON_PREFIX);
 
 export interface CustomIcon {
   id: string;

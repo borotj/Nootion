@@ -8,7 +8,7 @@ import { assertUnlocked } from "../locks.js";
 import { HttpError, parseBody, requireUser } from "../http.js";
 import { recordAgentVersion, recordSnapshot } from "../history.js";
 import { contentRevision, conflict, invalid } from "../dashboard-blocks.js";
-import { markdownOptions, parseMarkdown } from "../markdown-in.js";
+import { fromMcp, markdownOptions, parseMarkdown } from "../markdown-in.js";
 import { keepMapBlocks, MAP_NODE } from "../map-blocks.js";
 import { blocksMarkdown, keepBlocks } from "../markdown-keep.js";
 
@@ -22,16 +22,25 @@ const sectionInput = z.object({
 
 const plainText = (node: ProseMirrorNode): string => node.type === "text" ? node.text ?? "" : (node.content ?? []).map(plainText).join("");
 
+/** The block a root block reads as first: a block holding indented blocks (nestedBlock) is known by its first one. */
+const head = (node: ProseMirrorNode) => (node.type === "nestedBlock" ? node.content?.[0] ?? node : node);
+
+/** Whether a block is, or holds among its indented blocks, a heading that ends a section of this level. */
+const ends = (node: ProseMirrorNode, level: number): boolean =>
+  node.type === "nestedBlock" ? !!node.content?.some((child) => ends(child, level)) : node.type === "heading" && Number(node.attrs?.level ?? 1) <= level;
+
 /** The root blocks under a unique top-level heading, up to the next heading of the same or a higher level. */
 export function sectionRange(doc: ProseMirrorNode, heading: string): { from: number; to: number } {
   const blocks = doc.content ?? [];
-  const matches = blocks.flatMap((node, index) => node.type === "heading" && plainText(node).trim() === heading ? [index] : []);
+  const matches = blocks.flatMap((node, index) => head(node).type === "heading" && plainText(head(node)).trim() === heading ? [index] : []);
   if (!matches.length) throw new HttpError(404, "section_not_found", "No top-level heading has this exact text.");
   if (matches.length > 1) throw invalid("Several top-level headings have this text; make it unique first.");
   const start = matches[0]!;
+  // Its indented blocks read as part of the section, but belong to the heading: a rewrite would repeat or move them.
+  if (blocks[start]!.type === "nestedBlock") throw invalid("This heading has blocks indented under it; rewrite the page, or move them out first.");
   const level = Number(blocks[start]!.attrs?.level ?? 1);
   let end = start + 1;
-  while (end < blocks.length && !(blocks[end]!.type === "heading" && Number(blocks[end]!.attrs?.level ?? 1) <= level)) end++;
+  while (end < blocks.length && !ends(blocks[end]!, level)) end++;
   return { from: start + 1, to: end };
 }
 
@@ -52,7 +61,7 @@ export const pageSectionRoutes: FastifyPluginAsync = async (app) => {
       const range = sectionRange(doc, input.heading);
       replaced = range.to - range.from;
       if (input.keepMapBlocks) keepMapBlocks((doc.content ?? []).slice(range.from, range.to));
-      if (options) {
+      if (fromMcp(req.headers)) {
         const ctx = { db, userId: user.id, appUrl: app.config.appUrl, options };
         const current = (doc.content ?? []).slice(range.from, range.to);
         // Written back as read: the blocks stay as they are.

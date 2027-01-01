@@ -33,6 +33,8 @@ Medium Dependabot alerts follow the same rule as other medium findings: report a
 | `esbuild` 0.18.20 (fixed in 0.25.0) | Fixed: the development-only loader of `drizzle-kit` is overridden to esbuild 0.25.12 (`pnpm.overrides`). Remove the override when `drizzle-kit` drops that loader. |
 | `cookie` 0.18.2 | Fixed in the desktop lockfile (0.18.3). |
 | `glib` 0.18.5 (fixed in 0.20.0) | Open. Desktop app, Linux GTK bindings only; the unsound iterator is not used by the app's code. Needs a Tauri/gtk-rs major bump; follow Tauri releases. |
+| `glob` and `minimatch` (three advisories) | Fixed: lockfile moved to `glob` 14.0.9 and `minimatch` 11.0.33. |
+| `glob` literal-prefix and `includeChildMatches` advisories (fixed in 15.x only) | Open. `@fastify/static` requires `glob` 14 and calls it with a fixed pattern and a string ignore list; neither `includeChildMatches` nor a custom ignore object is used. Follow `@fastify/static` releases. |
 
 The reviewed restrictions are bound to the [exact authorized policy merge](https://github.com/borotj/Nootion/pull/68#issuecomment-7344527050), [native independent review](https://github.com/borotj/Nootion/pull/68#pullrequestreview-6150121017) and [verified native publication](https://github.com/borotj/Nootion/actions/runs/46878674882/attempts/1) with complete [audit](https://github.com/borotj/Nootion/actions/runs/46878674882/artifacts/15602611472) and [image evidence](https://github.com/borotj/Nootion/actions/runs/46878674882/artifacts/15600204447). These are not suppressions of future findings.
 
