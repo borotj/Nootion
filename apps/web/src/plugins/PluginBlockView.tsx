@@ -11,6 +11,8 @@ export interface PluginNodeOptions {
   block: PluginBlock;
   /** The page being edited; null on public pages. */
   pageId: string | null;
+  /** No installed plugin has this block: it is kept in the page, as a placeholder. */
+  missing?: boolean;
 }
 
 class Boundary extends Component<{ children: ReactNode; label: string }, { error: string | null }> {
@@ -44,10 +46,10 @@ function parse(data: unknown): Record<string, unknown> {
   }
 }
 
-/** A block of a plugin in a page: drawn by the plugin's component, or a placeholder when the plugin is off. */
+/** A block of a plugin in a page: drawn by the plugin's component, or a placeholder when the plugin is off or not installed. */
 export function PluginBlockView({ node, extension, editor, updateAttributes }: NodeViewProps) {
-  const { pluginId, pluginName, block, pageId } = extension.options as PluginNodeOptions;
-  const Renderer = blockRenderer(pluginId, block.id);
+  const { pluginId, pluginName, block, pageId, missing } = extension.options as PluginNodeOptions;
+  const Renderer = missing ? undefined : blockRenderer(pluginId, block.id);
   // In the capture phase: a plugin may stop its presses before they reach the guard around the editor.
   const guard = useKeepEditorUnfocused(true);
   return (
@@ -58,7 +60,7 @@ export function PluginBlockView({ node, extension, editor, updateAttributes }: N
         </Boundary>
       ) : (
         <Placeholder>
-          {t("plugins.blockDisabled", { block: block.title, plugin: pluginName })}
+          {t(missing ? "plugins.blockMissing" : "plugins.blockDisabled", { block: block.title, plugin: pluginName })}
         </Placeholder>
       )}
     </NodeViewWrapper>

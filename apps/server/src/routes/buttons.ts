@@ -1,10 +1,10 @@
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
-import { publicLinkProtectionInput, publicLinkUnlockInput, runButtonInput, t, type ButtonConfig } from "@nootion/shared";
+import { buttonConfigSchema, publicLinkProtectionInput, publicLinkUnlockInput, runButtonInput, t, type ButtonConfig } from "@nootion/shared";
 import { HttpError, notFound, parseBody, requireUser } from "../http.js";
-import { actingAs, findButtonBlock, requestRunner, resolveButton, runButton } from "../buttons.js";
+import { actingAs, buttonConfigHash, findButtonBlock, requestRunner, resolveButton, runButton } from "../buttons.js";
 import { readFormUpload, removeFormFiles } from "../button-files.js";
 import { readsRows, resolveFields } from "../button-choices.js";
 import { publicForms, users } from "../db/schema.js";
@@ -15,13 +15,10 @@ import { verifyPassword } from "../auth/password.js";
 import { isExpired, protectionInfo, protectionUpdate, requireOpen, setUnlockCookie, tooManyAttempts, unlockLimiter } from "../public-access.js";
 
 const blockInput = z.object({ pageId: z.string().min(1), blockId: z.string().min(1) });
-
-/** What a public link does, as one value: its form and steps, whatever the order of their keys. The label and color are free. */
-function approvalHash({ form, steps }: ButtonConfig): string {
-  const sorted = (_: string, v: unknown) =>
-    v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v;
-  return createHash("sha256").update(JSON.stringify({ form, steps }, sorted)).digest("base64url");
-}
+const linkInput = blockInput.extend(publicLinkProtectionInput.shape).extend({
+  /** The button's settings as the person sees them: saying so approves its steps, which then run with their rights. */
+  config: buttonConfigSchema.optional(),
+});
 
 /** Buttons in pages and databases: their steps run on the server, as the person clicking. */
 export const buttonRoutes: FastifyPluginAsync = async (app) => {
@@ -52,18 +49,19 @@ export const buttonRoutes: FastifyPluginAsync = async (app) => {
       .from(publicForms)
       .where(and(eq(publicForms.pageId, pageId), eq(publicForms.blockId, blockId)))
       .get();
-  // `changed`: the button's form or steps are no longer the approved ones, and the link takes no answers.
-  const linkInfo = (link: typeof publicForms.$inferSelect | undefined) => {
-    const config = link && findButtonBlock(app.collab, db, link.pageId, link.blockId);
+  // What editors see of a link: its address and protection, whose rights its steps use, and whether it is paused
+  // because its steps changed since that person approved them.
+  const linkInfo = (link: typeof publicForms.$inferSelect | undefined, config: ButtonConfig | null) => {
+    if (!link) return { link: null };
+    const author = db.select({ id: users.id, name: users.name }).from(users).where(eq(users.id, link.userId)).get();
     return {
-      link: link
-        ? {
-            token: link.token,
-            url: `${app.config.appUrl}/f/${link.token}`,
-            ...protectionInfo(link),
-            changed: !config || approvalHash(config) !== link.configHash,
-          }
-        : null,
+      link: {
+        token: link.token,
+        url: `${app.config.appUrl}/f/${link.token}`,
+        ...protectionInfo(link),
+        author: author ?? null,
+        paused: !config || !link.configHash || link.configHash !== buttonConfigHash(config),
+      },
     };
   };
 
@@ -72,38 +70,67 @@ export const buttonRoutes: FastifyPluginAsync = async (app) => {
     const user = requireUser(req);
     const { pageId, blockId } = parseBody(blockInput, req.query);
     requirePageRole(db, user.id, pageId, "editor");
-    return linkInfo(findLink(pageId, blockId));
+    return linkInfo(findLink(pageId, blockId), findButtonBlock(app.collab, db, pageId, blockId));
   });
 
-  // Makes the link, or changes its password and end date (fields left out keep their value).
+  /**
+   * Makes the link, or changes its password and end date (fields left out keep their value). With `config`, the
+   * person approves those steps: the link then runs them with their rights, as long as the button still has them.
+   * Without it, only the person whose rights the link uses may change its protection.
+   */
   app.put("/public-link", async (req) => {
     const user = requireUser(req);
-    const { pageId, blockId, approve, ...input } = parseBody(blockInput.extend(publicLinkProtectionInput.shape).extend({ approve: z.boolean().optional() }), req.body);
+    const { pageId, blockId, config: approved, ...input } = parseBody(linkInput, req.body);
     const { page } = requirePageRole(db, user.id, pageId, "editor");
-    const config = findButtonBlock(app.collab, db, pageId, blockId);
-    if (!config) throw notFound();
-    if (!config.form) throw new HttpError(400, "no_form", t("button.publicNeedsForm"));
-    if (config.form.fields.some((f) => f.type === "file")) throw new HttpError(400, "public_files", t("button.publicNoFiles"));
-    if (readsRows(db, user.id, config)) throw new HttpError(400, "public_rows", t("button.publicNoRows"));
+    const live = findButtonBlock(app.collab, db, pageId, blockId);
+    if (!live) throw notFound();
+    const shown = approved ?? live;
+    if (!shown.form) throw new HttpError(400, "no_form", t("button.publicNeedsForm"));
+    // What is approved here answers strangers: no files, and no column listing rows.
+    if (approved || !findLink(pageId, blockId)) {
+      if (shown.form.fields.some((f) => f.type === "file")) throw new HttpError(400, "public_files", t("button.publicNoFiles"));
+      if (readsRows(db, user.id, shown)) throw new HttpError(400, "public_rows", t("button.publicNoRows"));
+    }
     const protection = await protectionUpdate(input);
     const existing = findLink(pageId, blockId);
     const target = { type: "form" as const, id: pageId, label: page.title };
-    const facts = (l: typeof publicForms.$inferSelect) => ({ blockId, password: !!l.passwordHash, expiresAt: l.expiresAt?.toISOString() ?? null });
+    const facts = (l: typeof publicForms.$inferSelect) => ({
+      blockId,
+      password: !!l.passwordHash,
+      expiresAt: l.expiresAt?.toISOString() ?? null,
+      ...(approved ? { approvedBy: user.id } : {}),
+    });
     if (existing) {
-      // Only an explicit approval takes the button's current form and steps.
-      const update = { ...protection, ...(approve ? { configHash: approvalHash(config) } : {}) };
-      if (!Object.keys(update).length) return linkInfo(existing);
-      const changed = db.update(publicForms).set(update).where(eq(publicForms.token, existing.token)).returning().get();
+      const approval = approved ? { userId: user.id, configHash: buttonConfigHash(approved) } : {};
+      const unchanged = approved && approval.userId === existing.userId && approval.configHash === existing.configHash;
+      if (unchanged && !Object.keys(protection).length) return linkInfo(existing, live);
+      if (!approved) {
+        if (!Object.keys(protection).length) return linkInfo(existing, live);
+        if (existing.userId !== user.id) throw new HttpError(403, "not_link_author", t("button.publicAuthorOnly"));
+      }
+      const changed = db
+        .update(publicForms)
+        .set({ ...protection, ...approval })
+        .where(eq(publicForms.token, existing.token))
+        .returning()
+        .get();
       audit(db, req, { action: "form.public_link_changed", target, details: facts(changed) });
-      return linkInfo(changed);
+      return linkInfo(changed, live);
     }
     const link = db
       .insert(publicForms)
-      .values({ token: randomBytes(18).toString("base64url"), pageId, blockId, userId: user.id, configHash: approvalHash(config), ...protection })
+      .values({
+        token: randomBytes(18).toString("base64url"),
+        pageId,
+        blockId,
+        userId: user.id,
+        configHash: buttonConfigHash(approved ?? live),
+        ...protection,
+      })
       .returning()
       .get();
     audit(db, req, { action: "form.public_link_created", target, details: facts(link) });
-    return linkInfo(link);
+    return linkInfo(link, live);
   });
 
   app.delete("/public-link", async (req) => {
@@ -149,7 +176,8 @@ export const publicFormRoutes: FastifyPluginAsync = async (app) => {
     const config = findButtonBlock(app.collab, db, link.pageId, link.blockId);
     const author = db.select().from(users).where(eq(users.id, link.userId)).get();
     if (!config?.form || !author || author.disabled) throw notFound();
-    if (approvalHash(config) !== link.configHash) throw new HttpError(410, "form_closed", t("dbForm.closed"));
+    // Its steps changed since the person whose rights it uses approved them: closed until someone approves them again.
+    if (!link.configHash || link.configHash !== buttonConfigHash(config)) throw new HttpError(404, "form_paused", t("publicForm.notFound"));
     // A column changed into a relation after the approval must not list its rows to strangers.
     if (config.form.fields.some((f) => f.type === "file") || readsRows(db, author.id, config)) throw new HttpError(410, "form_closed", t("dbForm.closed"));
     return { link, config, form: config.form, author };

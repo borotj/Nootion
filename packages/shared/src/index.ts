@@ -47,5 +47,6 @@ export * from "./updates.js";
 export * from "./onboarding.js";
 export * from "./history.js";
 export * from "./pdf.js";
+export * from "./content.js";
 export * from "./i18n/index.js";
 import "./i18n/zod.js";

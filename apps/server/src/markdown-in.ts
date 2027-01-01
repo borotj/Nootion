@@ -29,19 +29,27 @@ export interface MarkdownLinks {
 /**
  * Markdown written by other tools, read by the import from files: wiki links and embeds ("[[Page]]", "![[image.png]]"),
  * callouts ("> [!note]", or a quote starting with an emoji, as Nootion exports them), "==highlight==", "<u>underline</u>",
- * "<details>" toggles, "%%comments%%", and links between the imported files. Left out, Markdown is read as before (API).
+ * "<details>" toggles, "%%comments%%", and links between the imported files. Left out, only the basic syntax is read.
  */
 export interface MarkdownInOptions {
   links?: MarkdownLinks;
   /** False leaves "[[…]]" and "%%…%%" as they are written. */
   wiki?: boolean;
+  /** "%%…%%" is a comment left out of the page (Obsidian); false keeps it as text. */
+  comments?: boolean;
 }
 
-/** Set by the MCP server on its own requests: its Markdown is read with the extensions, wiki syntax apart. */
-export const MARKDOWN_HEADER = "x-nootion-markdown";
-export const markdownOptions = (headers: Record<string, unknown>): MarkdownInOptions | undefined =>
-  headers[MARKDOWN_HEADER] === "extended" ? { wiki: false } : undefined;
+/**
+ * Markdown sent through the API and the MCP tools: the same richer dialect, so that callouts, toggles and highlights
+ * (a page exported as Markdown, sent back) stay what they are. Nothing is left out: "%%" stays text.
+ */
+export const API_MARKDOWN: MarkdownInOptions = { comments: false };
 
+/** Set by the MCP server on its own requests: wiki syntax stays as written too. */
+export const MARKDOWN_HEADER = "x-nootion-markdown";
+export const fromMcp = (headers: Record<string, unknown>) => headers[MARKDOWN_HEADER] === "extended";
+export const markdownOptions = (headers: Record<string, unknown>): MarkdownInOptions =>
+  fromMcp(headers) ? { wiki: false, comments: false } : API_MARKDOWN;
 type Opts = MarkdownInOptions & { extended: boolean };
 const BASIC: Opts = { extended: false };
 const opts = (o?: MarkdownInOptions): Opts => (o ? { ...o, extended: true } : BASIC);
@@ -95,7 +103,7 @@ function inlineNodes(src: string, marks: Mark[], o: Opts): ProseMirrorNode[] {
       else if (file) out.push(text(label, [...marks, linkMark(file.url)]));
       else if (label) out.push(text(label, marks));
       i += m[0].length;
-    } else if (o.extended && o.wiki !== false && rest.startsWith("%%") && rest.indexOf("%%", 2) > 0) {
+    } else if (o.extended && o.wiki !== false && o.comments !== false && rest.startsWith("%%") && rest.indexOf("%%", 2) > 0) {
       // Obsidian's comments are not shown.
       flush();
       i += rest.indexOf("%%", 2) + 2;
@@ -395,7 +403,7 @@ function parseList(lines: string[], start: number, indent: number, o: Opts = BAS
 
 // Blocks and marks of the editor; content sent through the API may only use these.
 const NODES = new Set([
-  "doc", "paragraph", "text", "hardBreak", "heading", "bulletList", "orderedList", "listItem", "taskList", "taskItem", "blockquote",
+  "doc", "paragraph", "text", "hardBreak", "heading", "nestedBlock", "bulletList", "orderedList", "listItem", "taskList", "taskItem", "blockquote",
   "codeBlock", "horizontalRule", "table", "tableRow", "tableHeader", "tableCell", "image", "callout", "details", "detailsSummary",
   "detailsContent", "columns", "column", "fileAttachment", "pageLink", "dateMention", "userMention", "databaseBlock", "calendarBlock", "tableOfContents",
   "recentPages", "favoritesList", "tasksList", "upcomingEvents", "databaseRows", "buttonBlock", "chart", "metric", "progressBar", "countdown", "pomodoro",

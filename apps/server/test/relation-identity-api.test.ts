@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { applyViewOrUnavailable, type DatabaseData, type DatabaseProperty, type DatabaseRow } from "@nootion/shared";
-import { Client, makeApp, setupAdmin } from "./helpers.js";
+import { Client, makeApp, setupAdmin, asDesktopApp } from "./helpers.js";
 import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { writeContent } from "../src/collab.js";
@@ -100,6 +100,7 @@ describe("relation identity filters through native REST and MCP", () => {
     const viewId = source.views[0]!.id;
     const saved = filter(p.id, a.id, "not_contains_id");
     expect((await admin.patch(`/api/databases/${source.id}/views/${viewId}`, { config: { filters: [saved] } })).statusCode).toBe(200);
+    asDesktopApp(admin);
     // Even a session with both spaces cannot export this cross-space identity through a single-space sync.
     const unavailable = await admin.get(`/api/sync/${local}/changes?since=0&relationIdentityFilters=1`);
     expect(unavailable.statusCode, unavailable.body).toBe(400);

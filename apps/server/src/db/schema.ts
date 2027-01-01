@@ -43,6 +43,8 @@ export const users = sqliteTable(
     pdfPreview: integer("pdf_preview", { mode: "boolean" }).notNull().default(true),
     // A page this person creates opens with the cursor in its title, ready to be named; on until they turn it off.
     nameNewPages: integer("name_new_pages", { mode: "boolean" }).notNull().default(true),
+    // The pages and database rows this person creates start full width; off until they turn it on.
+    fullWidthPages: integer("full_width_pages", { mode: "boolean" }).notNull().default(false),
     // How the properties of database rows opened as pages show for this person, unless a page chooses for everyone.
     pageProperties: text("page_properties", { enum: ["shown", "collapsed", "hidden"] })
       .notNull()
@@ -816,12 +818,12 @@ export const publicForms = sqliteTable(
       .notNull()
       .references(() => pages.id, { onDelete: "cascade" }),
     blockId: text("block_id").notNull(),
-    // The form and steps approved for this link (see buttons.ts); it takes no answers once the button's differ.
-    configHash: text("config_hash"),
-    // Who made the link: the steps run with their rights.
+    // Who made the link, or last approved its steps: the steps run with their rights.
     userId: text("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
+    // Fingerprint of the steps and questions that person approved (buttonConfigHash): changed since, the form is paused.
+    configHash: text("config_hash"),
     // Same protection as public links: a password (argon2 hash) and an end date, both optional.
     passwordHash: text("password_hash"),
     expiresAt: integer("expires_at", { mode: "timestamp_ms" }),

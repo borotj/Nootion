@@ -53,6 +53,12 @@ export const UPSTREAM_EQUIVALENTS: Record<string, string[]> = {
   "0073_name_new_pages": ["51efbc97dc0f71095f456dfdcae852eef0433d083fdc19e6e807b0ade0330865"],
   // Upstream v6.1.0 0063_unused_attachments.
   "0074_unused_attachments": ["114ac650d2a7bff2d44290169818b8d054d6d2de435f4e97619bada4c9bcdbc6"],
+  // Upstream v6.3.0 0064_search_nested_blocks.
+  "0077_search_nested_blocks": ["cc679b3d666e64c2e5bb439c33c766e56bf2434cfbfbe5c4805e87e5659f4de7"],
+  // Upstream v6.3.0 0065_public_form_config_hash: the same statement as the fork's own 0075.
+  "0075_button_link_approval": ["7140da63509980904e07fc44c9e0d2ed4132b9540add8e78f19e1c82ad7f499d"],
+  // Upstream v6.4.0 0066_full_width_pages.
+  "0078_full_width_pages": ["88bbd1d68c1c7f83d5da0f6e727a28b038f3d2f3857558cbf12584260a34f746"],
 };
 
 /**

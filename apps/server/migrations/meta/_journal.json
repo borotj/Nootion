@@ -526,6 +526,20 @@
       "when": 1798414223052,
       "tag": "0076_token_spaces",
       "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "6",
+      "when": 1798826400000,
+      "tag": "0077_search_nested_blocks",
+      "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "6",
+      "when": 1798826400001,
+      "tag": "0078_full_width_pages",
+      "breakpoints": true
     }
   ]
 }
