@@ -8,7 +8,7 @@ The maintainers own this independent fork, not consumer deployments. #1 owns seq
 | --- | --- |
 | Scope, review, decisions, acceptance | GitHub issues and PRs |
 | API/MCP behavior | Runtime schemas, native routes, [MCP](../MCP.md), [API](../API.md), regression tests |
-| Architecture | [Architecture](../ARCHITECTURE.md), [MCP decision](adr/0001-native-mcp.md) |
+| Architecture | [Architecture](../ARCHITECTURE.md), [Architecture decisions](adr/README.md) |
 | Delivery | [Release policy](RELEASE.md), baseline.json, CI, OCI digests and attestations |
 | Security | [Security review](SECURITY-REVIEW.md), security-review.json |
 | Receipt operations | [Receipt lifecycle](RECEIPT-LIFECYCLE.md) |
