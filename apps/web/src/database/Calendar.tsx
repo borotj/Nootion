@@ -17,6 +17,7 @@ import { RowTitle, useAddRow, type MoreViewProps } from "./MoreViews";
 import { formatAttrs, useRowFormats } from "./formatting";
 import { OPTION_CLASSES } from "./format";
 import { useOpenRow } from "../components/RowPeek";
+import { SelectBox, useCardSelect, type RowSelection } from "./selection";
 
 /** First day of the week in the user's language (1 = Monday, as getDay() counts, 0 = Sunday). */
 export function weekStart(): number {
@@ -97,6 +98,7 @@ export function CalendarGrid({
   onMove,
   onAdd,
   tools,
+  selection,
 }: {
   mode: CalendarMode;
   onMode: (mode: CalendarMode) => void;
@@ -106,9 +108,12 @@ export function CalendarGrid({
   onAdd?: (day: string, button: HTMLElement) => void;
   /** Extra buttons, at the start of the toolbar. */
   tools?: ReactNode;
+  /** Rows that can be ticked (absent: none, as in a calendar of several databases). */
+  selection?: RowSelection;
 }) {
   const formats = useRowFormats();
   const openRow = useOpenRow();
+  const pick = useCardSelect(selection);
   const today = localDay(new Date());
   const [anchor, setAnchor] = useState(today);
   const [over, setOver] = useState<string | null>(null);
@@ -222,11 +227,13 @@ export function CalendarGrid({
                       e.dataTransfer.setData(DRAG, `${entry.key}|${day}`);
                       e.dataTransfer.effectAllowed = "move";
                     }}
-                    onClick={() => openRow(entry.href)}
+                    {...pick.bind(entry.row.id)}
+                    onClick={(e) => !pick.click(entry.row.id, e) && openRow(entry.href)}
                     title={[entry.row.title || t("common.untitled"), entry.hint].filter(Boolean).join(" · ")}
                     {...formatAttrs(formats.get(entry.row.id)?.row)}
                     data-row={entry.row.id}
-                    className={`cursor-pointer ${goesOn ? "truncate" : "sm:truncate"} rounded px-1 py-0.5 text-[11px] leading-tight shadow-sm hover:brightness-95 sm:text-xs ${isFirst ? "" : "-ml-1 rounded-l-none border-l-0 sm:-ml-1.5"} ${isLast ? "" : "-mr-1 rounded-r-none border-r-0 sm:-mr-1.5"} ${
+                    aria-selected={selection ? selection.selected.has(entry.row.id) : undefined}
+                    className={`group cursor-pointer ${goesOn ? "truncate" : "sm:truncate"} ${selection?.selected.has(entry.row.id) ? "ring-2 ring-inset ring-blue-500" : ""} rounded px-1 py-0.5 text-[11px] leading-tight shadow-sm hover:brightness-95 sm:text-xs ${isFirst ? "" : "-ml-1 rounded-l-none border-l-0 sm:-ml-1.5"} ${isLast ? "" : "-mr-1 rounded-r-none border-r-0 sm:-mr-1.5"} ${
                       entry.color
                         ? OPTION_CLASSES[entry.color]
                         : "border border-neutral-200 bg-white hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-800 dark:hover:bg-neutral-700"
@@ -234,6 +241,7 @@ export function CalendarGrid({
                   >
                     {/* On phones a one-day entry wraps to three lines; the clamp stays off the flex item itself. */}
                     <span className={goesOn ? undefined : "max-sm:line-clamp-3 max-sm:break-words"}>
+                      {selection && isFirst && <SelectBox row={entry.row} selection={selection} compact className="mr-1 h-3 w-3 align-[-2px]" />}
                       {isFirst && entry.startTime && (
                         <span className="mr-1 tabular-nums opacity-70">
                           {!goesOn && entry.endTime ? `${entry.startTime}-${entry.endTime}` : entry.startTime}
@@ -256,7 +264,7 @@ export function CalendarGrid({
 
 /** Rows of a date column placed on the days of a month or a week. */
 export function CalendarView(props: MoreViewProps) {
-  const { data, actions, view, rows, editable, rowHref } = props;
+  const { data, actions, view, rows, editable, rowHref, selection } = props;
   const add = useAddRow(props);
   const prop = calendarDateProp(data.properties, view.config.dateProperty);
   const [localMode, setLocalMode] = useState<CalendarMode>("month");
@@ -292,6 +300,7 @@ export function CalendarView(props: MoreViewProps) {
           : undefined
       }
       onAdd={movable ? (day) => add({ [prop.id]: { start: day, end: null } }) : undefined}
+      selection={selection}
     />
   );
 }

@@ -25,6 +25,7 @@ import {
   Audio,
 } from "./nodes";
 import { pluginNodes } from "../plugins/nodes";
+import type { MissingPluginBlock } from "./contentGuard";
 import { BlockAttributes } from "./blockAttrs";
 import { HandleTargets } from "./handleTargets";
 import { ColumnResize } from "./columnResize";
@@ -36,6 +37,7 @@ import { NootionCodeBlock } from "./codeBlock";
 import { MathBlock, MathInline } from "./mathNodes";
 import { RepeatingTaskItem, TaskRepeatExtension } from "./taskRepeat";
 import { SyncedBlock } from "./syncedBlock";
+import { NestedBlock, NestedBlockKeys } from "./nestedBlock";
 import { t } from "@nootion/shared";
 
 /** Extensions shared by the collaborative editor and the read-only public view. Keep both schemas identical. */
@@ -50,6 +52,8 @@ export function baseExtensions(opts: {
   navigate?: (path: string) => void;
   /** Inside a synced block: the synced blocks it is in (see SyncedBlock). */
   syncedAncestors?: string[];
+  /** Blocks of plugins that aren't installed, found in the page: kept as placeholders (see useContentGuard). */
+  missingPluginBlocks?: MissingPluginBlock[];
 }): AnyExtension[] {
   return [
     StarterKit.configure({
@@ -82,6 +86,8 @@ export function baseExtensions(opts: {
     DetailsContent,
     Columns,
     Column,
+    NestedBlock.configure({ pageId: opts.pageId ?? null }),
+    NestedBlockKeys,
     // PDFs show their pages in the app, not in public views (their highlights are for the people of the server).
     FileAttachment.configure({ preview: !opts.publicToken }),
     PageLink.configure(opts.pageLink ?? {}),
@@ -97,7 +103,7 @@ export function baseExtensions(opts: {
     SyncedBlock.configure({ pageId: opts.publicToken ? null : (opts.pageId ?? null), ancestors: opts.syncedAncestors ?? [] }),
     ...WIDGETS.map((w) => w.configure({ publicToken: opts.publicToken ?? null, pageId: opts.publicToken ? null : (opts.pageId ?? null) })),
     WidgetCommands,
-    ...pluginNodes(opts.plugins, opts.publicToken ? null : (opts.pageId ?? null)),
+    ...pluginNodes(opts.plugins, opts.publicToken ? null : (opts.pageId ?? null), opts.missingPluginBlocks),
     BlockAttributes,
     HandleTargets,
     ColumnResize,

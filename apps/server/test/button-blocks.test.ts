@@ -1,3 +1,6 @@
+import { eq } from "drizzle-orm";
+import { databaseProperties } from "../src/db/schema.js";
+import { CONTENT_VERSION, CONTENT_VERSION_HEADER } from "@nootion/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import * as Y from "yjs";
@@ -18,8 +21,9 @@ async function database(workspaceId: string) {
   const d = (await owner.post("/api/databases", { workspaceId, parentId: null, title: "Demo" })).json().database;
   return { id: d.id as string, title: d.properties.find((p: { type: string }) => p.type === "title").id as string };
 }
+// The sync routes also expect the blocks the calling app knows (CONTENT_VERSION), as the desktop app sends them.
 const as = (t: string) => (method: "GET" | "POST" | "PUT" | "PATCH", url: string, payload?: object) =>
-  app.inject({ method, url, headers: { authorization: `Bearer ${t}` }, ...(payload ? { payload } : {}) });
+  app.inject({ method, url, headers: { authorization: `Bearer ${t}`, [CONTENT_VERSION_HEADER]: String(CONTENT_VERSION) }, ...(payload ? { payload } : {}) });
 
 beforeEach(async () => {
   app = await makeApp();
@@ -85,6 +89,22 @@ describe("form buttons for agents", () => {
     const { revision } = await list();
     expect((await as(token)("PATCH", `/api/pages/${page}/button-blocks`, { blockId: "b1", label: "x", expectedRevision: revision })).statusCode).toBeGreaterThanOrEqual(400);
     expect((await list()).blocks[0].steps).toEqual([{ type: "webhook" }]);
+  });
+
+  it("lets a token write neither page content into a step, nor alter an older webhook column", async () => {
+    const copy = await create([addRow(near, "{{ page.content }}")]);
+    expect(copy.statusCode).toBeGreaterThanOrEqual(400);
+    // Line breaks inside the braces are no way around it.
+    expect((await create([addRow(near, "{{\n= 20 + 22}}")])).statusCode).toBeGreaterThanOrEqual(400);
+    const config = { button: { label: "Go", steps: [{ type: "webhook", url: "https://example.org/hook" }] } };
+    const made = (await owner.post(`/api/databases/${near.id}/properties`, { name: "Go", type: "button", config })).json();
+    const property = made.property ?? made.database.properties.find((p: { name: string }) => p.name === "Go");
+    // Saved before webhooks could be signed: no `sign` at all.
+    const stored = app.db.select().from(databaseProperties).where(eq(databaseProperties.id, property.id)).get()!.config as typeof config;
+    delete (stored.button.steps[0] as { sign?: boolean }).sign;
+    app.db.update(databaseProperties).set({ config: stored }).where(eq(databaseProperties.id, property.id)).run();
+    const same = await as(token)("PATCH", `/api/databases/${near.id}/properties/${property.id}`, { config: stored });
+    expect(same.statusCode, same.body).toBe(200);
   });
 
   it("keeps a button pushed by sync with a token to the steps the token may write", async () => {

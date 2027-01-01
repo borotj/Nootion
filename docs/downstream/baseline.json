@@ -1,6 +1,6 @@
 {
   "upstream": "https://github.com/btronquo/Nootion",
-  "stable_tag": "v6.2.0",
-  "stable_revision": "9eefe08cccb86d9e96b18a7ff03de193765edcdc",
+  "stable_tag": "v6.4.0",
+  "stable_revision": "4380239b228133ab5f76c3cb948e51804fc23b7d",
   "initial_develop_revision": "af82ebacd98b847b50d9ed8e0ff5b568a350d3d9"
 }

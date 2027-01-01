@@ -1,5 +1,5 @@
 import { describeImportedViews, markImportedViewReviewed } from "../notion/view-diagnostics.js";
-import { assertTokenButton } from "../button-guard.js";
+import { assertTokenButton, assertTokenButtons, limitedButton } from "../button-guard.js";
 import { parseSliceRequest, sliceLinkedView } from "../view-slice.js";
 import { createHash, createHmac, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -9,7 +9,10 @@ import {
   createDatabaseInput,
   initialDatabaseView,
   createPropertyInput,
+  duplicatePropertyInput,
+  COMPUTED_TYPES,
   rowInput,
+  bulkUpdateRowsInput,
   moveRowInput,
   updatePropertyInput,
   updateViewInput,
@@ -62,7 +65,7 @@ import { HttpError, notFound, parseBody, requireUser } from "../http.js";
 import { CAN_CREATE_ROOT_PAGES, getPageRole, requirePageRole, requireWorkspaceRole } from "../permissions.js";
 import { nextPosition } from "../pages.js";
 import { copyTree } from "../templates.js";
-import { readContent, writeContent } from "../collab.js";
+import { readContent, writeContent, type ProseMirrorNode } from "../collab.js";
 import { pageBlocks } from "../dashboard-blocks.js";
 import { requireMappable } from "../map-blocks.js";
 import { validateBodyPreview, validateRowLimit, validatePreviewSelection, withOptionIds } from "../view-settings.js";
@@ -72,7 +75,7 @@ import { fileGallery, galleryPreviewManifest, selectGalleryPreview } from "../ga
 import { sendGalleryPreview } from "../attachments.js";
 import { recordAgentVersion } from "../history.js";
 import { canReadSynced, inlineSyncedBlocks } from "../synced-blocks.js";
-import { markdownOptions, parseMarkdown } from "../markdown-in.js";
+import { checkContent, markdownOptions, parseMarkdown } from "../markdown-in.js";
 import {
   collectPeople,
   readFileProperties,
@@ -290,6 +293,21 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
     }
   };
 
+  /**
+   * A copied row (duplicate, row template) keeps its two-way links only to databases the user may edit: the linked rows
+   * get the copy in their cell too, a change they couldn't make themselves.
+   */
+  const dropUnreachableTwins = (userId: string, properties: DatabaseProperty[], props: Record<string, CellValue>) => {
+    let changed = false;
+    for (const p of properties) {
+      if (p.type !== "relation" || !p.config.twinPropertyId || !p.config.databaseId || !(p.id in props)) continue;
+      if (atLeast(getPageRole(db, userId, p.config.databaseId), "editor")) continue;
+      delete props[p.id];
+      changed = true;
+    }
+    return changed;
+  };
+
   /** A row as the client shows it, with the relation titles it references. */
   const rowResponse = (userId: string, databaseId: string, rowId: string) => {
     const properties = listProperties(db, databaseId);
@@ -406,6 +424,7 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
       ...input,
       position: nextPosition(db, input.workspaceId, input.parentId),
       userId: user.id,
+      fullWidth: user.fullWidthPages,
     });
     const { page, role } = requireDatabase(db, user.id, id, "viewer");
     // Rows added another way (synced from a device, moved in…) get their number when the database is read.
@@ -809,6 +828,54 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
     };
   });
 
+  /**
+   * A copy of a column, with its settings and its values, put right after it. A relation's copy is one-way (its twin
+   * stays with the original), and the copy of a sub-items or dependencies column is a plain relation.
+   */
+  app.post<{ Params: { id: string; propId: string } }>("/:id/properties/:propId/duplicate", async (req) => {
+    const user = requireUser(req);
+    const input = parseBody(duplicatePropertyInput, req.body);
+    requireDatabase(db, user.id, req.params.id, "editor", { structure: true });
+    const properties = listProperties(db, req.params.id);
+    const prop = properties.find((p) => p.id === req.params.propId);
+    if (!prop) throw notFound();
+    if (prop.type === "title") throw new HttpError(400, "title_duplicate", t("error.titleDuplicate"));
+    const config: PropertyConfig = structuredClone(prop.config);
+    // A button column copied with a token keeps only what the token may write (see button-guard.ts).
+    if (config.button) config.button = limitedButton(db, user.id, config.button) ?? config.button;
+    delete config.twinPropertyId;
+    delete config.role;
+    delete config.shiftDependents;
+    if (prop.type === "relation") config.twinPropertyId = null;
+    // Values that the server works out (unique ids are given again below) are not copied.
+    const copies = !COMPUTED_TYPES.includes(prop.type) && prop.type !== "unique_id";
+    const id = randomUUID();
+    db.transaction((tx) => {
+      // Right after the original: the columns after it move one place on.
+      for (const p of properties) {
+        if (p.position > prop.position)
+          tx.update(databaseProperties)
+            .set({ position: p.position + 1 })
+            .where(eq(databaseProperties.id, p.id))
+            .run();
+      }
+      tx.insert(databaseProperties)
+        .values({ id, databaseId: req.params.id, name: input.name, type: prop.type, config, position: prop.position + 1 })
+        .run();
+      if (!copies) return;
+      for (const r of listRowPages(tx, req.params.id)) {
+        const value = r.props?.[prop.id];
+        if (value === undefined || value === null) continue;
+        tx.update(pages)
+          .set({ props: { ...r.props, [id]: structuredClone(value) } })
+          .where(eq(pages.id, r.id))
+          .run();
+      }
+    });
+    if (prop.type === "unique_id") assignUniqueIds(db, req.params.id);
+    return { property: listProperties(db, req.params.id).find((p) => p.id === id) };
+  });
+
   app.delete<{ Params: { id: string; propId: string } }>("/:id/properties/:propId", async (req) => {
     const user = requireUser(req);
     requireDatabase(db, user.id, req.params.id, "editor", { structure: true });
@@ -993,11 +1060,11 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
     const bulk = bulkRequest(req, "create");
     const { page: database } = requireDatabase(db, user.id, req.params.id, "editor");
     const properties = listProperties(db, database.id);
-    const md = (req.body as { markdown?: unknown } | null)?.markdown;
+    const { markdown: md, content } = (req.body as { markdown?: unknown; content?: unknown } | null) ?? {};
     const key: ReceiptKey | undefined = bulk && { userId: user.id, databaseId: database.id, operationId: bulk.operationId };
     const fingerprint = bulk && digest({ kind: "create", input, markdown: md ?? null });
     if (bulk) {
-      if (input.title !== undefined || input.templateId !== undefined || input.after !== undefined) throw new HttpError(400, "invalid_bulk_input", "Use values and optional Markdown.");
+      if (input.title !== undefined || input.templateId !== undefined || input.after !== undefined || content !== undefined) throw new HttpError(400, "invalid_bulk_input", "Use values and optional Markdown.");
       assertUnambiguousValues(properties, input.values);
     }
     input.values = valuesByIds(properties, input.values);
@@ -1008,6 +1075,18 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
     }
     const { values, title } = validateValues(db, properties, null, input.values);
     checkRoleLinks(db, database.id, properties, null, values);
+    // The row's page content, given at once through the API: Markdown, or `content` as the editor's JSON. Checked
+    // before anything is reserved or written, so that bad content creates nothing.
+    let doc: ProseMirrorNode | null = null;
+    if (typeof md === "string" && md.trim()) doc = parseMarkdown(md.slice(0, 2_000_000), markdownOptions(req.headers));
+    else if (content !== undefined && content !== null) {
+      try {
+        doc = checkContent(content, user.id);
+      } catch (e) {
+        throw new HttpError(400, "bad_content", t("error.badContent", { reason: (e as Error).message }));
+      }
+      assertTokenButtons(db, user.id, doc);
+    }
     const position = nextPosition(db, database.workspaceId, database.id);
     // Without a choice, new rows start from the database's default template.
     const templateId = input.templateId === undefined ? database.defaultTemplateId : input.templateId;
@@ -1015,7 +1094,8 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
     if (input.templateId && !template) throw notFound();
     {
       // Values declared unique: refused before anything is reserved or written (the template's own cells count).
-      const base = template ? { ...(db.select({ props: pages.props }).from(pages).where(eq(pages.id, template.id)).get()?.props ?? {}) } as Record<string, unknown> : {};
+      const base = template ? { ...(db.select({ props: pages.props }).from(pages).where(eq(pages.id, template.id)).get()?.props ?? {}) } as Record<string, CellValue> : {};
+      dropUnreachableTwins(user.id, properties, base);
       for (const [k, v] of Object.entries(values)) {
         if (v === null) delete base[k];
         else base[k] = v;
@@ -1035,6 +1115,7 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
         if (template) {
           const copy = tx.select({ props: pages.props, title: pages.title }).from(pages).where(eq(pages.id, id)).get()!;
           const props = { ...(copy.props ?? {}) } as Record<string, CellValue>;
+          dropUnreachableTwins(user.id, properties, props);
           for (const [k, v] of Object.entries(values)) {
             if (v === null) delete props[k];
             else props[k] = v;
@@ -1059,6 +1140,7 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
             title: title ?? input.title ?? "",
             icon: input.icon ?? null,
             props: values,
+            fullWidth: user.fullWidthPages,
             position,
             createdBy: user.id,
           })
@@ -1069,10 +1151,8 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
       });
       if (input.after !== undefined) db.transaction((tx) => placeRow(tx, database.id, id, input.after ?? null));
       assignUniqueIds(db, database.id);
-      // The row's page content, given at once through the API.
-      const markdown = (req.body as { markdown?: unknown } | null)?.markdown;
-      if (typeof markdown === "string" && markdown.trim()) {
-        await writeContent(app.collab, db, id, parseMarkdown(markdown.slice(0, 2_000_000), markdownOptions(req.headers)));
+      if (doc) {
+        await writeContent(app.collab, db, id, doc);
         recordAgentVersion(db, id, readContent(app.collab, db, id), user.id);
       }
       if (!fromAutomation(req)) {
@@ -1140,6 +1220,53 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
     };
   });
 
+  /**
+   * Writes checked cell values to a row (and its title), with what follows: two-way relations, sub-items and the
+   * rows waiting on its dates. Returns the row before and after, for the automations. `guard` runs first inside the
+   * transaction and can give up the write; `done` runs last inside it.
+   */
+  const writeRow = (
+    userId: string,
+    databaseId: string,
+    rowId: string,
+    properties: DatabaseProperty[],
+    values: Record<string, CellValue>,
+    change: { title?: string; icon?: string | null },
+    hooks: { guard?: (tx: DbLike) => boolean; done?: (tx: DbLike) => void } = {},
+  ) => {
+    const snapshot = rowSnapshot(db, databaseId, rowId);
+    const applied = db.transaction((tx) => {
+      if (hooks.guard && !hooks.guard(tx)) return false;
+      const current = tx.select({ props: pages.props }).from(pages).where(eq(pages.id, rowId)).get()!;
+      const before = { ...(current.props ?? {}) } as Record<string, CellValue>;
+      const props = { ...before };
+      for (const [k, v] of Object.entries(values)) {
+        if (v === null) delete props[k];
+        else props[k] = v;
+      }
+      tx.update(pages)
+        .set({
+          props,
+          updatedAt: new Date(),
+          updatedBy: userId,
+          ...(change.title !== undefined ? { title: change.title } : {}),
+          ...(change.icon !== undefined ? { icon: change.icon } : {}),
+        })
+        .where(eq(pages.id, rowId))
+        .run();
+      for (const p of properties) {
+        if (p.type === "relation" && p.id in values)
+          syncTwin(tx, p, rowId, (before[p.id] as string[] | null) ?? [], (props[p.id] as string[] | null) ?? []);
+      }
+      afterRoleLinks(tx, properties, rowId, values, before);
+      // Rows waiting on this one follow its dates, when the database asks for it.
+      shiftDependents(tx, databaseId, properties, rowId, before, props);
+      hooks.done?.(tx);
+      return true;
+    });
+    return { applied, before: snapshot, after: applied ? rowSnapshot(db, databaseId, rowId) : undefined };
+  };
+
   app.patch<{ Params: { id: string; rowId: string } }>("/:id/rows/:rowId", async (req) => {
     const user = requireUser(req);
     const input = parseBody(rowInput, req.body);
@@ -1172,48 +1299,23 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
       }
       assertUnique(db, req.params.id, req.params.rowId, next, Object.keys(values), visibleRow(user.id, req.params.id));
     }
-    const snapshot = rowSnapshot(db, req.params.id, req.params.rowId);
     if (key) {
       const reservation = reserveReceipt(db, { ...key, kind: "update", rowId: req.params.rowId, digest: fingerprint! }, lifecycle());
       if (!reservation.fresh) return bulkResponse(priorResult(reservation.receipt, fingerprint!, receiptVisibility(user.id, req.params.id, reservation.receipt.rowId)));
     }
     try {
-      const applied = db.transaction((tx) => {
-        if (key && bulk?.expectedRevision && rowRevision(tx, req.params.id, req.params.rowId, listProperties(tx, req.params.id)) !== bulk.expectedRevision) {
+      const { applied, before, after } = writeRow(user.id, req.params.id, req.params.rowId, properties, values, { title: title ?? input.title, icon: input.icon }, {
+        guard: (tx) => {
+          if (!key || !bulk?.expectedRevision || rowRevision(tx, req.params.id, req.params.rowId, listProperties(tx, req.params.id)) === bulk.expectedRevision) return true;
           markConflict(tx, key, lifecycle());
           return false;
-        }
-        const current = tx.select({ props: pages.props }).from(pages).where(eq(pages.id, req.params.rowId)).get()!;
-        const before = { ...(current.props ?? {}) } as Record<string, CellValue>;
-        const props = { ...before };
-        for (const [k, v] of Object.entries(values)) {
-          if (v === null) delete props[k];
-          else props[k] = v;
-        }
-        const newTitle = title ?? input.title;
-        tx.update(pages)
-          .set({
-            props,
-            updatedAt: new Date(),
-            updatedBy: user.id,
-            ...(newTitle !== undefined ? { title: newTitle } : {}),
-            ...(input.icon !== undefined ? { icon: input.icon } : {}),
-          })
-          .where(eq(pages.id, req.params.rowId))
-          .run();
-        for (const p of properties) {
-          if (p.type === "relation" && p.id in values)
-            syncTwin(tx, p, req.params.rowId, (before[p.id] as string[] | null) ?? [], (props[p.id] as string[] | null) ?? []);
-        }
-        afterRoleLinks(tx, properties, req.params.rowId, values, before);
-        // Rows waiting on this one follow its dates, when the database asks for it.
-        shiftDependents(tx, req.params.id, properties, req.params.rowId, before, props);
-        if (key) markCore(tx, key);
-        return true;
+        },
+        done: (tx) => {
+          if (key) markCore(tx, key);
+        },
       });
       if (!applied) return bulkResponse({ status: "conflict", code: "stale_revision" });
-      const after = rowSnapshot(db, req.params.id, req.params.rowId);
-      if (snapshot && after && !fromAutomation(req)) await app.automations.rowChanged({ databaseId: req.params.id, rowId: req.params.rowId, before: snapshot, after });
+      if (before && after && !fromAutomation(req)) await app.automations.rowChanged({ databaseId: req.params.id, rowId: req.params.rowId, before, after });
       if (key) {
         if (!receiptVisibility(user.id, req.params.id, req.params.rowId)) throw notFound();
         const historicalRevision = rowRevision(db, req.params.id, req.params.rowId, listProperties(db, req.params.id));
@@ -1229,6 +1331,56 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
       req.log.error({ err: error }, "Bulk update did not reach its completion boundary");
       return bulkResponse({ status: "indeterminate", code: "operation_incomplete" });
     }
+  });
+
+  // The same value in one column of several rows (the rows selected in a view). Every row is checked before any is
+  // changed: one the user can't edit, or locked, changes none.
+  app.post<{ Params: { id: string } }>("/:id/rows/update", async (req) => {
+    const user = requireUser(req);
+    const input = parseBody(bulkUpdateRowsInput, req.body);
+    const ids = [...new Set(input.ids)];
+    for (const id of ids) assertUnlocked(requireRow(db, user.id, req.params.id, id, "editor").page);
+    const properties = listProperties(db, req.params.id);
+    const prop = findProperty(properties, input.propertyId);
+    if (!prop) throw new HttpError(400, "unknown_property", t("error.unknownProperty"));
+    // Titles stay each row's own; files belong to the row they were uploaded to (they can only be cleared).
+    if (prop.type === "title" || (prop.type === "file" && input.value != null)) throw new HttpError(400, "invalid_value", t("error.invalidValue", { name: prop.name }));
+    // Lists (options, rows of a relation, people) can also have values added to or removed from each row's own.
+    const list = prop.type === "multi_select" || prop.type === "relation" || prop.type === "person";
+    if (input.mode !== "set" && !list) throw new HttpError(400, "invalid_value", t("error.invalidValue", { name: prop.name }));
+    const raw = list && typeof input.value === "string" ? [input.value] : (input.value ?? null);
+    const given = valuesByIds(properties, { [prop.id]: raw })[prop.id];
+    checkRelationAccess(user.id, properties, { [prop.id]: given });
+    // Each row's new value: the one given, or (a list) its own values with the given ones added or removed.
+    const planned = ids.map((rowId) => {
+      let value = given;
+      if (input.mode !== "set") {
+        const props = (db.select({ props: pages.props }).from(pages).where(eq(pages.id, rowId)).get()?.props ?? {}) as Record<string, CellValue>;
+        const own = Array.isArray(props[prop.id]) ? (props[prop.id] as string[]) : [];
+        const picked = Array.isArray(given) ? (given as string[]) : [];
+        value = input.mode === "add" ? [...own, ...picked.filter((o) => !own.includes(o))] : own.filter((o) => !picked.includes(o));
+      }
+      const { values, title } = validateValues(db, properties, rowId, { [prop.id]: value });
+      checkRoleLinks(db, req.params.id, properties, rowId, values);
+      return { rowId, values, title };
+    });
+    // One transaction: each row is checked against those already written, so that a value declared unique is refused
+    // even when the same edit would give it to two rows, and then nothing changes.
+    const changes = db.transaction(() =>
+      planned.map((p) => {
+        const next = { ...(db.select({ props: pages.props }).from(pages).where(eq(pages.id, p.rowId)).get()?.props ?? {}) } as Record<string, unknown>;
+        for (const [k, v] of Object.entries(p.values)) {
+          if (v === null) delete next[k];
+          else next[k] = v;
+        }
+        assertUnique(db, req.params.id, p.rowId, next, Object.keys(p.values), visibleRow(user.id, req.params.id));
+        return { rowId: p.rowId, ...writeRow(user.id, req.params.id, p.rowId, properties, p.values, { title: p.title }) };
+      }),
+    );
+    if (!fromAutomation(req)) {
+      for (const c of changes) if (c.before && c.after) await app.automations.rowChanged({ databaseId: req.params.id, rowId: c.rowId, before: c.before, after: c.after });
+    }
+    return { ok: true, updated: changes.length };
   });
 
   // Copies a row (cells, content, subpages, files) right after it, as Notion does.
@@ -1254,10 +1406,8 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
       // Values declared unique are left empty in the copy.
       const constrained = new Set(listUniqueConstraints(tx, database.id).flatMap((c) => c.propertyIds));
       const ids = properties.filter((p) => (p.type === "unique_id" || p.config.role === "children" || constrained.has(p.id)) && p.id in props);
-      if (ids.length) {
-        for (const p of ids) delete props[p.id];
-        tx.update(pages).set({ props }).where(eq(pages.id, id)).run();
-      }
+      for (const p of ids) delete props[p.id];
+      if (dropUnreachableTwins(user.id, properties, props) || ids.length) tx.update(pages).set({ props }).where(eq(pages.id, id)).run();
       // Two-way relations: the linked rows point to the copy too.
       for (const p of properties) if (p.type === "relation" && Array.isArray(props[p.id]) && (props[p.id] as string[]).length) syncTwin(tx, p, id, [], props[p.id] as string[]);
       placeRow(tx, database.id, id, req.params.rowId);

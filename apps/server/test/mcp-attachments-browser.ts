@@ -845,6 +845,8 @@ try {
     files: app.db.select().from(attachments).all(),
     local: app.db.select().from(pages).all().filter(p => bindingIds.has(p.id)),
   });
+  // Imported files wait for the one-minute text extraction tick: read them now, so it cannot change rows between the snapshots.
+  await app.extractor.drain();
   const preserved = snapshots();
   const priorJob = (await reportStatus()).id;
   notion.editNotes("Synthetic remote change after move.");

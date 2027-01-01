@@ -11,20 +11,26 @@ import { getPageRole } from "./permissions.js";
 /**
  * A button runs with the rights of whoever clicks it, which may be far more than the API token that wrote it. So a
  * button written with a token may only do what that token could do itself: change what its spaces hold, without
- * computed texts (they read with the clicker's rights) and without sending anything out. Buttons people made are
+ * computed texts or page content (they read with the clicker's rights) and without sending anything out. Buttons people made are
  * left as they are, as long as a token writes them back unchanged.
  */
-const COMPUTED = /\{\{\s*(=|calc\.)/i;
+const COMPUTED = /\{\{\s*(=|calc\.|page\.content)/i;
+
+/** Whether any text of a step is computed, tested as written (its JSON form would hide line breaks). */
+const computed = (value: unknown): boolean =>
+  typeof value === "string"
+    ? COMPUTED.test(value)
+    : !!value && typeof value === "object" && Object.entries(value).some(([key, v]) => computed(key) || computed(v));
 
 function reaches(db: Db, userId: string, step: ButtonStep, inside: ReadonlySet<string>): boolean {
-  if (step.type === "webhook" || step.type === "open" || COMPUTED.test(JSON.stringify(step))) return false;
+  if (step.type === "webhook" || step.type === "open" || computed(step)) return false;
   const targets = step.type === "add_row" ? [step.databaseId] : step.type === "create_page" ? [step.parentId, step.templateId] : [];
   // getPageRole only answers for pages within the token's spaces.
   return targets.every((id) => !id || inside.has(id) || !!getPageRole(db, userId, id));
 }
 
 const refused = () =>
-  new HttpError(403, "button_out_of_scope", "A button written with an API token may only use databases and pages the token reaches, without webhooks, links to open, formulas or calculations.");
+  new HttpError(403, "button_out_of_scope", "A button written with an API token may only use databases and pages the token reaches, without webhooks, links to open, formulas, calculations or page content.");
 
 function buttonsOf(doc: ProseMirrorNode | null | undefined, out: unknown[] = []): unknown[] {
   if (doc?.type === "buttonBlock") out.push(doc.attrs?.config);
@@ -44,8 +50,14 @@ function reachesSource(db: Db, userId: string, source: FormChoiceSource, inside:
  * The settings without the steps and choice sources the current token may not write; null when nothing has to change.
  * `inside` holds the pages of a template file being used: they don't exist yet, and go where the token writes.
  */
+/** Settings saved before webhooks could be signed say nothing of it: the same as not signed. */
+const unsigned = (config: unknown): unknown =>
+  JSON.parse(JSON.stringify(config ?? null, function (this: { type?: unknown }, key, value) {
+    return key === "sign" && value === false && this.type === "webhook" ? undefined : value;
+  }));
+
 export function limitedButton(db: Db, userId: string, config: unknown, existing: unknown[] = [], inside: ReadonlySet<string> = new Set()): ButtonConfig | null {
-  if (!currentTokenScope() || existing.some((e) => isDeepStrictEqual(e, config))) return null;
+  if (!currentTokenScope() || existing.some((e) => isDeepStrictEqual(unsigned(e), unsigned(config)))) return null;
   const parsed = buttonConfigSchema.safeParse(config);
   // Settings the server can't read never run.
   if (!parsed.success) return null;

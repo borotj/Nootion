@@ -22,8 +22,8 @@ afterEach(async () => {
   await app.close();
 });
 
-async function connect() {
-  const token = (await boris.post("/api/tokens", { name: "Agent", workspaceIds: [space], readOnly: false, expiresInDays: null })).json().token as string;
+async function connect(spaces = [space]) {
+  const token = (await boris.post("/api/tokens", { name: "Agent", workspaceIds: spaces, readOnly: false, expiresInDays: null })).json().token as string;
   const client = new McpClient({ name: "test", version: "1.0.0" });
   await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${token}` } } }));
   return async (name: string, args: Record<string, unknown> = {}) => {
@@ -60,9 +60,9 @@ describe("MCP page content fidelity", () => {
     expect(last.map((n) => n.text).join("")).toBe("under lit [[Name]] %%kept%%");
   });
 
-  it("leaves REST Markdown as it was", async () => {
+  it("reads callouts in REST Markdown too", async () => {
     expect((await boris.put(`/api/pages/${pageId}/content`, { markdown: "> 💡 Tip" })).statusCode).toBe(200);
-    expect((await content())[0]!.type).toBe("blockquote");
+    expect((await content())[0]!.type).toBe("callout");
   });
 
   it("changes nothing when the page is written back as read", async () => {
@@ -96,6 +96,54 @@ describe("MCP page content fidelity", () => {
     expect((await mcp("replace_page_content", { pageId, markdown: "Only this", confirmLoss: true })).error).toBe(false);
     // A calendar without a source has no Markdown: a rewrite cannot drop it.
     expect((await content()).map((n) => n.type)).toEqual(["paragraph", "calendarBlock"]);
+  });
+
+  it("never flattens blocks indented under a block of text", async () => {
+    const nested = (): Node => ({ type: "nestedBlock", content: [p("Parent"), p("Child")] });
+    await set([h("Notes"), nested(), p("Tail")]);
+    const before = await content();
+    const mcp = await connect();
+    const markdown = await read();
+    // Written back as read, or edited around: the blocks stay indented.
+    expect((await mcp("replace_page_content", { pageId, markdown })).error).toBe(false);
+    expect((await mcp("replace_page_content", { pageId, markdown: markdown.replace("Tail", "End") })).error).toBe(false);
+    expect((await content())[1]).toEqual(before[1]);
+    // Changed: refused by every rewrite, the block tools included, and nothing moves.
+    const changed = (await read()).replace("Child", "Other");
+    const now = await content();
+    for (const res of [
+      await mcp("replace_page_content", { pageId, markdown: changed }),
+      await mcp("replace_page_section", { pageId, heading: "Notes", markdown: "Parent\n\nOther\n\nEnd" }),
+      await mcp("update_page_block", { pageId, path: [1], markdown: "Parent\n\nOther", expectedRevision: JSON.parse((await mcp("list_page_blocks", { pageId })).text).revision }),
+    ]) {
+      expect(res.error).toBe(true);
+      expect(res.text).toContain("nestedBlock");
+    }
+    expect(await content()).toEqual(now);
+  });
+
+  it("ends a section at a heading that holds indented blocks, and leaves that one whole", async () => {
+    await set([h("A"), p("In A"), { type: "nestedBlock", content: [h("B"), p("Child")] }, p("In B")]);
+    const before = await content();
+    const mcp = await connect();
+    const res = await mcp("replace_page_section", { pageId, heading: "A", markdown: "New" });
+    expect(res.error, res.text).toBe(false);
+    expect((await content()).slice(2)).toEqual(before.slice(2));
+    expect((await mcp("replace_page_section", { pageId, heading: "B", markdown: "New" })).text).toContain("indented");
+    // The same for a heading indented under a block of text.
+    await set([h("A"), p("In A"), { type: "nestedBlock", content: [p("Line"), h("C")] }, p("In C")]);
+    const again = await content();
+    expect((await mcp("replace_page_section", { pageId, heading: "A", markdown: "New" })).error).toBe(false);
+    expect((await content()).slice(2)).toEqual(again.slice(2));
+  });
+
+  it("keeps wiki syntax as written in a captured note", async () => {
+    // The inbox is in the personal space.
+    const mcp = await connect([space, await boris.personalWorkspace()]);
+    const res = await mcp("capture_to_inbox", { title: "Note", text: "see [[Roadmap]] and %%kept%%" });
+    expect(res.error, res.text).toBe(false);
+    const saved = (await boris.get(`/api/pages/${JSON.parse(res.text).id}/content`)).json().content.content as Node[];
+    expect(saved[0]!.content!.map((n) => n.text).join("")).toBe("see [[Roadmap]] and %%kept%%");
   });
 
   it("applies the same rule inside a section", async () => {

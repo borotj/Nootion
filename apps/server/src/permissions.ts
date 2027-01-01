@@ -119,6 +119,26 @@ export function getPageRole(db: Db, userId: string, pageId: string, opts: { incl
   return roleFromChain(db, userId, chain);
 }
 
+/** Everyone who may edit the page (members of its space, people and groups it or a page above is shared with). */
+export function pageEditorIds(db: Db, pageId: string): string[] {
+  const chain = getChain(db, pageId);
+  if (!chain.length) return [];
+  const candidates = new Set<string>();
+  for (const r of db
+    .select({ userId: effectiveWorkspaceMembers.userId })
+    .from(effectiveWorkspaceMembers)
+    .where(eq(effectiveWorkspaceMembers.workspaceId, chain[0].workspaceId))
+    .all())
+    candidates.add(r.userId);
+  for (const r of db
+    .select({ userId: effectivePagePermissions.userId })
+    .from(effectivePagePermissions)
+    .where(inArray(effectivePagePermissions.pageId, chain.map((c) => c.id)))
+    .all())
+    candidates.add(r.userId);
+  return [...candidates].filter((id) => atLeast(roleFromChain(db, id, chain), "editor"));
+}
+
 /**
  * Which of these pages, all children of `parentId`, the user can read, worked out in two queries whatever their number.
  * Space roles and shares only ever add access down the tree, so a live child of a page the user can read, in the

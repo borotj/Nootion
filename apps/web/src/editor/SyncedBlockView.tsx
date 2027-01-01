@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { EditorContent, NodeViewWrapper, useEditor, type NodeViewProps } from "@tiptap/react";
+import { EditorContent, NodeViewWrapper, useEditor, type Editor, type NodeViewProps } from "@tiptap/react";
 import Collaboration from "@tiptap/extension-collaboration";
 import CollaborationCaret from "@tiptap/extension-collaboration-caret";
 import { HocuspocusProvider } from "@hocuspocus/provider";
@@ -11,12 +11,14 @@ import { Copy, ExternalLink, Plus, RefreshCw, Unlink } from "lucide-react";
 import { atLeast, t, type ClientPluginInfo, type PageSummary, type SyncedBlockInfo, type SyncedBlockSummary, type UserDirectoryEntry, type GroupSummary } from "@nootion/shared";
 import { api, ApiError } from "../lib/api";
 import { PAGE_DB_PREFIX } from "../lib/offline";
+import { collabUrl, useAppOutdated, watchOutdated } from "../lib/collab";
 import { useSession } from "../lib/session";
 import { keys, searchRowsToMention, useRefreshPages } from "../lib/queries";
 import { pageTitle } from "../lib/tree";
 import { pageIcon } from "../lib/icons";
 import { useIsTouch } from "../lib/mobile";
 import { usePlugins } from "../plugins/registry";
+import { schemaKey, useContentGuard, type ContentGuard } from "./contentGuard";
 import { Popover } from "../database/Popover";
 import { baseExtensions } from "./extensions";
 import { createSuggestionExtension } from "./suggestion";
@@ -168,10 +170,6 @@ function SyncedContent({
   );
 }
 
-function collabUrl(): string {
-  return `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/collab`;
-}
-
 /** The synced block's own editor, on the hidden page holding its content: live, kept offline, as any page. */
 function SyncedEditor({ id, editable, ancestors, plugins }: { id: string; editable: boolean; ancestors: string[]; plugins: ClientPluginInfo[] }) {
   const [collab, setCollab] = useState<{ doc: Y.Doc; provider: HocuspocusProvider } | null>(null);
@@ -179,15 +177,23 @@ function SyncedEditor({ id, editable, ancestors, plugins }: { id: string; editab
     const doc = new Y.Doc();
     const local = new IndexeddbPersistence(PAGE_DB_PREFIX + id, doc);
     const provider = new HocuspocusProvider({ url: collabUrl(), name: id, document: doc, token: "session" });
+    const unwatch = watchOutdated(provider);
     setCollab({ doc, provider });
     return () => {
+      unwatch();
       provider.destroy();
       void local.destroy();
       doc.destroy();
     };
   }, [id]);
   if (!collab) return null;
-  return <InnerEditor key={id} id={id} editable={editable} ancestors={ancestors} plugins={plugins} doc={collab.doc} provider={collab.provider} />;
+  return <GuardedEditor key={id} id={id} editable={editable} ancestors={ancestors} plugins={plugins} doc={collab.doc} provider={collab.provider} />;
+}
+
+/** Built again with a new schema when the content holds blocks it doesn't have (see useContentGuard). */
+function GuardedEditor(props: Omit<Parameters<typeof InnerEditor>[0], "guard" | "onContentError">) {
+  const { guard, onContentError } = useContentGuard(props.doc);
+  return <InnerEditor key={`${guard.generation}:${schemaKey(props.plugins)}`} {...props} guard={guard} onContentError={onContentError} />;
 }
 
 /** Blocks of the "/" menu left out inside a synced block: they would make pages under its hidden page. */
@@ -200,6 +206,8 @@ function InnerEditor({
   plugins,
   doc,
   provider,
+  guard,
+  onContentError,
 }: {
   id: string;
   editable: boolean;
@@ -207,6 +215,8 @@ function InnerEditor({
   plugins: ClientPluginInfo[];
   doc: Y.Doc;
   provider: HocuspocusProvider;
+  guard: ContentGuard;
+  onContentError: (props: { editor: Editor }) => void;
 }) {
   const { user } = useSession();
   const qc = useQueryClient();
@@ -236,8 +246,18 @@ function InnerEditor({
   const editor = useEditor(
     {
       editable,
+      // Shared content the schema lacks stops the sync instead of being deleted (see useContentGuard).
+      enableContentCheck: !guard.lenient,
+      onContentError,
       extensions: [
-        ...baseExtensions({ collaborative: true, plugins, pageId: id, navigate: (path) => navigateRef.current(path), syncedAncestors: ancestors }),
+        ...baseExtensions({
+          collaborative: true,
+          plugins,
+          pageId: id,
+          navigate: (path) => navigateRef.current(path),
+          syncedAncestors: ancestors,
+          missingPluginBlocks: guard.missing,
+        }),
         Collaboration.configure({ document: doc }),
         CollaborationCaret.configure({ provider, user: { name: user?.name ?? "?", color: colorFor(user?.id ?? "") } }),
         createSuggestionExtension("slashCommands", "/", slashItems(ctx, NOT_INSIDE), t("editor.noCommand")),
@@ -257,9 +277,12 @@ function InnerEditor({
     [doc, provider],
   );
   editorRef.current = editor;
+  // The server was updated since this app was loaded (the page says so): no more edits until it is reloaded.
+  // Or it holds blocks this version doesn't know: it stays as it is, read-only.
+  const outdated = useAppOutdated() || guard.unknown;
   useEffect(() => {
-    editor?.setEditable(editable);
-  }, [editor, editable]);
+    editor?.setEditable(editable && !outdated);
+  }, [editor, editable, outdated]);
   // "Synced in 3 pages" follows: someone may have pasted it elsewhere.
   useEffect(() => {
     const refresh = () => void qc.invalidateQueries({ queryKey: syncedKey(id) });
