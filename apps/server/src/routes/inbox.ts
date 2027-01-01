@@ -4,6 +4,7 @@ import { parseBody, requireUser } from "../http.js";
 import { capture, ensureInbox, inboxItems } from "../inbox.js";
 import { requirePageRole } from "../permissions.js";
 import { fromAutomation } from "../automations.js";
+import { markdownOptions } from "../markdown-in.js";
 
 /** Each user's inbox: quick notes, filed later. */
 export const inboxRoutes: FastifyPluginAsync = async (app) => {
@@ -24,7 +25,7 @@ export const inboxRoutes: FastifyPluginAsync = async (app) => {
   app.post("/inbox", async (req) => {
     const user = requireUser(req);
     const inboxId = inboxOf(user.id, "editor");
-    const page = await capture(db, app.collab, user.id, parseBody(captureInput, req.body));
+    const page = await capture(db, app.collab, user.id, parseBody(captureInput, req.body), markdownOptions(req.headers));
     // Automations of the inbox ("a page is added") go off once the note is written.
     if (!fromAutomation(req)) await app.automations.pageAdded(inboxId, page.id);
     return { page };

@@ -69,7 +69,7 @@ Texts may hold variables between double braces, inserted by clicking them under 
 | `{{today}}`, `{{now}}` | The date (and time) of the person clicking. |
 | `{{user}}`, `{{user.email}}`, `{{me}}` | Their name, email, and id (for person columns). |
 | `{{page.title}}`, `{{page.url}}` | The page the button is in (for a button column: the row). |
-| `{{page.content}}` | That page's content, in Markdown (for a page added: the new page's). |
+| `{{page.content}}` | That page's content, in Markdown (for a page added: the new page's). A synced block is copied only when it lives in the page's space and everyone who may edit where it is shown can read it. |
 | `{{row.title}}`, `{{row.<column>}}`, `{{row.id}}` | The current row's values, by column name. |
 | `{{form.<field>}}` | An answer to the form, by field name. |
 | `{{created.title}}`, `{{created.url}}`, `{{created.id}}` | The last page or row a step created. |
@@ -112,7 +112,7 @@ Fields are text, long text, number, date, choice, checkbox or person, each possi
 button is clicked; its answers then fill the steps' `{{form.<field>}}`.
 
 Agents connected through [MCP](MCP.md#form-buttons) can add and change form buttons that add rows. A button written with an
-API token never reaches further than the token.
+API token never reaches further than the token, and can't copy `{{page.content}}`.
 
 ### Choices from a column
 

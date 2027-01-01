@@ -22,8 +22,8 @@ afterEach(async () => {
   await app.close();
 });
 
-async function connect() {
-  const token = (await boris.post("/api/tokens", { name: "Agent", workspaceIds: [space], readOnly: false, expiresInDays: null })).json().token as string;
+async function connect(spaces = [space]) {
+  const token = (await boris.post("/api/tokens", { name: "Agent", workspaceIds: spaces, readOnly: false, expiresInDays: null })).json().token as string;
   const client = new McpClient({ name: "test", version: "1.0.0" });
   await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${token}` } } }));
   return async (name: string, args: Record<string, unknown> = {}) => {
@@ -120,6 +120,25 @@ describe("MCP page content fidelity", () => {
       expect(res.text).toContain("nestedBlock");
     }
     expect(await content()).toEqual(now);
+  });
+
+  it("ends a section at a heading that holds indented blocks, and leaves that one whole", async () => {
+    await set([h("A"), p("In A"), { type: "nestedBlock", content: [h("B"), p("Child")] }, p("In B")]);
+    const before = await content();
+    const mcp = await connect();
+    const res = await mcp("replace_page_section", { pageId, heading: "A", markdown: "New" });
+    expect(res.error, res.text).toBe(false);
+    expect((await content()).slice(2)).toEqual(before.slice(2));
+    expect((await mcp("replace_page_section", { pageId, heading: "B", markdown: "New" })).text).toContain("indented");
+  });
+
+  it("keeps wiki syntax as written in a captured note", async () => {
+    // The inbox is in the personal space.
+    const mcp = await connect([space, await boris.personalWorkspace()]);
+    const res = await mcp("capture_to_inbox", { title: "Note", text: "see [[Roadmap]] and %%kept%%" });
+    expect(res.error, res.text).toBe(false);
+    const saved = (await boris.get(`/api/pages/${JSON.parse(res.text).id}/content`)).json().content.content as Node[];
+    expect(saved[0]!.content!.map((n) => n.text).join("")).toBe("see [[Roadmap]] and %%kept%%");
   });
 
   it("applies the same rule inside a section", async () => {

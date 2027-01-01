@@ -192,3 +192,26 @@ describe("automations of a page", () => {
     expect((await boris.delete(`/api/automations/${made.id}`)).statusCode).toBe(200);
   });
 });
+
+describe("page content sent by an automation", () => {
+  it("writes out a synced block of the page's space, not one from another space", async () => {
+    const shared = (await boris.post("/api/workspaces", { name: "Team" })).json().workspace.id as string;
+    const block = async (workspaceId: string, text: string) => {
+      const host = await boris.createPage(workspaceId, "Host");
+      const content = [{ type: "paragraph", content: [{ type: "text", text }] }];
+      return (await boris.post(`/api/pages/${host}/synced-blocks`, { content })).json().id as string;
+    };
+    const near = await block(shared, "team words");
+    const far = await block(ws, "private words");
+    const page = await boris.createPage(shared, "Inbox");
+    await boris.post(`/api/pages/${page}/automations`, { trigger: { type: "page_added" }, steps: [{ type: "webhook", url: hook }] });
+
+    const content = { type: "doc", content: [near, far].map((sourceId) => ({ type: "syncedBlock", attrs: { sourceId } })) };
+    const res = await boris.post("/api/pages", { workspaceId: shared, parentId: page, title: "Note", content });
+    expect(res.statusCode, res.body).toBe(200);
+    await settle();
+    expect(received).toHaveLength(1);
+    expect(received[0]!.raw).toContain("team words");
+    expect(received[0]!.raw).not.toContain("private words");
+  });
+});

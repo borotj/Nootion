@@ -21,6 +21,7 @@ import {
   type FormulaResult,
   type RunButtonInput,
   type RunButtonResult,
+  atLeast,
 } from "@nootion/shared";
 import type { Db } from "./db/index.js";
 import { attachFormFile, type FormFiles } from "./button-files.js";
@@ -31,7 +32,7 @@ import { toMarkdown } from "./markdown.js";
 import { canReadSynced, inlineSyncedBlocks } from "./synced-blocks.js";
 import { canReadAs, evaluateExpression, listProperties, getRowPage, toRow } from "./databases.js";
 import { getPageMeta } from "./pages.js";
-import { requirePageRole } from "./permissions.js";
+import { getPageRole, requirePageRole, pageEditorIds } from "./permissions.js";
 import { HttpError, notFound } from "./http.js";
 import type { UserRow } from "./users.js";
 import { ACT_AS_HEADER, INTERNAL_HEADER, INTERNAL_SECRET } from "./internal.js";
@@ -464,10 +465,20 @@ export function formulaText(result: FormulaResult | null): string {
   }
 }
 
-/** A page's content as Markdown, as GET /pages/:id/content gives it (synced blocks written out, as the user reads them). */
+/**
+ * A page's content as Markdown, for {{page.content}}. What a button copies can end up where other people, or the API
+ * token that put a synced block in the page, read it: a synced block is written out only when it lives in the page's
+ * space and everyone who may edit where it is shown can read it.
+ */
 function pageMarkdown(app: FastifyInstance, userId: string, pageId: string): string {
+  const { db } = app;
   const base = app.config.appUrl;
-  return toMarkdown(inlineSyncedBlocks(app.db, readContent(app.collab, app.db, pageId), canReadSynced(app.db, userId)), {
+  const spaceOf = (id: string) => db.select({ id: pages.workspaceId }).from(pages).where(eq(pages.id, id)).get()?.id;
+  const space = spaceOf(pageId);
+  const mine = canReadSynced(db, userId);
+  const shown = (id: string, holder: string | null) =>
+    mine(id) && spaceOf(id) === space && pageEditorIds(db, holder ?? pageId).every((editor) => atLeast(getPageRole(db, editor, id), "viewer"));
+  return toMarkdown(inlineSyncedBlocks(db, readContent(app.collab, db, pageId), shown), {
     file: (id) => `${base}/api/attachments/${id}`,
     page: (id) => `${base}/page/${id}`,
   });

@@ -29,7 +29,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   approved at startup, and saving a button approves its steps only when the link already ran with your rights and was
   still open; the `whoami` tool, `content` and `format: "json"` over MCP are not in this build yet. A public form whose
   steps changed now answers as unknown (404) instead of closed (410). Desktop and Android apps older than the server
-  are refused at sync until updated.
+  are refused at sync until updated. A `{{page.content}}` copy leaves out synced blocks from another space or that an
+  editor of the page can't read, and a button written with an API token can't use it. Moving from upstream v6.3.x or
+  v6.4.0, public button links that upstream had approved start paused: approve them again.
 - Synchronized with upstream v6.2.0 (includes v6.0.1 and v6.1.0). One migration renumbered after the downstream ones (data folders of upstream v6.1.0 and v6.2.0 upgrade). A column is dragged with a mouse or a pen, not by touch. The view search looks in every row of a linked view.
 
 ### Fixed

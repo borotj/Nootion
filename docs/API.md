@@ -34,7 +34,7 @@ Page versions written with a token are marked with its name in the page's histor
 A token can't change your account, other tokens, sharing or public links, delete pages for good (the trash keeps
 what it deletes), or use the administration. It can delete an attachment no page uses any more; that one is gone for good.
 A button runs with the rights of whoever clicks it, so one written with a token may only name databases, pages and
-templates the token reaches, without webhooks, links to open, formulas or calculations (`403 button_out_of_scope`).
+templates the token reaches, without webhooks, links to open, formulas, calculations or `{{page.content}}` (`403 button_out_of_scope`).
 Copies of buttons made with a token (duplication, templates) keep only those steps. Automations and recurring templates
 saved with a token keep running within the token's spaces.
 `GET`, `POST` and `PATCH /api/pages/:id/button-blocks` read, add and change [form buttons](MCP.md#form-buttons).
@@ -284,6 +284,10 @@ Use `contains_id` and `not_contains_id` only on a relation property, with one li
 
 Native single-space sync of relation-identity views (GET /api/sync/:workspaceId/changes and POST /api/sync/:workspaceId/push; attachment bytes use PUT /api/sync/:workspaceId/attachments/:id) requires explicit peer support (`relationIdentityFilters=1` on pull, echoed as `true`, and `relationIdentityFilters: true` on push). The source, linked host (when applicable) and target must be authorized within the replicated space. An incompatible or unavailable identity view rejects its affected batch without advancing the cursor or transmitting a redacted canonical view. Legacy-only batches keep their existing contract. This can block a replica until the reference is repaired or the peer upgraded; it does not retroactively revoke previously downloaded offline data.
 
+Every `/api/sync/…` request says which editor blocks the caller knows, in the `x-nootion-content-version` header (the
+server answers with its own). A caller that sends none, or an older one, gets `426 app_outdated`: desktop apps and
+scripts that sync with a token have to be updated with the server.
+
 ### File property readback
 
 `POST /api/databases/:id/query` accepts optional `includeFileProperties: true`.
@@ -349,7 +353,7 @@ lifts the limit.
 | --- | --- |
 | `GET /api/databases/:id/automations` | The database's automations, each with its latest `runs` (5 by default, `?runs=20` for all kept): `at`, `rowId`, `rowTitle`, `error` (null when it went well), `status` (`ok`, `error` or `skipped` when nothing was left to run) and `durationMs` (null for runs from before it was recorded). Readers of the database may list them, with webhook addresses and bodies hidden; changing them needs the "editor" role. |
 | `POST /api/databases/:id/automations` | Creates one: `{ "name"?, "enabled"?, "trigger", "steps" }`. |
-| `GET /api/pages/:id/automations`, `POST /api/pages/:id/automations` | The same for a page (the inbox, for one). |
+| `GET /api/pages/:id/automations`, `POST /api/pages/:id/automations` | The same for a page (the inbox, for one). Signed-in session only: API tokens are refused. |
 | `PUT /api/automations/:id` | Replaces it (same body). |
 | `POST /api/automations/:id/enabled` | Pauses or resumes it: `{ "enabled": false }`. |
 | `DELETE /api/automations/:id` | Deletes it. |

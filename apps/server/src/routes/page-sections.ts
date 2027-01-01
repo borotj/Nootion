@@ -22,16 +22,21 @@ const sectionInput = z.object({
 
 const plainText = (node: ProseMirrorNode): string => node.type === "text" ? node.text ?? "" : (node.content ?? []).map(plainText).join("");
 
+/** The block a root block reads as first: a block holding indented blocks (nestedBlock) is known by its first one. */
+const head = (node: ProseMirrorNode) => (node.type === "nestedBlock" ? node.content?.[0] ?? node : node);
+
 /** The root blocks under a unique top-level heading, up to the next heading of the same or a higher level. */
 export function sectionRange(doc: ProseMirrorNode, heading: string): { from: number; to: number } {
   const blocks = doc.content ?? [];
-  const matches = blocks.flatMap((node, index) => node.type === "heading" && plainText(node).trim() === heading ? [index] : []);
+  const matches = blocks.flatMap((node, index) => head(node).type === "heading" && plainText(head(node)).trim() === heading ? [index] : []);
   if (!matches.length) throw new HttpError(404, "section_not_found", "No top-level heading has this exact text.");
   if (matches.length > 1) throw invalid("Several top-level headings have this text; make it unique first.");
   const start = matches[0]!;
+  // Its indented blocks read as part of the section, but belong to the heading: a rewrite would repeat or move them.
+  if (blocks[start]!.type === "nestedBlock") throw invalid("This heading has blocks indented under it; rewrite the page, or move them out first.");
   const level = Number(blocks[start]!.attrs?.level ?? 1);
   let end = start + 1;
-  while (end < blocks.length && !(blocks[end]!.type === "heading" && Number(blocks[end]!.attrs?.level ?? 1) <= level)) end++;
+  while (end < blocks.length && !(head(blocks[end]!).type === "heading" && Number(head(blocks[end]!).attrs?.level ?? 1) <= level)) end++;
   return { from: start + 1, to: end };
 }
 

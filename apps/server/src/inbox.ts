@@ -4,7 +4,7 @@ import { t, type CaptureInput, type InboxItem } from "@nootion/shared";
 import type { Db } from "./db/index.js";
 import { pages, users, workspaceMembers, workspaces } from "./db/schema.js";
 import { linkChildPage, writeContent, type Collab } from "./collab.js";
-import { API_MARKDOWN, parseMarkdown } from "./markdown-in.js";
+import { API_MARKDOWN, parseMarkdown, type MarkdownInOptions } from "./markdown-in.js";
 import { getPageRole } from "./permissions.js";
 import { nextPosition, toSummary } from "./pages.js";
 import { startsFullWidth } from "./users.js";
@@ -66,7 +66,7 @@ export function splitNote(input: CaptureInput): { title: string; markdown: strin
 }
 
 /** Drops a note in the user's inbox, as a subpage they file later by moving it. */
-export async function capture(db: Db, collab: Collab, userId: string, input: CaptureInput) {
+export async function capture(db: Db, collab: Collab, userId: string, input: CaptureInput, options: MarkdownInOptions = API_MARKDOWN) {
   const inboxId = ensureInbox(db, userId);
   const inbox = db.select({ workspaceId: pages.workspaceId }).from(pages).where(eq(pages.id, inboxId)).get()!;
   const { title, markdown } = splitNote(input);
@@ -83,7 +83,7 @@ export async function capture(db: Db, collab: Collab, userId: string, input: Cap
     })
     .returning()
     .get();
-  if (markdown) await writeContent(collab, db, page.id, parseMarkdown(markdown, API_MARKDOWN));
+  if (markdown) await writeContent(collab, db, page.id, parseMarkdown(markdown, options));
   await linkChildPage(collab, db, inboxId, page);
   return toSummary(page);
 }
