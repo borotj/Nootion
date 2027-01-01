@@ -53,7 +53,7 @@ import { syncReminders } from "../reminders.js";
 import { listBacklinks } from "../backlinks.js";
 import { getSnapshot, listVersions, recordAgentVersion, recordSnapshot } from "../history.js";
 import { currentTokenScope } from "../api-tokens.js";
-import { assertTokenButtons } from "../button-guard.js";
+import { assertTokenButtons, restoreWebhooks } from "../button-guard.js";
 import { applyBlockPlan, planBlockRestore, type BlockPlan } from "../block-restore.js";
 import {
   editContent,
@@ -67,7 +67,7 @@ import {
 } from "../collab.js";
 import { toMarkdown } from "../markdown.js";
 import { fromAutomation, rowSnapshot } from "../automations.js";
-import { checkContent, fromMcp, markdownOptions, parseMarkdown } from "../markdown-in.js";
+import { checkContent, checkStructure, fromMcp, markdownOptions, parseMarkdown } from "../markdown-in.js";
 import { assertUnlocked, lockedError } from "../locks.js";
 import { appendDocToPage } from "../attachments.js";
 import { keepMapBlocks, MAP_NODE, missingMapBlocks } from "../map-blocks.js";
@@ -137,7 +137,9 @@ export const pageRoutes: FastifyPluginAsync = async (app) => {
     if (input.markdown !== undefined) return parseMarkdown(input.markdown, markdownOptions(headers));
     if (input.content !== undefined) {
       try {
-        return checkContent(input.content, userId, undefined, kept);
+        const doc = checkContent(input.content, userId, undefined, kept);
+        if (fromMcp(headers)) checkStructure(doc, kept);
+        return doc;
       } catch (e) {
         throw new HttpError(400, "bad_content", t("error.badContent", { reason: (e as Error).message }));
       }
@@ -171,6 +173,7 @@ export const pageRoutes: FastifyPluginAsync = async (app) => {
     // An agent rewriting the editor's JSON it read keeps the mentions and dates it left as they were.
     const doc = contentInput(req.body, user.id, req.headers, false, fromMcp(req.headers) ? current.content : [])!;
     const { keepMapBlocks: keepMaps, confirmLoss, markdown } = parseBody(contentBody, req.body ?? {});
+    if (fromMcp(req.headers) && markdown === undefined) restoreWebhooks(doc, current);
     const options = markdownOptions(req.headers);
     // Markdown cannot write map blocks back, so any is lost; the editor's JSON loses those it no longer holds.
     if (keepMaps) keepMapBlocks(markdown !== undefined ? (current.content ?? []) : missingMapBlocks(current, doc));

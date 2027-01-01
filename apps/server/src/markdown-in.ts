@@ -1,4 +1,4 @@
-import { isDeepStrictEqual } from "node:util";
+import { add, nodeKey, take } from "./node-keys.js";
 import { randomUUID } from "node:crypto";
 import type { ProseMirrorNode } from "./collab.js";
 import { isPlayableAudio, OPTION_COLORS } from "@nootion/shared";
@@ -420,19 +420,61 @@ const MAX_LATEX = 10_000;
 
 export class ContentError extends Error {}
 
+const URL_ATTRS = ["src", "url", "href"];
+/** Nodes that live in a line of text; everything else is a block. */
+const INLINE = new Set(["text", "hardBreak", "userMention", "dateMention", "mathInline", "pageLink"]);
+/** Blocks that only hold some kinds, and those kinds, which go nowhere else. */
+const HOLDS: Record<string, string[]> = {
+  bulletList: ["listItem"], orderedList: ["listItem"], taskList: ["taskItem"], table: ["tableRow"],
+  tableRow: ["tableCell", "tableHeader"], columns: ["column"], details: ["detailsSummary", "detailsContent"],
+};
+const PARTS = new Set(Object.values(HOLDS).flat());
+
+/**
+ * Refuses content the editor could not hold: it drops such blocks when the page is next opened. For content an agent
+ * writes by hand; the blocks of `kept` written back unchanged are left as they are.
+ */
+export function checkStructure(doc: ProseMirrorNode, kept: ProseMirrorNode[] = []) {
+  const known = new Set(kept.map(nodeKey));
+  const walk = (node: ProseMirrorNode) => {
+    // A line of text; a code block and a toggle's title hold plain text only.
+    const line = node.type === "paragraph" || node.type === "heading";
+    const plain = node.type === "codeBlock" || node.type === "detailsSummary";
+    const only = HOLDS[node.type];
+    for (const child of node.content ?? []) {
+      const plugin = child.type.startsWith("plugin_");
+      const fits = plain
+        ? child.type === "text"
+        : line ? INLINE.has(child.type) || plugin : only ? only.includes(child.type) : !INLINE.has(child.type) && !PARTS.has(child.type);
+      if (!fits) throw new ContentError(`a "${child.type}" cannot be directly inside a "${node.type}"`);
+      walk(child);
+    }
+    if ((node.type === "listItem" || node.type === "taskItem") && node.content?.[0]?.type !== "paragraph")
+      throw new ContentError(`a "${node.type}" starts with a paragraph`);
+  };
+  for (const block of doc.content ?? []) {
+    if (known.has(nodeKey(block))) continue;
+    walk({ type: "doc", content: [block] });
+  }
+}
+
 /**
  * Checks ProseMirror JSON sent through the API: known blocks and marks only, safe addresses, at most `maxNodes` nodes.
  * Dates keep a reminder only when it is the sender's own; others get new ids.
  */
 export function checkContent(json: unknown, userId: string, maxNodes = 20_000, kept: ProseMirrorNode[] = []): ProseMirrorNode {
   let count = 0;
-  // Mentions and dates already there: one written back unchanged stays its author's, with its reminder (each once).
-  const stamped: ProseMirrorNode[] = [];
+  // Mentions and dates already there (each once), and addresses already there: what is written back unchanged stays.
+  const stamped = new Map<string, number>();
+  const urls = new Set<unknown>();
   const collect = (node: ProseMirrorNode) => {
-    if (node.type === "userMention" || node.type === "dateMention") stamped.push(node);
+    if (node.type === "userMention" || node.type === "dateMention") add(stamped, nodeKey({ type: node.type, attrs: node.attrs }));
+    for (const key of URL_ATTRS) if (node.attrs?.[key]) urls.add(node.attrs[key]);
+    for (const m of node.marks ?? []) if (m.type === "link") urls.add(m.attrs?.href);
     node.content?.forEach(collect);
   };
   kept.forEach(collect);
+  const safe = (url: unknown) => SAFE_URL.test(String(url)) || urls.has(url);
   const walk = (value: unknown, depth: number): ProseMirrorNode => {
     if (++count > maxNodes || depth > 50) throw new ContentError("too large");
     if (!value || typeof value !== "object") throw new ContentError("not a node");
@@ -444,7 +486,7 @@ export function checkContent(json: unknown, userId: string, maxNodes = 20_000, k
       const marks = (Array.isArray(n.marks) ? n.marks : []).filter(
         (m) =>
           MARKS.has(m?.type) &&
-          (m.type !== "link" || SAFE_URL.test(String(m.attrs?.href ?? ""))) &&
+          (m.type !== "link" || safe(m.attrs?.href ?? "")) &&
           (!COLOR_MARKS.has(m.type) || isOptionColor(m.attrs?.color)),
       );
       const copy = (m: (typeof marks)[number]) =>
@@ -452,10 +494,8 @@ export function checkContent(json: unknown, userId: string, maxNodes = 20_000, k
       return marks.length ? { type: "text", text: n.text, marks: marks.map(copy) } : { type: "text", text: n.text };
     }
     let attrs = n.attrs && typeof n.attrs === "object" ? { ...n.attrs } : undefined;
-    const same = stamped.findIndex((k) => k.type === n.type && isDeepStrictEqual(k.attrs, attrs));
-    if (same >= 0) stamped.splice(same, 1);
-    else if (attrs) {
-      for (const key of ["src", "url", "href"]) if (key in attrs && attrs[key] !== null && !SAFE_URL.test(String(attrs[key]))) attrs[key] = null;
+    if (!take(stamped, nodeKey({ type: n.type, attrs })) && attrs) {
+      for (const key of URL_ATTRS) if (key in attrs && attrs[key] !== null && !safe(attrs[key])) attrs[key] = null;
       // A mention sent through the API is the sender's.
       if (n.type === "userMention") attrs = { ...attrs, id: typeof attrs.id === "string" && attrs.id ? attrs.id : randomUUID(), by: userId };
       // An equation is its LaTeX, as text: never longer than the editor draws.

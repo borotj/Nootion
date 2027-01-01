@@ -350,6 +350,47 @@ describe("MCP tools for upstream 6.3 and 6.4", () => {
     expect((await mcp("replace_page_content", { pageId, content: without, removeMapBlocks: true })).error).toBe(false);
   });
 
+  it("hides webhook addresses from the JSON an agent reads, and keeps them when written back", async () => {
+    const config = { label: "Ping", steps: [{ type: "webhook", url: "https://example.org/hook", body: "token" }], form: null };
+    await set([{ type: "buttonBlock", attrs: { id: "b1", config } }, p("Old")]);
+    const before = await content();
+    const mcp = await connect();
+    const shown = await mcp("read_page", { pageId, format: "json" });
+    expect(shown.text).not.toContain("example.org");
+    expect(shown.text).not.toContain("token");
+    const doc = await readJson(mcp);
+    const res = await mcp("replace_page_content", { pageId, content: { type: "doc", content: [doc.content[0]!, p("New")] } });
+    expect(res.error, res.text).toBe(false);
+    expect((await content())[0]).toEqual(before[0]);
+  });
+
+  it("refuses content the editor would drop, and keeps links already there", async () => {
+    await set([{ type: "paragraph", content: [{ type: "text", text: "Call", marks: [{ type: "link", attrs: { href: "tel:+15550100" } } as never] }] }]);
+    const mcp = await connect();
+    await writeContent(app.collab, app.db, pageId, { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Call", marks: [{ type: "link", attrs: { href: "tel:+15550100" } }] }] }] });
+    const doc = await readJson(mcp);
+    expect((await mcp("replace_page_content", { pageId, content: { type: "doc", content: [...doc.content, p("More")] } })).error).toBe(false);
+    expect((await content())[0]).toEqual(doc.content[0]);
+    const text = { type: "text", text: "x" };
+    for (const bad of [{ type: "paragraph", content: [p("In")] }, { type: "blockquote", content: [text] }, { type: "listItem", content: [p("Alone")] }, { type: "details", content: [{ type: "detailsSummary", content: [{ type: "hardBreak" }] }, { type: "detailsContent", content: [p("In")] }] }, { type: "bulletList", content: [{ type: "listItem", content: [{ type: "bulletList" }] }] }, text]) {
+      for (const name of ["append_to_page", "replace_page_content"]) expect((await mcp(name, { pageId, content: { type: "doc", content: [bad] } })).error, JSON.stringify(bad)).toBe(true);
+    }
+  });
+
+  it("only adds a synced block whose source the token can read", async () => {
+    const hidden = (await boris.post("/api/workspaces", { name: "Hidden" })).json().workspace.id;
+    const source = await boris.post(`/api/pages/${await boris.createPage(hidden, "Secret")}/synced-blocks`, {});
+    const sourceId = source.json().id as string;
+    expect(sourceId).toBeTruthy();
+    const other = (await boris.post("/api/databases", { workspaceId: space, parentId: null, title: "Rows" })).json().database.id as string;
+    const mcp = await connect();
+    const synced = { type: "doc", content: [{ type: "syncedBlock", attrs: { sourceId } }] };
+    for (const name of ["append_to_page", "replace_page_content"]) expect((await mcp(name, { pageId, content: synced })).text).toContain("synced");
+    for (const [name, args] of [["create_page", { spaceId: space, title: "New" }], ["add_database_row", { databaseId: other, values: {} }]] as const)
+      expect((await mcp(name, { ...args, content: synced })).text, name).toContain("synced");
+    expect((await (await connect([space, hidden]))("append_to_page", { pageId, content: synced })).error).toBe(false);
+  });
+
   it("describes, duplicates and freezes columns", async () => {
     const mcp = await connect();
     const database = (await boris.post("/api/databases", { workspaceId: space, parentId: null, title: "Items" })).json().database.id as string;

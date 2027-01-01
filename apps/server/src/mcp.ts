@@ -8,6 +8,7 @@ import { contentRevision, pageBlocks } from "./dashboard-blocks.js";
 import { mapBlockCreate, mapBlockUpdate } from "./map-block-contract.js";
 import { MAP_NODE } from "./map-blocks.js";
 import { allViewFilters, describeFormatRules, COVER_GRADIENTS, CALC_FUNCTIONS, hostRelationProperty, visualNumericProperty, visualGroupProperty, OPTION_COLORS, SEARCH_KINDS, VIEW_TYPES, ROW_LIMIT_VIEWS, isRelationIdentityOperator, isRelationIdentityValue, propertyConfigSchema, propertiesDisplaySchema, propertyVisibilitySchema, type DatabaseRow, type DatabaseViewInfo, uniqueIdText, type PropertyConfig, type PropertyType, type CellValue, type DatabaseProperty, type RelatedRow, type UniqueConstraint, type WorkspaceSummary, automationTriggerSchema, buttonStepSchema, buttonBlockCreate, buttonBlockUpdate, type Automation, DESCRIPTION_MAX } from "@nootion/shared";
+import { withoutWebhooks } from "./button-guard.js";
 import { findTokenUser, type TokenScope } from "./api-tokens.js";
 import { englishErrorsHeader } from "./i18n.js";
 import { MARKDOWN_HEADER } from "./markdown-in.js";
@@ -393,7 +394,8 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     },
     async () => {
       const { user } = await call<{ user: { id: string; name: string; email: string; role: string } }>("GET", "/auth/me");
-      return json({ id: user.id, name: user.name, email: user.email, role: user.role, connection: { name: scope.name, spaceIds: scope.workspaceIds, readOnly: scope.readOnly } });
+      const { workspaces } = await call<{ workspaces: { id: string }[] }>("GET", "/workspaces");
+      return json({ id: user.id, name: user.name, email: user.email, role: user.role, connection: { name: scope.name, spaceIds: workspaces.map((w) => w.id), readOnly: scope.readOnly } });
     },
   );
 
@@ -469,7 +471,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
           if (revision && db.revision) head.revision = db.revision;
         }
       }
-      return text(`${JSON.stringify(head, null, 1)}\n\n${format === "json" ? JSON.stringify(content.content) : content.markdown}`);
+      return text(`${JSON.stringify(head, null, 1)}\n\n${format === "json" ? JSON.stringify(withoutWebhooks(content.content)) : content.markdown}`);
     },
   );
 
@@ -1436,7 +1438,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     "replace_page_content",
     {
       title: "Rewrite a page",
-      description: "Replaces all of a page's content with this Markdown (or the editor's JSON: what it leaves out is removed, unchanged mentions and dates stay as they are). The previous content stays in the page's history. Read the page first. A block written back as read_page returns it is kept as it is (colors, page links, files, columns); changing or leaving out a block that Markdown cannot express (charts, widgets, buttons, column groups, colors…) is refused unless confirmLoss. A block with no Markdown at all (table of contents) stays in place; delete_page_block removes it.",
+      description: "Replaces all of a page's content with this Markdown (or the editor's JSON: whatever it leaves out, charts and buttons included, is removed without asking; unchanged mentions and dates stay as they are. The refusals and confirmLoss below are about Markdown). The previous content stays in the page's history. Read the page first. A block written back as read_page returns it is kept as it is (colors, page links, files, columns); changing or leaving out a block that Markdown cannot express (charts, widgets, buttons, column groups, colors…) is refused unless confirmLoss. A block with no Markdown at all (table of contents) stays in place; delete_page_block removes it.",
       inputSchema: { pageId: id("page"), markdown: markdown.optional(), content: content.optional(), removeMapBlocks: z.boolean().optional().describe("Accept that map blocks in the replaced content are removed. Default false: the call is refused."), confirmLoss: z.boolean().optional().describe("Accept losing what Markdown cannot write back (the refusal lists it). Default false.") },
       annotations: { ...write, destructiveHint: true, idempotentHint: true },
     },
@@ -1577,7 +1579,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     "duplicate_database_property",
     {
       title: "Duplicate database property",
-      description: "Copies a column, with its settings and values, right after the original. A two-way relation's copy is one-way; computed values and unique ids are not copied but worked out again.",
+      description: "Copies a column, with its settings and values, right after the original. A two-way relation's copy is one-way; computed values and unique ids are not copied but worked out again; a button column's copy keeps only the steps the token may write.",
       inputSchema: { databaseId: id("database"), propertyId: id("property"), name: z.string().trim().min(1).max(100).describe("The copy's name, not used by another column.") },
       annotations: write,
     },

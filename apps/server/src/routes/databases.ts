@@ -75,7 +75,7 @@ import { fileGallery, galleryPreviewManifest, selectGalleryPreview } from "../ga
 import { sendGalleryPreview } from "../attachments.js";
 import { recordAgentVersion } from "../history.js";
 import { canReadSynced, inlineSyncedBlocks } from "../synced-blocks.js";
-import { checkContent, markdownOptions, parseMarkdown } from "../markdown-in.js";
+import { checkContent, markdownOptions, parseMarkdown, checkStructure, fromMcp } from "../markdown-in.js";
 import {
   collectPeople,
   readFileProperties,
@@ -1082,6 +1082,7 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
     else if (content !== undefined && content !== null) {
       try {
         doc = checkContent(content, user.id);
+        if (fromMcp(req.headers)) checkStructure(doc);
       } catch (e) {
         throw new HttpError(400, "bad_content", t("error.badContent", { reason: (e as Error).message }));
       }

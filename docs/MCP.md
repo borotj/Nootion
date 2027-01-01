@@ -129,7 +129,10 @@ The runtime tool catalogue (`tools/list`) and its input schemas are the authorit
 `create_page`, `append_to_page`, `replace_page_content` and `add_database_row` take `content`, the editor's JSON
 (`{"type": "doc", "content": [...]}`), instead of `markdown`, for what Markdown cannot say: colors, columns, mentions,
 dates, indented blocks. `read_page` gives it with `format: "json"`. It is checked like API content (known blocks and
-marks, safe addresses, [button limits](#form-buttons)). A rewrite from JSON removes what the JSON leaves out; mentions
+marks; unsafe addresses the page did not already hold are dropped; [button limits](#form-buttons)), and content the
+editor could not hold (a block inside a paragraph, a list item without a paragraph) is refused. A synced block may only
+show a source the token can read. Buttons are read without their webhook addresses; written back unchanged, they keep
+them. A rewrite from JSON removes what the JSON leaves out, without `content_loss`; mentions
 and dates written back unchanged keep their author and reminder, and map blocks still need `removeMapBlocks: true` to
 be removed. New or changed mentions and dates are the token's user's.
 
