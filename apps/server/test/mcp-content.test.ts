@@ -130,6 +130,11 @@ describe("MCP page content fidelity", () => {
     expect(res.error, res.text).toBe(false);
     expect((await content()).slice(2)).toEqual(before.slice(2));
     expect((await mcp("replace_page_section", { pageId, heading: "B", markdown: "New" })).text).toContain("indented");
+    // The same for a heading indented under a block of text.
+    await set([h("A"), p("In A"), { type: "nestedBlock", content: [p("Line"), h("C")] }, p("In C")]);
+    const again = await content();
+    expect((await mcp("replace_page_section", { pageId, heading: "A", markdown: "New" })).error).toBe(false);
+    expect((await content()).slice(2)).toEqual(again.slice(2));
   });
 
   it("keeps wiki syntax as written in a captured note", async () => {

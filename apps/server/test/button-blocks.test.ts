@@ -94,6 +94,8 @@ describe("form buttons for agents", () => {
   it("lets a token write neither page content into a step, nor alter an older webhook column", async () => {
     const copy = await create([addRow(near, "{{ page.content }}")]);
     expect(copy.statusCode).toBeGreaterThanOrEqual(400);
+    // Line breaks inside the braces are no way around it.
+    expect((await create([addRow(near, "{{\n= 20 + 22}}")])).statusCode).toBeGreaterThanOrEqual(400);
     const config = { button: { label: "Go", steps: [{ type: "webhook", url: "https://example.org/hook" }] } };
     const made = (await owner.post(`/api/databases/${near.id}/properties`, { name: "Go", type: "button", config })).json();
     const property = made.property ?? made.database.properties.find((p: { name: string }) => p.name === "Go");

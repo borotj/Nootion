@@ -16,8 +16,14 @@ import { getPageRole } from "./permissions.js";
  */
 const COMPUTED = /\{\{\s*(=|calc\.|page\.content)/i;
 
+/** Whether any text of a step is computed, tested as written (its JSON form would hide line breaks). */
+const computed = (value: unknown): boolean =>
+  typeof value === "string"
+    ? COMPUTED.test(value)
+    : !!value && typeof value === "object" && Object.entries(value).some(([key, v]) => computed(key) || computed(v));
+
 function reaches(db: Db, userId: string, step: ButtonStep, inside: ReadonlySet<string>): boolean {
-  if (step.type === "webhook" || step.type === "open" || COMPUTED.test(JSON.stringify(step))) return false;
+  if (step.type === "webhook" || step.type === "open" || computed(step)) return false;
   const targets = step.type === "add_row" ? [step.databaseId] : step.type === "create_page" ? [step.parentId, step.templateId] : [];
   // getPageRole only answers for pages within the token's spaces.
   return targets.every((id) => !id || inside.has(id) || !!getPageRole(db, userId, id));

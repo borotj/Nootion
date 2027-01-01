@@ -25,6 +25,10 @@ const plainText = (node: ProseMirrorNode): string => node.type === "text" ? node
 /** The block a root block reads as first: a block holding indented blocks (nestedBlock) is known by its first one. */
 const head = (node: ProseMirrorNode) => (node.type === "nestedBlock" ? node.content?.[0] ?? node : node);
 
+/** Whether a block is, or holds among its indented blocks, a heading that ends a section of this level. */
+const ends = (node: ProseMirrorNode, level: number): boolean =>
+  node.type === "nestedBlock" ? !!node.content?.some((child) => ends(child, level)) : node.type === "heading" && Number(node.attrs?.level ?? 1) <= level;
+
 /** The root blocks under a unique top-level heading, up to the next heading of the same or a higher level. */
 export function sectionRange(doc: ProseMirrorNode, heading: string): { from: number; to: number } {
   const blocks = doc.content ?? [];
@@ -36,7 +40,7 @@ export function sectionRange(doc: ProseMirrorNode, heading: string): { from: num
   if (blocks[start]!.type === "nestedBlock") throw invalid("This heading has blocks indented under it; rewrite the page, or move them out first.");
   const level = Number(blocks[start]!.attrs?.level ?? 1);
   let end = start + 1;
-  while (end < blocks.length && !(head(blocks[end]!).type === "heading" && Number(head(blocks[end]!).attrs?.level ?? 1) <= level)) end++;
+  while (end < blocks.length && !ends(blocks[end]!, level)) end++;
   return { from: start + 1, to: end };
 }
 
