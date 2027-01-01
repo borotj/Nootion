@@ -20,7 +20,7 @@ The [API](../../API.md), [MCP](../../MCP.md) and [Buttons](../../BUTTONS.md) doc
 
 ## Evidence
 
-- [#274](https://github.com/borotj/Nootion/issues/274), closed 2026-12-27, [PR #275](https://github.com/borotj/Nootion/pull/275) merged the same day; issue records maintainer acceptance on a running phone instance.
+- [#274](https://github.com/borotj/Nootion/issues/274), closed 2026-12-27, [PR #275](https://github.com/borotj/Nootion/pull/275) merged the same day; issue records maintainer acceptance on a running instance.
 - [#308](https://github.com/borotj/Nootion/issues/308), closed 2026-12-28, [PR #309](https://github.com/borotj/Nootion/pull/309) merged 2026-12-27: migration 0076 and synthetic behavioral plus required merged-revision checks, with maintainer acceptance reported. No live-instance acceptance is asserted for this change.
 - [#296](https://github.com/borotj/Nootion/issues/296), closed 2026-12-27, [PR #304](https://github.com/borotj/Nootion/pull/304) records the across-space move confirmation and native scope, with running-instance acceptance recorded by #296.
 - [PR #319](https://github.com/borotj/Nootion/pull/319), merged 2027-01-01, preserves downstream explicit approval while integrating upstream security fixes and token limits on deferred and bulk paths. Changed button forms now answer as unknown (404) rather than closed (410); links approved by upstream v6.3.x/v6.4.0 start paused. Running-instance acceptance of this alignment is tracked in [#318](https://github.com/borotj/Nootion/issues/318).

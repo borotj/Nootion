@@ -8,7 +8,7 @@ Unused attachment files accumulate when the native scheduled sweep is disabled. 
 
 ## Decision
 
-Use the native scheduled unused-attachment sweep, with a configurable retention delay: default seven days, or disabled explicitly with UNUSED_FILES_DAYS=off/0. Share the native reference/usage checks with manual deletion, including templates, site images and other native stores. A file only uploaded but never used, or referenced solely outside Nootion, is subject to expiry. Historical saved versions do not protect unused data, so restoring a version may expose a missing file.
+Use the native scheduled unused-attachment sweep, with a configurable retention delay: default seven days, or disabled explicitly with UNUSED_FILES_DAYS=off/0. Share the native reference/usage checks with manual deletion, including templates, site images and other native stores. A file only uploaded but never used, or referenced solely outside Nootion, is subject to expiry. Saved page versions count as a use for the scheduled sweep. They do not block a deliberate manual deletion, after which restoring such a version may show a missing file.
 
 Keep irreversible deletion subject to the native authorization, lock and usage checks. Do not introduce a parallel cache or silently expand retention guarantees.
 

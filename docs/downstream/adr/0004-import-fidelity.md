@@ -21,5 +21,5 @@ Current view state and repair behavior are defined in the [MCP](../../MCP.md#vie
 ## Evidence
 
 - [#18](https://github.com/borotj/Nootion/issues/18) closed 2026-12-06. [PR #73](https://github.com/borotj/Nootion/pull/73), [#74](https://github.com/borotj/Nootion/pull/74) and [#75](https://github.com/borotj/Nootion/pull/75) deliver provenance, diagnostics and fidelity; [#89](https://github.com/borotj/Nootion/pull/89), [#92](https://github.com/borotj/Nootion/pull/92) merged 2026-12-04 and [#93](https://github.com/borotj/Nootion/pull/93) merged 2026-12-05 support nested groups and additional predicates.
-- The 2026-12-06 acceptance in #18 records 42-view readback, hosted-file byte equality, native mention/callout fidelity, synthetic repeat/refresh and explicit known limits; interrupted/partial source was not exercised live.
+- The 2026-12-06 acceptance in #18 records readback of the imported views, hosted-file byte equality, native mention/callout fidelity, synthetic repeat/refresh and explicit known limits; interrupted/partial source was not exercised live.
 - [#217](https://github.com/borotj/Nootion/issues/217) closed 2026-12-16, [PR #219](https://github.com/borotj/Nootion/pull/219): editor/MCP reviewed-baseline flag. It does not prove source equivalence.
