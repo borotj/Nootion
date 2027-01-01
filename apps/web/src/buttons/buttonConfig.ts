@@ -10,3 +10,11 @@ export function readButtonConfig(value: unknown): { config: ButtonConfig; unread
   const label = (value as { label?: unknown }).label;
   return { config: { ...emptyButtonConfig(), label: typeof label === "string" ? label : "" }, unreadable: true };
 }
+
+/**
+ * Whether saving a button also approves its steps for its public link: only a link that runs with the saver's rights
+ * and was still open, so that changes made by someone else, or by an agent, are never approved unseen.
+ */
+export function savingApproves(link: { paused: boolean; author: { id: string } | null } | null | undefined, userId: string | undefined): boolean {
+  return !!link && !link.paused && !!userId && link.author?.id === userId;
+}

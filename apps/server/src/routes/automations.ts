@@ -3,14 +3,14 @@ import { isDeepStrictEqual } from "node:util";
 import type { FastifyPluginAsync, FastifyRequest } from "fastify";
 import { asc, eq } from "drizzle-orm";
 import { z } from "zod";
-import { atLeast, automationInput, buttonStepSchema, t } from "@nootion/shared";
-import { automations } from "../db/schema.js";
+import { atLeast, automationInput, buttonStepSchema, PAGE_TRIGGERS, t } from "@nootion/shared";
+import { automations, pages } from "../db/schema.js";
 import { HttpError, notFound, parseBody, requireUser } from "../http.js";
 import { getPageRole, requirePageRole } from "../permissions.js";
 import { listProperties } from "../databases.js";
 import { SHOWN_RUNS, toAutomation } from "../automations.js";
 
-/** A database's automations, set up by the people who may edit it. */
+/** A database's automations (or a page's: pages added under it), set up by the people who may edit it. */
 export const automationRoutes: FastifyPluginAsync = async (app) => {
   const { db } = app;
 
@@ -20,8 +20,30 @@ export const automationRoutes: FastifyPluginAsync = async (app) => {
     return page;
   }
 
-  /** The trigger's column must exist, with the right type. */
-  function checkTrigger(databaseId: string, input: ReturnType<typeof automationInput.parse>) {
+  /** A page that isn't a database (nor a row): its automations watch the pages added under it. */
+  function requirePage(userId: string, pageId: string) {
+    const { page } = requirePageRole(db, userId, pageId, "editor");
+    if (page.kind !== "page") throw notFound();
+    return page;
+  }
+
+  /** Where an automation is set: a database or a page. */
+  function requireTarget(userId: string, id: string) {
+    const { page } = requirePageRole(db, userId, id, "editor");
+    if (page.kind !== "database" && page.kind !== "page") throw notFound();
+    return page;
+  }
+
+  /** The trigger's column must exist, with the right type; a page only has "a page is added". */
+  function checkTrigger(targetId: string, input: ReturnType<typeof automationInput.parse>) {
+    const isPage = db.select({ kind: pages.kind }).from(pages).where(eq(pages.id, targetId)).get()?.kind === "page";
+    if (isPage !== PAGE_TRIGGERS.includes(input.trigger.type)) throw new HttpError(400, "bad_trigger", t("automation.badTrigger"));
+    if (input.trigger.type === "page_added") {
+      // No row to change: the steps act on the page added.
+      if (input.steps.some((s) => s.type === "update_row")) throw new HttpError(400, "bad_step", t("automation.pageNoRow"));
+      return;
+    }
+    const databaseId = targetId;
     if (input.trigger.type === "row_added") return;
     if (input.trigger.type === "schedule") {
       const trigger = input.trigger;
@@ -55,7 +77,7 @@ export const automationRoutes: FastifyPluginAsync = async (app) => {
     }
   }
 
-  // Readers may list them (an agent with a read-only token reads the runs); only editors see a webhook's address and body.
+  // Readers may list a database's (an agent with a read-only token reads the runs); only editors see a webhook's address and body.
   app.get<{ Params: { id: string }; Querystring: { runs?: string } }>("/databases/:id/automations", async (req) => {
     const user = requireUser(req);
     const { page: database } = requirePageRole(db, user.id, req.params.id, "viewer");
@@ -72,17 +94,26 @@ export const automationRoutes: FastifyPluginAsync = async (app) => {
     };
   });
 
-  app.post<{ Params: { id: string } }>("/databases/:id/automations", async (req) => {
+  app.get<{ Params: { id: string } }>("/pages/:id/automations", async (req) => {
     const user = requireUser(req);
-    const database = requireDatabase(user.id, req.params.id);
+    const page = requirePage(user.id, req.params.id);
+    const list = db.select().from(automations).where(eq(automations.databaseId, page.id)).orderBy(asc(automations.createdAt)).all();
+    return { automations: list.map((a) => toAutomation(db, a)) };
+  });
+
+  app.post<{ Params: { id: string } }>("/databases/:id/automations", async (req) => create(req, requireDatabase(requireUser(req).id, req.params.id).id));
+  app.post<{ Params: { id: string } }>("/pages/:id/automations", async (req) => create(req, requirePage(requireUser(req).id, req.params.id).id));
+
+  async function create(req: FastifyRequest, targetId: string) {
+    const user = requireUser(req);
     const input = parseBody(automationInput, req.body);
-    checkTrigger(database.id, input);
+    checkTrigger(targetId, input);
     checkTargets(req, user.id, input);
     const row = db
       .insert(automations)
       .values({
         id: randomUUID(),
-        databaseId: database.id,
+        databaseId: targetId,
         name: input.name,
         enabled: input.enabled,
         trigger: input.trigger,
@@ -93,12 +124,12 @@ export const automationRoutes: FastifyPluginAsync = async (app) => {
       .returning()
       .get();
     return { automation: toAutomation(db, row) };
-  });
+  }
 
   function own(userId: string, id: string) {
     const row = db.select().from(automations).where(eq(automations.id, id)).get();
     if (!row) throw notFound();
-    requireDatabase(userId, row.databaseId);
+    requireTarget(userId, row.databaseId);
     return row;
   }
 

@@ -34,7 +34,7 @@ Page versions written with a token are marked with its name in the page's histor
 A token can't change your account, other tokens, sharing or public links, delete pages for good (the trash keeps
 what it deletes), or use the administration. It can delete an attachment no page uses any more; that one is gone for good.
 A button runs with the rights of whoever clicks it, so one written with a token may only name databases, pages and
-templates the token reaches, without webhooks, links to open, formulas or calculations (`403 button_out_of_scope`).
+templates the token reaches, without webhooks, links to open, formulas, calculations or `{{page.content}}` (`403 button_out_of_scope`).
 Copies of buttons made with a token (duplication, templates) keep only those steps. Automations and recurring templates
 saved with a token keep running within the token's spaces.
 `GET`, `POST` and `PATCH /api/pages/:id/button-blocks` read, add and change [form buttons](MCP.md#form-buttons).
@@ -70,10 +70,10 @@ Ids are UUIDs except opaque server-issued bulk operation identities. Dates are I
 | `GET /api/auth/me` | The token's user. |
 | `GET /api/users` | The people you work with (`id`, `name`, `email`), for person columns and mentions: those who share a space or a page with you. Administrators get everyone. |
 | `GET /api/workspaces` | The token's spaces, with your role in each (`viewer` with a read-only token). |
-| `GET /api/workspaces/:id/pages` | Every page and database of a space (`id`, `parentId`, `kind`, `title`, `icon`, `position`…). Database rows are not listed: query their database. |
+| `GET /api/workspaces/:id/pages` | Every page and database of a space (`id`, `parentId`, `kind`, `title`, `icon`, `position`, and the settings `fullWidth`, `locked`, `font`, `description`). Database rows are not listed: query their database. |
 | `GET /api/pages/:id` | A page's details: title, icon, cover, `kind` (`page`, `database` or `row`), your role, breadcrumb. |
-| `POST /api/pages` | Creates a page: `{ "workspaceId", "parentId": null, "title", "icon"?, "markdown"? }` (or `content`, see below). A subpage gets a link at the end of its parent, unless `"linkInParent": false`. |
-| `PATCH /api/pages/:id` | Changes `title`, `icon`, `cover` (`https://…` image, `/api/attachments/:id` image of this page (PNG, JPEG, GIF, WebP or AVIF), or `gradient:<name>`) and its `coverCredit`, `coverPosition`, `fullWidth`, `locked`. While a page is locked, changes to its content, title, icon or cover (and, for a database, to its columns, views and templates) answer `423 Locked`. `font` (`sans`, `serif`, `mono`, `null` for the server's default, or the id of a font listed by `GET /api/fonts`) is also accepted, locked or not; an unknown font id answers `400 bad_font`. |
+| `POST /api/pages` | Creates a page: `{ "workspaceId", "parentId": null, "title", "icon"?, "fullWidth"?, "markdown"? }` (or `content`, see below). A subpage gets a link at the end of its parent, unless `"linkInParent": false`. |
+| `PATCH /api/pages/:id` | Changes `title`, `icon`, `cover` (`https://…` image, `/api/attachments/:id` image of this page (PNG, JPEG, GIF, WebP or AVIF), or `gradient:<name>`) and its `coverCredit`, `coverPosition`, `fullWidth`, `description` (databases), `locked`. While a page is locked, changes to its content, title, icon or cover (and, for a database, to its columns, views and templates) answer `423 Locked`. `font` (`sans`, `serif`, `mono`, `null` for the server's default, or the id of a font listed by `GET /api/fonts`) is also accepted, locked or not; an unknown font id answers `400 bad_font`. |
 | `POST /api/pages/:id/move` | Moves it: `{ "parentId": "…" or null, "index"?, "workspaceId"? }`. A line holding only a link to it moves with it, from the old parent to the end of the new one. With `workspaceId`, it goes to another space with all its subpages (owners and editors of both spaces only; `parentId` must then be a page of that space, or null). |
 | `DELETE /api/pages/:id` | Moves it to the trash, with its subpages. |
 | `POST /api/pages/:id/restore` | Takes it out of the trash. |
@@ -120,8 +120,11 @@ Changes show at once to people who have the page open.
 
 Markdown understood: headings (`#` to `###`), paragraphs, **bold**, *italic*, ~~strike~~, `code`, links, bulleted,
 numbered and to-do lists (`- [ ]`, `- [x]`, nested by indentation), quotes, code blocks with their language, tables,
-images (`![alt](https://…)`), dividers (`---`). Links and images must point to `http(s)://`, `mailto:` or the
-server's files (`/api/attachments/…`).
+images (`![alt](https://…)`), dividers (`---`), and what Nootion writes when it exports a page: callouts
+(`> [!note] …`, `> [!warning] …`, or a quote starting with an emoji, `> 💡 …`), toggles (`<details><summary>Title</summary>`
+then the hidden blocks, then `</details>`), highlights (`==text==`), underline (`<u>text</u>`), line breaks (`<br>`) and
+equations (`$x^2$`, `$$…$$`). Links and images must point to `http(s)://`, `mailto:` or the server's files
+(`/api/attachments/…`).
 
 The JSON form takes the editor's blocks only (toggles, callouts, columns, dates, links to pages…); read a page's
 `content` to see how they are written. A date with a reminder keeps it only if the reminder is yours. A person is
@@ -155,7 +158,7 @@ A database is a page of kind `database`; its rows are pages of kind `row`, with 
 | `GET /api/databases/:id?page=…&block=…` | The same database as shown in a linked view: `views` are those of the block `block` (its `linkId`) in the page `page`, made from the database's first view the first time. With `view` (a view ID, or empty for the first one), optional `shown` (1-500, default the view's `rowLimit`) and `tz` (the reader's IANA time zone), a table, list or gallery view with a `rowLimit` and no sub-items is answered as a slice: `rows` are its first `shown` rows after its filters and sorts (in a grouped table, the first `shown` of each group), `related` only what they link to, and `slice` gives `viewId`, `shown`, `total` (rows the view shows), `rowCount` (readable rows), `calcs` (its column calculations over all `total` rows) and, grouped, `groups` (by group key: `count` and `calcs`). A view whose filters, sorts or grouping read dates is sliced only when `tz` is the server's time zone. Other views get every row. |
 | `POST /api/databases/:id/query` | Rows filtered and sorted, a page at a time (below). |
 | `POST /api/databases` | Creates one: `{ "workspaceId", "parentId": null, "title" }`. |
-| `POST /api/databases/:id/rows` | Adds a row: `{ "values": { … }, "icon"?, "markdown"?, "after"? }`. `icon` (an emoji, or `null` for none) replaces the template's icon. With `after` (a row id, or `null` for first), the row is placed right after that row instead of last. |
+| `POST /api/databases/:id/rows` | Adds a row: `{ "values": { … }, "icon"?, "markdown"? (or `content`), "after"? }`. `icon` (an emoji, or `null` for none) replaces the template's icon. With `after` (a row id, or `null` for first), the row is placed right after that row instead of last. |
 | `POST /api/databases/:id/image-imports` | Copies images from addresses into rows: `{ "items": [{ "rowId", "url", "propertyId"?, "name"?, "operationKey" }] }` (1-100). Each item runs with the caller's rights on its row and is reported on its own; see [MCP.md](MCP.md) (`import_images_from_urls`) for the rules, codes and replay. 20 calls a minute per client address. |
 | `POST /api/databases/:id/cover-imports` | Sets row covers in bulk: `{ "items": [{ "rowId", "attachmentId" \| "url", "name"?, "coverPosition"?, "operationKey" }] }` (1-100, each row once). Same rules as `image-imports` for addresses; see [MCP.md](MCP.md) (`set_page_covers`) for the codes and replay. 20 calls a minute per client address. |
 | `POST /api/databases/:id/rows/match` | Read half of an upsert: `{ "constraintId", "values": { … }, "icon"? }` answers which row holds the key of that unique constraint: `{ "match": "none" }`, `"unchanged"` or `"changed"` (with `rowId`, and for `changed` the `patch` to send, key cells left out), `"empty_key"`, `"ambiguous"` or `"not_editable"`. Writes nothing; needs the editor role. The `upsert_database_rows` tool creates with `POST …/rows` or patches with `PATCH …/rows/:rowId` after it. |
@@ -163,6 +166,7 @@ A database is a page of kind `database`; its rows are pages of kind `row`, with 
 | `POST /api/databases/:id/rows/:rowId/duplicate` | Copies a row (cells, content, subpages, files) right after it. |
 | `POST /api/databases/:id/rows/:rowId/move` | Changes the manual order of the rows: `{ "after": rowId \| null }` (`null`: first). Views without a sort show this order. |
 | `POST /api/databases/:id/rows/delete` | Moves rows to the trash: `{ "ids": [ … ] }`. |
+| `POST /api/databases/:id/rows/update` | Sets one column on several rows: `{ "ids": [ … ], "propertyId", "value" }` (`null` empties it). Multi-select, relation and person columns also take `"mode": "add"` or `"remove"`, to add options, related rows or people to each row's own or take some away (a two-way relation follows on the other side). Nothing changes if any row can't be. |
 | `POST /api/databases/:id/properties` | Adds a column: `{ "name", "type", "config" }`. `PATCH`/`DELETE …/properties/:propId` change or remove one. |
 | `GET /api/databases?includeBulkContract=true` | Fresh authorized database list and bulk capability (no-store). |
 | `POST /api/databases/:id/bulk-operation-ids` | Issues nonrenewable operation IDs for new bulk writes; no reservation. |
@@ -280,6 +284,10 @@ Use `contains_id` and `not_contains_id` only on a relation property, with one li
 
 Native single-space sync of relation-identity views (GET /api/sync/:workspaceId/changes and POST /api/sync/:workspaceId/push; attachment bytes use PUT /api/sync/:workspaceId/attachments/:id) requires explicit peer support (`relationIdentityFilters=1` on pull, echoed as `true`, and `relationIdentityFilters: true` on push). The source, linked host (when applicable) and target must be authorized within the replicated space. An incompatible or unavailable identity view rejects its affected batch without advancing the cursor or transmitting a redacted canonical view. Legacy-only batches keep their existing contract. This can block a replica until the reference is repaired or the peer upgraded; it does not retroactively revoke previously downloaded offline data.
 
+Every `/api/sync/…` request says which editor blocks the caller knows, in the `x-nootion-content-version` header (the
+server answers with its own). A caller that sends none, or an older one, gets `426 app_outdated`: desktop apps and
+scripts that sync with a token have to be updated with the server.
+
 ### File property readback
 
 `POST /api/databases/:id/query` accepts optional `includeFileProperties: true`.
@@ -333,6 +341,7 @@ Additive migrations 0051/0052 preserve legacy receipts. New absent UUIDs are irr
 "When something happens to a row, run steps on it." Steps are the same as buttons' (see the `ButtonStep` type in
 `packages/shared/src/buttons.ts`), without "open". They run as the person who last saved the automation, and what
 they change doesn't set off other automations. Managing them needs the "editor" role on the database; reading them needs the "viewer" role.
+A page that isn't a database has automations too, with the `page_added` trigger only.
 
 An automation saved with a token runs as you, but only within the token's spaces: its rows, formulas,
 calculations and templates read nothing else, and a run that needs more fails. Its steps may only name databases,
@@ -344,13 +353,20 @@ lifts the limit.
 | --- | --- |
 | `GET /api/databases/:id/automations` | The database's automations, each with its latest `runs` (5 by default, `?runs=20` for all kept): `at`, `rowId`, `rowTitle`, `error` (null when it went well), `status` (`ok`, `error` or `skipped` when nothing was left to run) and `durationMs` (null for runs from before it was recorded). Readers of the database may list them, with webhook addresses and bodies hidden; changing them needs the "editor" role. |
 | `POST /api/databases/:id/automations` | Creates one: `{ "name"?, "enabled"?, "trigger", "steps" }`. |
+| `GET /api/pages/:id/automations`, `POST /api/pages/:id/automations` | The same for a page (the inbox, for one). Signed-in session only: API tokens are refused. |
 | `PUT /api/automations/:id` | Replaces it (same body). |
 | `POST /api/automations/:id/enabled` | Pauses or resumes it: `{ "enabled": false }`. |
 | `DELETE /api/automations/:id` | Deletes it. |
 
 Triggers: `{ "type": "row_added" }`, `{ "type": "property_changed", "propertyId", "to": "Paid" or null }` (`to`: an
 option's name, `"true"`/`"false"` for a checkbox, or a text; null for any change), and
-`{ "type": "date_reached", "propertyId" }` (a date column: at its time, or at 9:00 for a day).
+`{ "type": "date_reached", "propertyId" }` (a date column: at its time, or at 9:00 for a day), `{ "type": "schedule", … }`,
+and, for a page, `{ "type": "page_added" }` (a page created, captured into the inbox or moved under it; the steps act
+on that page).
+
+A `webhook` step with `"sign": true` carries Standard Webhooks headers (`webhook-id`, `webhook-timestamp`,
+`webhook-signature`) made with the server's signing secret, which administrators manage with
+`GET`, `POST` (a new one) and `DELETE /api/admin/webhook-secret`.
 
 ## Public forms of databases
 
