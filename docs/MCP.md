@@ -130,7 +130,8 @@ A rewrite (page or section) puts back exactly as stored every block whose Markdo
 
 Blocks indented under a block of text (a `nestedBlock` in the editor) are read as the blocks following it: Markdown has
 no indented paragraph. Written back as read, the group stays indented; a rewrite that changes it is refused with
-`content_loss`. The block tools list and move such a group as one block.
+`content_loss`. The block tools list and move such a group as one block. `replace_page_section` ends a section before a
+group holding a heading of the same or a higher level, and refuses to rewrite under a heading that has indented blocks.
 
 ### Editing blocks
 
