@@ -124,9 +124,13 @@ The runtime tool catalogue (`tools/list`) and its input schemas are the authorit
 
 `replace_page_content` rewrites the whole page from Markdown.
 
-Markdown sent through MCP reads callouts (`> 💡 …` or `> [!note]`), toggles (`<details>`, alone or on the line of its `<summary>`), `<u>underline</u>` and `==highlight==`, as the file import does; `[[…]]` and `%%…%%` stay as written. REST requests read Markdown as before.
+Markdown sent through MCP reads callouts (`> 💡 …` or `> [!note]`), toggles (`<details>`, alone or on the line of its `<summary>`), `<u>underline</u>` and `==highlight==`, as the file import does; `[[…]]` and `%%…%%` stay as written. REST requests read callouts, toggles and highlights too, and wiki syntax as the file import does (`[[…]]`), as upstream does.
 
 A rewrite (page or section) puts back exactly as stored every block whose Markdown is written back as `read_page` returned it: colors, page links, files, synced blocks and column groups survive. Changing or leaving out a block that Markdown cannot express (a chart, widget, button, map, column group, colored block, page link…) is refused with `content_loss` and the list of those blocks, unless `confirmLoss: true`. A block that has no Markdown at all, such as a table of contents, stays in place even with `confirmLoss`; `delete_page_block` removes it. Markdown alone cannot create those blocks or colors. `restore_page_version` puts a listed version back; the current content is kept as a version first, so a restore can be undone. Read-only tokens can list and read versions.
+
+Blocks indented under a block of text (a `nestedBlock` in the editor) are read as the blocks following it: Markdown has
+no indented paragraph. Written back as read, the group stays indented; a rewrite that changes it is refused with
+`content_loss`. The block tools list and move such a group as one block.
 
 ### Editing blocks
 
@@ -251,6 +255,10 @@ Reuse exact creation key/settings on retry; matching state is returned without d
 
 Features integrated from upstream (tracker issue #215). Delivered with the v6.0.0 alignment: the Value block (`metric` widget mode), the chart function, date period and running total (chart tools and `append_database_chart`), and how row properties are listed (`update_page` `propertiesDisplay`, property config `pageVisibility`). Delivered for v5.0.0: page fonts, daily notes and the template gallery (see above). Still without a tool:
 
+- From v6.3.0 and v6.4.0, to follow: the upstream `whoami` tool, editor JSON in the writing tools (`content`) and
+  `format: "json"` in `read_page`, automations of a page ("a page is added"), signed webhooks in automations, the
+  children of an indented group in the block tools, property descriptions, and the table column settings (freeze, wrap,
+  insert, duplicate).
 - From v6.1.0 and v6.2.0: keyboard navigation, fill by dragging, column dragging and the Administration pages are interface only.
 - Chart title: upstream's `title` attribute is read when `chartTitle` is empty and cleared when the title is edited in the editor; tools only handle `chartTitle`.
 - Per-account choices (properties display by default, naming new pages, the daily-note template): personal settings of the signed-in person, not an agent's to change.

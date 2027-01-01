@@ -14,6 +14,7 @@ import { AudioBlockView } from "./AudioBlockView";
 import { FileBlockView } from "../pdf/PdfBlockView";
 import { TableOfContentsView } from "./TableOfContentsView";
 import { columnsTemplate, validWidth } from "./columnResize";
+import { closeEmptiedColumns, removeColumn } from "./emptyColumns";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { DatabaseRowsView, FavoritesListView, RecentPagesView, UpcomingEventsView } from "./HomeWidgets";
 import { TasksListView } from "../tasks/TasksWidget";
@@ -21,7 +22,8 @@ import { ChartView } from "./widgets/Chart";
 import { MetricView } from "./widgets/Metric";
 import { ClockView, CountdownView, PomodoroView, ProgressView } from "./widgets/Time";
 import { CarouselView, HabitView, QuoteView, WeatherView } from "./widgets/Extra";
-import { chartDisplayDefaults, DRAWING_DEFAULT_HEIGHT, drawingHeight, intlLocale, reminderTime, t, videoSource } from "@nootion/shared";
+import { chartDisplayDefaults, customIconId, customIconUrl, DRAWING_DEFAULT_HEIGHT, drawingHeight, intlLocale, libraryIconName, reminderTime, t, videoSource } from "@nootion/shared";
+import { styleCalloutIcon } from "../lib/libraryIcons";
 import { formatMentionDate } from "../lib/reminders";
 import { randomId } from "../lib/browser";
 
@@ -29,7 +31,7 @@ declare module "@tiptap/core" {
   interface Commands<ReturnType> {
     video: { insertVideo: (src?: string) => ReturnType };
     audio: { insertAudio: (attrs?: { src: string; name: string }) => ReturnType };
-    callout: { setCallout: () => ReturnType };
+    callout: { setCallout: () => ReturnType; setCalloutIcon: (pos: number, icon: string) => ReturnType };
     fileAttachment: { insertFile: (attrs: { url: string; name: string; size: number; mimeType: string }) => ReturnType };
     pageLink: { insertPageLink: (attrs: { pageId: string; title: string }) => ReturnType };
     databaseBlock: { insertDatabase: (pageId: string) => ReturnType; insertLinkedView: () => ReturnType };
@@ -45,7 +47,34 @@ declare module "@tiptap/core" {
   }
 }
 
-/** Highlighted block with an emoji (or none), like Notion's callout. It can hold any blocks, as Notion's boxes do. */
+/** Event asking to change a callout's icon (CalloutIconMenu answers it): the callout's position, and where its icon is. */
+export const CALLOUT_ICON_EVENT = "nootion:callout-icon";
+export interface CalloutIconRequest {
+  pos: number;
+  rect: DOMRect;
+}
+
+/** Where a callout draws its icon (index.css: `top-4 left-4`, a line of `leading-7`). */
+export const CALLOUT_ICON_BOX = { left: 16, top: 16, size: 28 };
+
+/** How a callout's icon is drawn: an emoji (text), an uploaded image, a library icon, or nothing. */
+function calloutIconAttrs(icon: string): Record<string, string> {
+  const custom = customIconId(icon);
+  // Ids made by the server: nothing else goes into the style.
+  if (custom && /^[\w-]+$/.test(custom)) return { "data-icon": "image", style: `--callout-icon: url("${customIconUrl(custom)}")` };
+  const name = libraryIconName(icon);
+  if (name) {
+    styleCalloutIcon(name);
+    return { "data-icon": "library" };
+  }
+  return {};
+}
+
+/**
+ * Highlighted block with an icon (or none), like Notion's callout. It can hold any blocks, as Notion's boxes do. Its
+ * icon is an emoji, an image uploaded on the server ("icon:<id>") or a built-in icon ("lucide:<name>"); a click on it
+ * (by who can edit) opens the icon picker.
+ */
 export const Callout = Node.create({
   name: "callout",
   group: "block",
@@ -58,7 +87,8 @@ export const Callout = Node.create({
     return [{ tag: "div[data-callout]", getAttrs: (el) => ({ emoji: (el as HTMLElement).dataset.emoji ?? "💡" }) }];
   },
   renderHTML({ node, HTMLAttributes }) {
-    return ["div", mergeAttributes(HTMLAttributes, { "data-callout": "", "data-emoji": node.attrs.emoji, class: "callout" }), 0];
+    const icon = String(node.attrs.emoji ?? "");
+    return ["div", mergeAttributes(HTMLAttributes, { "data-callout": "", "data-emoji": icon, class: "callout", ...calloutIconAttrs(icon) }), 0];
   },
   addCommands() {
     return {
@@ -66,7 +96,42 @@ export const Callout = Node.create({
         () =>
         ({ commands }) =>
           commands.wrapIn(this.name),
+      setCalloutIcon:
+        (pos, icon) =>
+        ({ tr, dispatch }) => {
+          if (tr.doc.nodeAt(pos)?.type.name !== this.name) return false;
+          if (dispatch) tr.setNodeAttribute(pos, "emoji", icon);
+          return true;
+        },
     };
+  },
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        key: new PluginKey("calloutIcon"),
+        props: {
+          handleDOMEvents: {
+            // The icon is drawn before the callout's text (::before), so a press on it lands on the callout itself.
+            mousedown: (view, event) => {
+              const el = event.target as HTMLElement;
+              if (!view.editable || event.button !== 0 || !el.classList?.contains("callout") || !el.dataset.emoji) return false;
+              const box = el.getBoundingClientRect();
+              const left = box.left + CALLOUT_ICON_BOX.left;
+              const top = box.top + CALLOUT_ICON_BOX.top;
+              const inside =
+                event.clientX >= left && event.clientX <= left + CALLOUT_ICON_BOX.size && event.clientY >= top && event.clientY <= top + CALLOUT_ICON_BOX.size;
+              if (!inside) return false;
+              const pos = view.posAtDOM(el, 0) - 1;
+              if (view.state.doc.nodeAt(pos)?.type.name !== "callout") return false;
+              event.preventDefault();
+              const detail: CalloutIconRequest = { pos, rect: new DOMRect(left, top, CALLOUT_ICON_BOX.size, CALLOUT_ICON_BOX.size) };
+              view.dom.dispatchEvent(new CustomEvent(CALLOUT_ICON_EVENT, { detail, bubbles: true }));
+              return true;
+            },
+          },
+        },
+      }),
+    ];
   },
 });
 
@@ -91,7 +156,11 @@ export const FileAttachment = Node.create<{ preview: boolean }>({
       size: { default: 0 },
       mimeType: { default: "" },
       // A PDF shows its pages in the page, until someone who can edit it hides them.
-      preview: { default: true, parseHTML: (el) => el.dataset.preview !== "false", renderHTML: (attrs) => (attrs.preview === false ? { "data-preview": "false" } : {}) },
+      preview: {
+        default: true,
+        parseHTML: (el) => el.dataset.preview !== "false",
+        renderHTML: (attrs) => (attrs.preview === false ? { "data-preview": "false" } : {}),
+      },
     };
   },
   addNodeView() {
@@ -106,7 +175,14 @@ export const FileAttachment = Node.create<{ preview: boolean }>({
     const href = typeof url === "string" && /^(\/api\/(attachments|public)\/|https?:\/\/)/i.test(url) ? `${url}?download` : undefined;
     return [
       "a",
-      { "data-file": "", class: "file-attachment", href, target: "_blank", rel: "noopener", ...(HTMLAttributes["data-preview"] ? { "data-preview": "false" } : {}) },
+      {
+        "data-file": "",
+        class: "file-attachment",
+        href,
+        target: "_blank",
+        rel: "noopener",
+        ...(HTMLAttributes["data-preview"] ? { "data-preview": "false" } : {}),
+      },
       `📎 ${name} · ${formatSize(size)}`,
     ];
   },
@@ -154,7 +230,10 @@ export const PageLink = Node.create<{ live: boolean; hrefFor: (pageId: string) =
         class: `page-link${pageId ? "" : " page-link-private"}`,
         href: pageId ? this.options.hrefFor(pageId) : undefined,
       },
-      `📄 ${title || t("common.untitled")}`,
+      // Icon and title apart, so that only the title is underlined (index.css); the text still reads "📄 Title".
+      ["span", { class: "page-link-icon" }, "📄"],
+      " ",
+      ["span", { class: "page-link-title" }, title || t("common.untitled")],
     ];
   },
   renderText({ node }) {
@@ -252,7 +331,11 @@ export const DatabaseBlock = Node.create<{ publicToken: string | null; pageId: s
     return [{ tag: "div[data-database]", getAttrs: (el) => ({ pageId: (el as HTMLElement).dataset.database || null }) }];
   },
   renderHTML({ node, HTMLAttributes }) {
-    return ["div", mergeAttributes(HTMLAttributes, { "data-database": node.attrs.pageId ?? "" }), node.attrs.linked ? t("linkedView.name") : t("common.database")];
+    return [
+      "div",
+      mergeAttributes(HTMLAttributes, { "data-database": node.attrs.pageId ?? "" }),
+      node.attrs.linked ? t("linkedView.name") : t("common.database"),
+    ];
   },
   addNodeView() {
     // The table handles its own clicks and keys.
@@ -619,6 +702,9 @@ export const Columns = Node.create({
         },
     };
   },
+  addProseMirrorPlugins() {
+    return [closeEmptiedColumns];
+  },
   addKeyboardShortcuts() {
     return {
       // Backspace in an empty column removes it; with a single column left, its blocks take the place of the columns.
@@ -629,20 +715,15 @@ export const Columns = Node.create({
         const column = $from.node(-1);
         if (column.type.name !== "column" || $from.index(-1) !== 0) return false;
         if (column.childCount > 1 || column.firstChild!.content.size > 0 || column.firstChild!.type.name !== "paragraph") return false;
-        const columns = $from.node(-2);
         const columnsPos = $from.before(-2);
         const index = $from.index(-2);
-        const tr = editor.state.tr;
-        if (columns.childCount <= 2) {
-          const rest = columns.child(index === 0 ? 1 : 0);
-          tr.replaceWith(columnsPos, columnsPos + columns.nodeSize, rest.content);
-          tr.setSelection(TextSelection.near(tr.doc.resolve(columnsPos + 1)));
-        } else {
-          const from = $from.before(-1);
-          tr.delete(from, from + column.nodeSize);
-          // The cursor goes to the end of the previous column, or the start of the next one.
-          tr.setSelection(TextSelection.near(tr.doc.resolve(index > 0 ? from - 1 : from + 1), index > 0 ? -1 : 1));
-        }
+        const single = $from.node(-2).childCount <= 2;
+        const from = $from.before(-1);
+        const tr = removeColumn(editor.state.tr, columnsPos, index);
+        // The cursor goes to the start of what took the columns' place, or else to the end of the previous column, or
+        // the start of the next one.
+        if (single) tr.setSelection(TextSelection.near(tr.doc.resolve(columnsPos + 1)));
+        else tr.setSelection(TextSelection.near(tr.doc.resolve(index > 0 ? from - 1 : from + 1), index > 0 ? -1 : 1));
         editor.view.dispatch(tr.scrollIntoView());
         return true;
       },

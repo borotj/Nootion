@@ -3,6 +3,170 @@
 Traduction des notes de version de [CHANGELOG.md](../CHANGELOG.md), affichée dans la fenêtre « Quoi de neuf dans Nootion » après
 une mise à jour. Une version absente de ce fichier s'affiche en anglais.
 
+## [6.4.0] - 2026-12-27
+
+### Added
+
+- Bases de données : l'action **Modifier** de la barre de sélection change aussi les colonnes de relation et de personne
+  sur toutes les lignes sélectionnées : ajouter des lignes liées ou des personnes à celles de chaque ligne, en retirer,
+  les remplacer ou les vider ; une relation dans les deux sens suit de l'autre côté (#150).
+- Mon compte › Apparence › **Créer les pages en pleine largeur** : les pages, bases de données, lignes de base, notes de
+  la boîte de réception et notes du jour que vous créez démarrent en pleine largeur, au lieu d'activer Pleine largeur
+  page après page (#146). Chaque page reste réglable dans son menu.
+- Assistants connectés en MCP : un outil `whoami` indique au nom de quel utilisateur agit la connexion (id, nom, rôle)
+  et ce qu'elle peut atteindre, pour se mettre dans une colonne Personne ou filtrer une recherche par auteur (#147).
+  `update_page` change aussi la pleine largeur, la police et la description d'une base, et les outils d'écriture
+  acceptent le JSON de l'éditeur (`content`) pour ce que le Markdown ne sait pas dire ; `read_page` le donne avec
+  `format: "json"`.
+- API : la liste des pages d'un espace donne pour chaque page `fullWidth`, `locked`, `font` et `description`, et une
+  nouvelle ligne de base accepte `content` (le JSON de l'éditeur) en plus de `markdown`.
+
+### Fixed
+
+- Appli de bureau sur macOS : l'espace sur cet ordinateur s'ouvre au lancement au lieu d'afficher
+  `{"error":"not_found","message":"Not found"}` (#151).
+- Le Markdown envoyé par l'API et les outils MCP garde les blocs mis en évidence (`> [!note]`, ou une citation qui
+  commence par un emoji), les blocs dépliables `<details>`, le `==surlignage==` et le `<u>soulignement</u>`, comme
+  l'import de fichiers le faisait déjà : une page exportée en Markdown puis renvoyée garde sa mise en page (#145).
+- MCP : `read_page` montre les valeurs de n'importe quelle ligne de base ; dans une base de plus de 1000 lignes, celles
+  au-delà du millier ressemblaient à des pages ordinaires (#148).
+
+## [6.3.1] - 2026-12-25
+
+### Fixed
+
+- Ouvrir une page ne supprime plus jamais les blocs que l'appli ne connaît pas. Une fenêtre ouverte avant l'installation
+  (ou la mise à jour) d'un plugin supprimait ses blocs de la page, pour tout le monde, dès qu'elle l'affichait ; elle
+  recharge maintenant les plugins et les affiche. Les blocs d'un plugin désinstallé sont gardés en attente au lieu
+  d'être supprimés, et les blocs d'une version plus récente de Nootion laissent la page en lecture seule jusqu'à son
+  rechargement. De même dans les blocs synchronisés.
+- Glisser un bloc mis en évidence, un bloc de citation ou un bloc dépliable par la poignée de sa première ligne déplace
+  le bloc entier. Cette ligne sortait seule du bloc, en texte simple : le bloc mis en évidence disparaissait alors, et le
+  titre d'un bloc dépliable laissait derrière lui un bloc dépliable sans titre.
+- Sortir le seul bloc d'une colonne supprime la colonne qu'il laisse vide ; s'il ne reste qu'une colonne, ses blocs
+  prennent la place des colonnes, comme Retour arrière dans une colonne vide le faisait déjà.
+- La recherche du menu **Transformer en** trouve aussi chaque type de bloc par son nom anglais et d'autres mots, comme
+  le menu « / » (« callout » trouve le bloc mis en évidence), et ignore les accents.
+- Téléphones : les cartes de la vue tableau peuvent être sélectionnées (#143). Un appui long coche une carte, puis un
+  toucher coche ou décoche les autres au lieu de les ouvrir, et la barre de sélection (modifier, tout sélectionner,
+  supprimer) s'affiche au-dessus.
+
+## [6.3.0] - 2026-12-24
+
+### Added
+
+- Des blocs sous un bloc de texte (#139) : Tab place n'importe quel bloc sous le bloc de texte au-dessus, Maj+Tab l'en
+  ressort, pour écrire ses notes en plan. Le parent ressemble à du texte ordinaire et emmène ses enfants quand on le
+  déplace, le copie ou le supprime ; transformer un enfant en un autre bloc (code, titre, liste) le garde sous son
+  parent. La flèche à gauche d'un parent (ou Ctrl+Entrée dedans) replie ses enfants ; comme pour les blocs dépliables,
+  ce choix est retenu sur chaque appareil et ne change pas la page pour les autres. Les pages importées depuis d'autres
+  outils gardent leurs blocs indentés.
+- Modifier plusieurs lignes à la fois (#133) : les lignes cochées dans une vue ont une action **Modifier**, pour leur
+  donner à toutes la même valeur dans une colonne. Les cases à cocher, sélections et statuts sont remplacés, les
+  sélections multiples peuvent ajouter, retirer ou remplacer des options, et toutes peuvent être vidées. Les
+  automatisations se lancent pour chaque ligne.
+- Sélectionner aussi les cartes des vues Kanban, galerie, liste, calendrier et chronologie (#134) : une case au survol,
+  un appui long sur écran tactile, ou Maj+clic, avec la même barre de sélection que les tableaux (modifier, tout
+  sélectionner, supprimer, Échap pour annuler).
+- Automatisations sur une page (#132) : une page qui n'est pas une base, comme la boîte de réception, a ses
+  automatisations (⋯ › Automatisations) avec le déclencheur « Une page est ajoutée sous celle-ci » : créée là, capturée
+  dans la boîte de réception (capture rapide, partage vers l'appli, API, assistant) ou déplacée là. Sur la boîte de
+  réception, elle envoie chaque note capturée vers un autre service dès son arrivée (n8n, Zapier, Home Assistant…).
+  `{{page.content}}` donne le contenu de la page en Markdown, et un webhook sans corps l'envoie aussi.
+- Webhooks signés : une case **Signer la requête** dans l'étape webhook ajoute les en-têtes [Standard
+  Webhooks](https://www.standardwebhooks.com) (`webhook-id`, `webhook-timestamp`, `webhook-signature`). Les
+  administrateurs créent, remplacent ou retirent le secret de signature dans Administration › Sécurité ; il est chiffré
+  sur le serveur et n'apparaît jamais dans un bouton. Une étape qui demande une signature échoue quand le serveur n'a
+  pas de secret, au lieu d'envoyer une requête non signée.
+- Colonnes des tableaux, depuis leur menu : **Figer jusqu'à cette colonne** garde les premières colonnes visibles quand
+  le tableau défile vers la droite, **Insérer à gauche / à droite** ajoute une colonne à côté, et **Dupliquer la
+  propriété** la copie avec ses réglages et ses valeurs (la copie d'une relation à double sens est une relation simple).
+  **Renvoyer à la ligne** affiche tout le contenu d'une colonne sur plusieurs lignes. Figer et renvoyer à la ligne se
+  règlent par vue.
+- Description des propriétés : le ⓘ à côté du nom d'une propriété dit à quoi elle sert ; la description s'affiche au
+  survol de l'en-tête de la colonne et de la propriété sur la page d'une ligne.
+- Les encadrés prennent n'importe quelle icône : un clic sur l'icône ouvre le sélecteur des icônes de page, avec les
+  emojis, les images importées sur le serveur, un nouvel onglet **Icônes** de près de 300 icônes au trait, sobres, à la
+  couleur du texte de l'encadré, ou pas d'icône du tout.
+- Des barres de défilement fines, arrondies et aux couleurs du thème, qui s'affichent quand la souris est sur ce qui
+  défile. Mon compte › Apparence › Barres de défilement propose « Au survol » (par défaut), « Toujours visibles » ou «
+  Masquées ». Téléphones et tablettes gardent les leurs.
+- En laissant la souris sur un lien, on voit où il mène : l'adresse d'un lien web, ou la page (icône, titre et pages
+  au-dessus) d'un lien vers une page, avec un bouton pour copier l'adresse et, sur une page modifiable, un pour modifier
+  le lien.
+
+### Changed
+
+- L'en-tête de la page reste en haut au défilement (#135), sur ordinateur aussi : le fil d'Ariane et les boutons de la
+  page ne partent plus avec le contenu.
+- Les colonnes case à cocher ne sont pas plus larges que leur case (#136), avec seulement l'icône dans leur en-tête (le
+  nom s'affiche au survol) et des cases centrées. Les colonnes dont la largeur était déjà réglée la gardent.
+- Les liens prennent la couleur du texte qui les entoure, avec un soulignement doux, au lieu du bleu vif ; les liens
+  vers des pages ne soulignent que leur titre.
+- La page Tâches et son widget de l'accueil ne listent que les tâches prévues : celles qui ont une date, une répétition
+  ou une mention de vous (ou d'un de vos groupes). Une ligne dit combien de cases sont laissées de côté, et l'option
+  **Toutes les cases**, retenue sur l'appareil, les affiche toutes à nouveau. `GET /api/tasks?planned=1` fait de même
+  pour les scripts.
+- Réordonner les options d'une sélection ou d'un statut : les poignées sont toujours visibles, et l'option soulevée suit
+  le pointeur pendant que les autres s'écartent, comme les colonnes des tableaux. Une option de statut peut se poser en
+  tête ou en fin de n'importe quelle catégorie, même vide.
+- La barre d'outils des vues de base peut n'afficher que les icônes (décocher « Afficher le nom des outils » dans le
+  menu ⋯ de la vue), et le bouton « N masquées » de l'en-tête d'un tableau peut être retiré, puis remis depuis le menu
+  Propriétés de la vue.
+- Une appli restée ouverte pendant la mise à jour du serveur (un onglet du navigateur, l'appli de bureau ou Android) ne
+  peut plus modifier les pages : elle demande à être rechargée. Son ancien éditeur aurait supprimé les sortes de blocs
+  qu'il ne connaît pas encore. L'appli de bureau et le serveur avec lequel elle se synchronise doivent maintenant être à
+  jour tous les deux : le plus ancien est refusé, avec un message qui dit lequel.
+
+### Fixed
+
+- Ouvrir une page avec des centaines de blocs de code ne fige plus l'éditeur (#137) : chaque langage n'est chargé qu'une
+  fois pour toute la page, et un langage qui ne peut pas être téléchargé (hors ligne) n'est plus redemandé sans fin.
+- La recherche plein texte trouve les mots des listes imbriquées, citations, cellules de tableau et encadrés (#138) :
+  leur texte était collé à celui des blocs qu'ils contiennent (« Start » + « 0001 » donnait « Start0001 »). Les pages
+  existantes sont réindexées en arrière-plan après la mise à jour.
+- Appli Android : un serveur du réseau local (un NAS à 192.168.1.20:3000, par exemple) ne répondait plus sous Android
+  17, alors que le navigateur du téléphone y arrivait. Android 17 demande désormais aux applis la permission Appareils à
+  proximité (réseau local) : l'appli la demande au premier lancement.
+- Précédent et Suivant (#131), un rechargement de l'appli ou un changement d'onglet dans la barre d'onglets retrouvent
+  une page là où on l'avait laissée. Elle revenait en haut, ou défilée comme la page que l'on quittait. Un lien ouvre
+  toujours la page en haut.
+- Le titre d'une page ne perd plus de lettres quand la connexion est lente : la réponse à un enregistrement précédent
+  remettait l'ancien titre par-dessus ce qui venait d'être tapé. Le titre d'une ligne modifié juste avant de fermer son
+  panneau latéral est lui aussi enregistré.
+- Fermer une ligne ouverte à côté de la page ne laisse plus d'étape dans l'historique : un seul retour arrière quitte la
+  page, au lieu de deux.
+- La barre latérale retient les pages dépliées après un rechargement, et se déplie jusqu'à la page ouverte depuis un
+  lien ou la recherche.
+- Précédent et Suivant ferment la fenêtre ouverte par-dessus la page (recherche, visionneuse d'images ou de PDF,
+  confirmation…), qui restait sur la page suivante. Une capture rapide déjà commencée reste ouverte.
+- En revenant sur une page, la recherche tapée dans ses vues de base est retrouvée. Une nouvelle visite repart sans
+  recherche.
+
+### Security
+
+- Les formulaires publics de boutons n'exécutent plus que les étapes validées. Un formulaire agit avec les droits de la
+  personne qui a créé son lien ; ce lien garde désormais une empreinte des étapes et des questions validées. Si
+  quelqu'un d'autre les change, le formulaire est suspendu (« Ce formulaire n'existe pas ou n'est plus ouvert ») jusqu'à
+  ce qu'une personne revalide les étapes depuis les réglages du bouton ; il agit alors avec les droits de cette
+  personne. Enregistrer son propre bouton valide ses étapes, donc rien ne change pour vous. Les réglages du lien
+  indiquent avec les droits de qui les réponses s'exécutent. Seule cette personne peut retirer le mot de passe ou la
+  date de fin sans revalider les étapes, et les invités ne peuvent plus créer, revalider ni supprimer le lien public
+  d'un formulaire. Les liens existants valident les étapes de leur bouton au premier démarrage après la mise à jour.
+- Les pages publiques et la galerie de modèles du serveur n'affichent un bloc synchronisé venant d'une autre page que si
+  toutes les personnes qui peuvent modifier la page publiée peuvent le lire. Sinon, « Pas d'accès à ce contenu »
+  s'affiche à sa place.
+- Une invitation ne fonctionne plus si son auteur a perdu le droit de la créer (accès à la page retiré, compte
+  désactivé, rôle d'administrateur retiré). Les invitations en attente d'un compte désactivé ou rétrogradé sont
+  supprimées.
+- Dupliquer une ligne, ou en créer une depuis un modèle de ligne, ne garde ses liens de relation à double sens que vers
+  les bases que vous pouvez modifier.
+- Un modèle récurrent ou une automatisation ne copie plus un modèle dans une page que certains éditeurs du modèle ne
+  peuvent pas modifier : l'exécution s'arrête et les nomme, et une telle récurrence ne peut pas être enregistrée.
+- En édition en direct, une mention est toujours attribuée à la personne qui l'a écrite, et on ne peut plus programmer
+  un rappel pour quelqu'un d'autre.
+- La mise à jour est recommandée.
+
 ## [6.2.0] - 2026-12-22
 
 ### Added

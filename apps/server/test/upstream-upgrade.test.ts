@@ -178,3 +178,31 @@ it("runs the two v6.0.0 migrations once on a fork database from before them", ()
   applyMigrations(db, migrations);
   expect(recorded(db.$client)).toEqual(before);
 });
+
+it("upgrades a database created by upstream v6.4.0 without running its three migrations again", () => {
+  // Upstream's names and dates for what this fork renumbered, or already had (the public form fingerprint).
+  const v64 = [
+    { tag: "0064_search_nested_blocks", when: 1798112767607, fork: "0077_search_nested_blocks" },
+    { tag: "0065_public_form_config_hash", when: 1798112767608, fork: "0075_button_link_approval" },
+    { tag: "0066_full_width_pages", when: 1798406793315, fork: "0078_full_width_pages" },
+  ];
+  const forks = new Set(v64.map((m) => m.fork));
+  const older = entries.filter((e) => (Number(e.tag.slice(0, 4)) <= 50 || e.tag in UPSTREAM_EQUIVALENTS) && !forks.has(e.tag));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "upstream-v64-migrations-"));
+  dirs.push(dir);
+  fs.cpSync(migrations, dir, { recursive: true });
+  for (const m of v64) fs.copyFileSync(path.join(migrations, `${m.fork}.sql`), path.join(dir, `${m.tag}.sql`));
+  const added = v64.map((m, i) => ({ idx: 100 + i, version: "6", when: m.when, tag: m.tag, breakpoints: true }));
+  fs.writeFileSync(path.join(dir, "meta/_journal.json"), JSON.stringify({ ...journal, entries: [...older, ...added] }));
+
+  const db = open();
+  migrate(db, { migrationsFolder: dir });
+  db.$client.prepare("INSERT INTO users (id, email, name, password_hash, created_at, full_width_pages) VALUES ('u1', 'a@example.org', 'A', 'x', 0, 1)").run();
+
+  applyMigrations(db, migrations);
+  const fresh = open();
+  applyMigrations(fresh, migrations);
+  expect(tables(db.$client)).toEqual(tables(fresh.$client));
+  expect(db.$client.prepare("SELECT full_width_pages FROM users WHERE id = 'u1'").get()).toEqual({ full_width_pages: 1 });
+  expect(db.$client.prepare("SELECT count(*) AS n FROM __drizzle_migrations").get()).toEqual({ n: entries.length });
+});

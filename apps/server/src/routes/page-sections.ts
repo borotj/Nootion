@@ -8,7 +8,7 @@ import { assertUnlocked } from "../locks.js";
 import { HttpError, parseBody, requireUser } from "../http.js";
 import { recordAgentVersion, recordSnapshot } from "../history.js";
 import { contentRevision, conflict, invalid } from "../dashboard-blocks.js";
-import { markdownOptions, parseMarkdown } from "../markdown-in.js";
+import { fromMcp, markdownOptions, parseMarkdown } from "../markdown-in.js";
 import { keepMapBlocks, MAP_NODE } from "../map-blocks.js";
 import { blocksMarkdown, keepBlocks } from "../markdown-keep.js";
 
@@ -52,7 +52,7 @@ export const pageSectionRoutes: FastifyPluginAsync = async (app) => {
       const range = sectionRange(doc, input.heading);
       replaced = range.to - range.from;
       if (input.keepMapBlocks) keepMapBlocks((doc.content ?? []).slice(range.from, range.to));
-      if (options) {
+      if (fromMcp(req.headers)) {
         const ctx = { db, userId: user.id, appUrl: app.config.appUrl, options };
         const current = (doc.content ?? []).slice(range.from, range.to);
         // Written back as read: the blocks stay as they are.

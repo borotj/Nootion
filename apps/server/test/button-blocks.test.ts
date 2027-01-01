@@ -1,3 +1,4 @@
+import { CONTENT_VERSION, CONTENT_VERSION_HEADER } from "@nootion/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import * as Y from "yjs";
@@ -18,8 +19,9 @@ async function database(workspaceId: string) {
   const d = (await owner.post("/api/databases", { workspaceId, parentId: null, title: "Demo" })).json().database;
   return { id: d.id as string, title: d.properties.find((p: { type: string }) => p.type === "title").id as string };
 }
+// The sync routes also expect the blocks the calling app knows (CONTENT_VERSION), as the desktop app sends them.
 const as = (t: string) => (method: "GET" | "POST" | "PUT" | "PATCH", url: string, payload?: object) =>
-  app.inject({ method, url, headers: { authorization: `Bearer ${t}` }, ...(payload ? { payload } : {}) });
+  app.inject({ method, url, headers: { authorization: `Bearer ${t}`, [CONTENT_VERSION_HEADER]: String(CONTENT_VERSION) }, ...(payload ? { payload } : {}) });
 
 beforeEach(async () => {
   app = await makeApp();

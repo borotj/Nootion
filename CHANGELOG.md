@@ -24,6 +24,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - MCP: Markdown now writes callouts, toggles, underline and highlight. `replace_page_content` and `replace_page_section` keep blocks written back as read, and refuse to change or remove what Markdown cannot write unless `confirmLoss` is set.
 - A button written with an API token may only reach what the token reaches, without webhooks, links to open, formulas or calculations.
 - Attached files that nothing shows any more are now deleted for good after 7 days, as upstream does; `UNUSED_FILES_DAYS` changes the delay or turns this off. Files already unused start their delay at the first start with this change. `delete_attachment` now refuses a file shown anywhere, not only in a page's cover, content or file cells.
+- Synchronized with upstream v6.4.0 (includes v6.3.0 and v6.3.1). Two migrations renumbered after the downstream ones
+  (data folders of upstream v6.3.x and v6.4.0 upgrade). Unlike the upstream notes below: a public button link is never
+  approved at startup, and saving a button approves its steps only when the link already ran with your rights and was
+  still open; the `whoami` tool, `content` and `format: "json"` over MCP are not in this build yet. A public form whose
+  steps changed now answers as unknown (404) instead of closed (410). Desktop and Android apps older than the server
+  are refused at sync until updated.
 - Synchronized with upstream v6.2.0 (includes v6.0.1 and v6.1.0). One migration renumbered after the downstream ones (data folders of upstream v6.1.0 and v6.2.0 upgrade). A column is dragged with a mouse or a pen, not by touch. The view search looks in every row of a linked view.
 
 ### Fixed
@@ -68,6 +74,152 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Sidebar: the shortcuts (Quick capture, Home, Notifications, Tasks, All pages, Graph) sit under a "Shortcuts" heading
   that folds them away, and can show as one row of icons instead of labelled rows. On phones the icons are the default
   (44 px targets, about a fifth of the height); elsewhere the rows stay. Both choices are remembered on the device.
+
+## [6.4.0] - 2026-12-27
+
+### Added
+
+- Databases: the **Edit** action of the selection bar also changes relation and person columns on every selected row:
+  add related rows or people to each row's own, remove some, replace them or clear them; a two-way relation follows on
+  the other side (#150).
+- My account › Appearance › **Start new pages full width**: the pages, databases, database rows, inbox notes and daily
+  notes you create start full width, instead of turning Full width on page after page (#146). Each page can still change
+  it in its menu.
+- Assistants connected over MCP: a `whoami` tool tells which user the connection acts as (id, name, role) and what it
+  can reach, to put itself in a person column or filter a search by author (#147). `update_page` also changes full width,
+  the font and a database's description, and the writing tools take the editor's JSON (`content`) for what Markdown
+  can't say; `read_page` gives it with `format: "json"`.
+- API: the list of a space's pages gives each page's `fullWidth`, `locked`, `font` and `description`, and a new
+  database row takes `content` (the editor's JSON) besides `markdown`.
+
+### Fixed
+
+- Desktop app on macOS: the space on the computer opens at launch instead of showing
+  `{"error":"not_found","message":"Not found"}` (#151).
+- Markdown sent through the API and the MCP tools keeps callouts (`> [!note]`, or a quote starting with an emoji),
+  `<details>` toggles, `==highlights==` and `<u>underline</u>`, as the import from files already did: a page exported
+  as Markdown and sent back keeps its layout (#145).
+- MCP: `read_page` shows the cell values of any database row; in a database of more than 1000 rows, those past the
+  first thousand looked like ordinary pages (#148).
+
+## [6.3.1] - 2026-12-25
+
+### Fixed
+
+- Opening a page never deletes blocks the app doesn't know any more. A window opened before a plugin was installed (or
+  updated) removed that plugin's blocks from the page for everyone as soon as it showed it; it now fetches the plugins
+  again and shows them. Blocks of a plugin that was uninstalled are kept as placeholders instead of being deleted, and
+  blocks from a newer version of Nootion leave the page read-only until it is reloaded. Same in synced blocks.
+- Dragging a callout, a quote or a toggle by the handle beside its first line moves the whole block. That line used to
+  leave the block alone, as plain text: the callout then disappeared, and a toggle's title left an untitled toggle
+  behind it.
+- Dragging the only block out of a column removes the column it leaves empty; with a single column left, its blocks
+  take the columns' place, as Backspace in an empty column already did.
+- The search of the block menu's **Turn into** finds each kind of block by its English name and other words too, as the
+  "/" menu does ("callout" finds the highlighted block), and ignores accents.
+- Phones: the cards of a table view can be selected (#143). A long press ticks a card, taps then tick or untick others
+  instead of opening them, and the selection bar (edit, select all, delete) shows above them.
+
+## [6.3.0] - 2026-12-24
+
+### Added
+
+- Blocks under a block of text (#139): Tab puts any block under the block of text above it, Shift+Tab takes it back out,
+  to write notes as an outline. The parent looks like ordinary text and takes its children along when it is moved,
+  copied or deleted; turning a child into another kind of block (code, a heading, a list) keeps it under its parent. The
+  arrow left of a parent (or Ctrl+Enter in it) folds its children away; as with toggles, folding is remembered on each
+  device and doesn't change the page for others. Pages imported from other tools keep their indented blocks.
+- Edit selected rows at once (#133): rows ticked in a view get an **Edit** action, to give them all the same value of a
+  column. Checkbox, select and status columns are set, multi-select columns can add, remove or replace options, and any
+  of them can be cleared. Automations run for each row.
+- Select cards in board, gallery, list, calendar and timeline views too (#134): a box on hover, a long press on touch
+  screens, or Shift+click, with the same selection bar as tables (edit, select all, delete, Escape to clear).
+- Automations on a page (#132): a page that isn't a database, such as the inbox, gets automations (⋯ › Automations) with
+  a "A page is added under this one" trigger: created there, captured into the inbox (quick capture, sharing to the app,
+  API, assistant) or moved there. On the inbox, it sends each captured note to another service as it arrives (n8n,
+  Zapier, Home Assistant…). `{{page.content}}` gives the page's content in Markdown, and a webhook without a body sends
+  it too.
+- Signed webhooks: a **Sign the request** box in the webhook step adds the [Standard
+  Webhooks](https://www.standardwebhooks.com) headers (`webhook-id`, `webhook-timestamp`, `webhook-signature`).
+  Administrators create, replace or remove the signing secret in Administration › Security; it is stored encrypted and
+  never appears in a button. A step that asks for a signature fails when the server has no secret, instead of sending an
+  unsigned request.
+- Table columns, from their menu: **Freeze up to this column** keeps the first columns in view when the table scrolls
+  sideways, **Insert left / right** adds a column beside it, and **Duplicate property** copies it with its settings and
+  values (a two-way relation's copy is one-way). **Wrap content** shows the whole content of a column on several lines.
+  Freezing and wrapping are set per view.
+- Property descriptions: the ⓘ next to a property's name says what it is for; the description shows on hover of the
+  column header and of the property on a row's page.
+- Callouts take any icon: a click on the icon opens the page icon picker, with emojis, images uploaded on the server, a
+  new **Icons** tab of about 300 sober line icons in the colour of the callout's text, or no icon at all.
+- Scrollbars are thin, rounded and in the theme's colours, shown when the mouse is over what scrolls. My account ›
+  Appearance › Scrollbars offers "Shown on hover" (default), "Always shown" or "Hidden". Phones and tablets keep their
+  own.
+- Resting the mouse on a link shows where it leads: the address of a web link, or the page (icon, title and parents) of
+  a link to a page, with a button to copy the address and, on an editable page, one to edit the link.
+
+### Changed
+
+- The page header stays at the top while scrolling (#135), on computers too: the breadcrumb and the page's buttons no
+  longer leave with the content.
+- Checkbox columns are only as wide as their box (#136), with the icon alone in their header (the name shows on hover)
+  and centred boxes. Columns whose width was already set keep it.
+- Links take the colour of the text around them, with a soft underline, instead of bright blue; links to pages underline
+  only their title.
+- Tasks and its home widget list only planned to-dos: those with a date, a repeat or a mention of you (or one of your
+  groups). A line says how many checkboxes are left out, and an **Every checkbox** option, remembered on the device,
+  lists them all again. `GET /api/tasks?planned=1` does the same for scripts.
+- Reordering the options of a select or status column: the grips are always shown, and the option lifted follows the
+  pointer while the others slide aside, as table columns do. A status option can be dropped first or last in any
+  category, an empty one too.
+- The database view toolbar can show icons only (untick "Show the names of the tools" in the view's ⋯ menu), and the "N
+  hidden" button of a table header can be removed, then brought back from the view's Properties menu.
+- An app left open while the server was updated (a browser tab, the desktop or Android app) can no longer edit pages: it
+  asks to be reloaded. Its older editor would have deleted the kinds of blocks it doesn't know yet. The desktop app and
+  the server it syncs with now have to be up to date both: an older one is refused, with a message saying which.
+
+### Fixed
+
+- Opening a page with hundreds of code blocks no longer freezes the editor (#137): each language is loaded once for the
+  whole page, and a language that can't be downloaded (offline) is no longer requested again and again.
+- Full-text search finds words in nested lists, quotes, table cells and callouts (#138): their text was glued to the
+  text of the blocks they hold ("Start" + "0001" gave "Start0001"). Existing pages are indexed again in the background
+  after the update.
+- Android app: a server on the local network (a NAS at 192.168.1.20:3000, for instance) timed out on Android 17, though
+  the phone's browser reached it. Android 17 now asks apps for the Nearby devices (local network) permission: the app
+  asks for it on first launch.
+- Going back or forward (#131), reloading the app or changing tabs in the tab bar shows a page where you left it. It
+  came back at the top, or scrolled as far as the page you were leaving. Links still open pages at the top.
+- Typing a page's title on a slow connection no longer loses letters: the answer to an earlier save put the older title
+  back over what had been typed since. A row's title changed just before closing its side panel is saved too.
+- Closing a row opened beside the page no longer leaves a step in the history: one press of the back button leaves the
+  page, instead of two.
+- The sidebar remembers which pages are unfolded after a reload, and unfolds down to the page you open from a link or
+  the search.
+- Going back or forward closes the window open over the page (search, image or PDF viewer, confirmation…), which stayed
+  over the next page. A quick capture you have started typing stays.
+- Coming back to a page finds the words typed in the search box of its database views. A new visit starts without them.
+
+### Security
+
+- Public button forms run only the steps that were approved. A form acts with the rights of the person who made its
+  link; its link now keeps a fingerprint of the approved steps and questions. When someone else changes them, the form
+  is paused ("This form does not exist or is no longer open") until a person approves the steps again from the button's
+  settings, and the form then acts with that person's rights. Saving your own button approves its steps, so nothing
+  changes for you. The link settings say whose rights the answers use. Only that person can remove the password or the
+  end date without approving the steps again, and guests can no longer create, approve or delete a form's public link.
+  Existing links approve the steps their button has at the first start after the update.
+- Public pages and the server's template gallery show a synced block from another page only if everyone who can edit the
+  published page can read it. Otherwise "No access to this content" is shown in its place.
+- An invitation no longer works once its author has lost the right to make it (access to the page removed, account
+  deactivated, administrator role withdrawn). The pending invitations of a deactivated or demoted account are deleted.
+- Duplicating a row, or creating one from a row template, keeps its two-way relation links only to databases you can
+  edit.
+- A recurring template or an automation no longer copies a template into a page that some of the template's editors
+  can't edit: it stops and names them, and such a recurrence can't be saved.
+- In live editing, a mention is always credited to the person who wrote it, and a reminder can no longer be set for
+  someone else.
+- Updating is recommended.
 
 ## [6.2.0] - 2026-12-22
 

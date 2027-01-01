@@ -220,6 +220,7 @@ const ACTIONS: Record<string, AgentAction> = {
   "POST /api/databases/:id/rows/:rowId/duplicate": "row.create",
   "POST /api/databases/:id/rows/:rowId/move": "row.update",
   "POST /api/databases/:id/templates": "row.create",
+  "POST /api/databases/:id/rows/update": "row.update",
 };
 
 /** What a successful request made with a token changed, or null when it only read. */
