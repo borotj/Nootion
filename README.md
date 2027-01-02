@@ -410,6 +410,7 @@ on a phone, offline use and imports.
   its folder into the plugins folder and click "Look for new plugins" (the desktop app opens that folder from its
   Nootion menu). See [docs/PLUGINS.md](docs/PLUGINS.md) to write your own. Nootion ships with:
   - "Embeds" (`/embed`: YouTube, Vimeo, Spotify, Google Maps, Figma, link previews);
+  - "Immich": photos of an Immich library shown in pages without copying them ([docs/IMMICH.md](docs/IMMICH.md));
   - "Nextcloud": each person connects their account, then copies files into pages and "File" columns, or links to
     them ([docs/NEXTCLOUD.md](docs/NEXTCLOUD.md));
   - "Google Calendar": syncs a database with a Google calendar, both ways, with the administrator's OAuth client or
@@ -484,7 +485,7 @@ The guides below are also published, with a search, on [btronquo.github.io/Nooti
 | [Desktop app](docs/DESKTOP.md) | Windows, macOS and Linux, offline spaces |
 | [Single sign-on](docs/SSO.md) | OpenID Connect and SCIM |
 | [API](docs/API.md) and [MCP](docs/MCP.md) | REST API with tokens, and AI agents |
-| [Plugins](docs/PLUGINS.md) | Writing your own; [Nextcloud](docs/NEXTCLOUD.md), [Google Calendar](docs/GOOGLE_CALENDAR.md), [CalDAV](docs/CALDAV.md), [QA](docs/QA.md), [Map](docs/MAP.md) |
+| [Plugins](docs/PLUGINS.md) | Writing your own; [Immich](docs/IMMICH.md), [Nextcloud](docs/NEXTCLOUD.md), [Google Calendar](docs/GOOGLE_CALENDAR.md), [CalDAV](docs/CALDAV.md), [QA](docs/QA.md), [Map](docs/MAP.md) |
 | [Translating](docs/TRANSLATING.md) | Adding or finishing a language |
 | [Architecture](docs/ARCHITECTURE.md) | Finding your way in the code |
 
