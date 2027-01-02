@@ -7,7 +7,7 @@ import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/
 import { contentRevision, pageBlocks } from "./dashboard-blocks.js";
 import { mapBlockCreate, mapBlockUpdate } from "./map-block-contract.js";
 import { MAP_NODE } from "./map-blocks.js";
-import { allViewFilters, describeFormatRules, COVER_GRADIENTS, CALC_FUNCTIONS, hostRelationProperty, visualNumericProperty, visualGroupProperty, OPTION_COLORS, SEARCH_KINDS, VIEW_TYPES, ROW_LIMIT_VIEWS, isRelationIdentityOperator, isRelationIdentityValue, propertyConfigSchema, propertiesDisplaySchema, propertyVisibilitySchema, type DatabaseRow, type DatabaseViewInfo, uniqueIdText, type PropertyConfig, type PropertyType, type CellValue, type DatabaseProperty, type RelatedRow, type UniqueConstraint, type WorkspaceSummary, automationTriggerSchema, buttonStepSchema, buttonBlockCreate, buttonBlockUpdate, type Automation, DESCRIPTION_MAX } from "@nootion/shared";
+import { allViewFilters, describeFormatRules, COVER_GRADIENTS, CALC_FUNCTIONS, hostRelationProperty, visualNumericProperty, visualGroupProperty, OPTION_COLORS, SEARCH_KINDS, VIEW_TYPES, ROW_LIMIT_VIEWS, isRelationIdentityOperator, isRelationIdentityValue, propertyConfigSchema, propertiesDisplaySchema, propertyVisibilitySchema, type DatabaseRow, type DatabaseViewInfo, type CommentThread, uniqueIdText, type PropertyConfig, type PropertyType, type CellValue, type DatabaseProperty, type RelatedRow, type UniqueConstraint, type WorkspaceSummary, automationTriggerSchema, buttonStepSchema, buttonBlockCreate, buttonBlockUpdate, type Automation, DESCRIPTION_MAX } from "@nootion/shared";
 import { withoutWebhooks } from "./button-guard.js";
 import { findTokenUser, type TokenScope } from "./api-tokens.js";
 import { englishErrorsHeader } from "./i18n.js";
@@ -24,25 +24,26 @@ import { bulkId, bulkIcon, bulkValues, operationId as bulkOperationId, bulkCreat
 import type { ProseMirrorNode } from "./collab.js";
 import { toMarkdown } from "./markdown.js";
 
-const VERSION = "1.4.0";
+const VERSION = "1.5.0";
 
 const INSTRUCTIONS = `Nootion is a self-hosted notes and databases app, like Notion. Content is organised in spaces; a space holds a tree of pages.
 A page can be a plain page, a database (a table whose rows are pages with cell values) or a database row.
 whoami tells who you act as: your user id fills a person column or the author filter of search.
 Find things with search or list_pages, read pages as Markdown with read_page, and query databases with query_database.
 Columns and select options are named by their names. Changes show at once to people who have the page open, and each version you write is kept in the page's history, marked with your name.
-To edit one place, list_page_blocks then insert_page_blocks, update_page_block or move_page_block. Prefer append_to_page to add to a page and replace_page_section to change one part; replace_page_content rewrites all of it.`;
+To edit one place, list_page_blocks then insert_page_blocks, update_page_block or move_page_block. Prefer append_to_page to add to a page and replace_page_section to change one part; replace_page_content rewrites all of it.
+People review pages with comments: list_comments reads them, add_comment comments or replies (marked as written by you, not by your user). Resolve a comment with resolve_comment only when your user asks you to; otherwise reply to say what you changed.`;
 
 /** An error to show the agent: what the API answered. */
 class ApiError extends Error {
   constructor(message: string, readonly status?: number, readonly code?: string, readonly retryAfterSeconds?: number) { super(message); }
 }
 
-type Call = <T>(method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", url: string, body?: unknown) => Promise<T>;
+type Call = <T>(method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", url: string, body?: unknown, options?: { allTabs?: boolean }) => Promise<T>;
 
 /** Calls the API as the token's user: the same checks, limits and logs as any request made with the token. */
 function apiCaller(app: FastifyInstance, req: FastifyRequest): Call {
-  return async (method, url, body) => {
+  return async (method, url, body, options) => {
     const res = await app.inject({
       method,
       url: `/api${url}`,
@@ -61,7 +62,9 @@ function apiCaller(app: FastifyInstance, req: FastifyRequest): Call {
       const message = json.message ?? json.error ?? `HTTP ${res.statusCode}`;
       throw new ApiError(retryAfter ? `${message} Retry after ${retryAfter} s.` : message, res.statusCode, typeof json.error === "string" ? json.error : undefined, retryAfter);
     }
-    // Tabs showing another database's rows are not offered to agents: their settings name that database's columns.
+    // A tab showing another database's rows has settings that name that database's columns, so only the view tools ask
+    // for those tabs; every other tool sees the database's own views.
+    if (options?.allTabs) return json;
     const views = (json as { database?: { views?: DatabaseViewInfo[] } }).database?.views;
     if (views) (json as { database: { views: DatabaseViewInfo[] } }).database.views = views.filter((v) => !v.source);
     return json;
@@ -249,6 +252,31 @@ async function readSchema(call: Call, databaseId: string) {
   // Reuse the native authorized read; do not return row data to the client.
   const { database } = await call<DatabaseAnswer>("GET", `/databases/${encodeURIComponent(databaseId)}`);
   return database;
+}
+
+/** A database with every tab of it, those showing another database included. */
+async function readTabs(call: Call, databaseId: string) {
+  const { database } = await call<DatabaseAnswer>("GET", `/databases/${encodeURIComponent(databaseId)}`, undefined, { allTabs: true });
+  return database;
+}
+
+/** A comment thread as an agent reads it: who wrote what, and for whom. */
+function threadForAgent(th: CommentThread) {
+  return {
+    id: th.id,
+    ...(th.quote ? { quote: th.quote } : {}),
+    ...(th.pdf ? { pdf: true } : {}),
+    ...(th.resolvedAt ? { resolved: { at: th.resolvedAt, by: th.resolvedByName, ...(th.resolvedByAgent ? { agent: th.resolvedByAgent } : {}) } } : {}),
+    comments: th.comments.map((c) => ({
+      id: c.id,
+      author: c.authorName,
+      authorId: c.authorId,
+      ...(c.agent ? { agent: c.agent } : {}),
+      at: c.createdAt,
+      ...(c.editedAt ? { edited: c.editedAt } : {}),
+      text: c.body,
+    })),
+  };
 }
 
 async function checkSchemaTarget(call: Call, type: PropertyType, config: PropertyConfig, properties: DatabaseProperty[]) {
@@ -604,16 +632,35 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
   );
 
   tool(
+    "list_comments",
+    {
+      title: "Read comments",
+      description: "The comment threads of a page or database row, the open ones first: the passage each is about (quote; none for the whole page) and its comments in order with their author, the app or agent that wrote it for them (agent) and when. In a comment, <@userId> mentions someone. Reply with add_comment and the thread's id.",
+      inputSchema: { pageId: id("page"), includeResolved: z.boolean().optional().describe("Also the resolved threads. Default false.") },
+      annotations: read,
+    },
+    async ({ pageId, includeResolved }) => {
+      const { threads } = await call<{ threads: CommentThread[] }>("GET", `/pages/${encodeURIComponent(pageId)}/comments`);
+      const open = threads.filter((th) => !th.resolvedAt);
+      return json({ open: open.length, resolved: threads.length - open.length, threads: (includeResolved ? threads : open).map(threadForAgent) });
+    },
+  );
+
+  tool(
     "list_database_views",
     {
       title: "List database views",
-      description: "Reads the database's native views, including IDs, filters, sorts, layout configuration and authorized import degradation diagnostics.",
+      description: "Reads the database's native views, including IDs, filters, sorts, layout configuration and authorized import degradation diagnostics. A view with source is a tab showing the rows of that other database: its settings name that database's columns, and its rows are queried on that database.",
       inputSchema: { databaseId: id("database") },
       annotations: read,
     },
     async ({ databaseId }) => {
-      const { database } = await call<DatabaseAnswer>("GET", "/databases/" + encodeURIComponent(databaseId) + "?importDiagnostics=1");
-      return json(describeViews(database.views, database.properties));
+      const { database } = await call<DatabaseAnswer>("GET", "/databases/" + encodeURIComponent(databaseId) + "?importDiagnostics=1", undefined, { allTabs: true });
+      const shown = new Map<string, DatabaseProperty[]>();
+      for (const view of database.views) {
+        if (view.source && !shown.has(view.source.id)) shown.set(view.source.id, (await readSchema(call, view.source.id)).properties);
+      }
+      return json(database.views.map((view) => describeViews([view], view.source ? shown.get(view.source.id)! : database.properties)[0]));
     },
   );
 
@@ -877,6 +924,48 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
   );
 
   tool(
+    "add_comment",
+    {
+      title: "Comment or reply",
+      description: "Comments on a page or database row (pageId: a new thread about the whole page), or replies in a thread (threadId, from list_comments; replying to a resolved thread opens it again). Plain text; <@userId> mentions someone, who is told. People see that you wrote it for your user. Not idempotent.",
+      inputSchema: { pageId: id("page").optional(), threadId: id("thread").optional(), text: z.string().trim().min(1).max(10_000).describe("The comment.") },
+      annotations: write,
+    },
+    async ({ pageId, threadId, text: body }) => {
+      if (!pageId === !threadId) throw new ApiError("Give pageId to start a thread, or threadId to reply in one, not both.");
+      const { thread } = threadId
+        ? await call<{ thread: CommentThread }>("POST", `/comments/threads/${encodeURIComponent(threadId)}/replies`, { body })
+        : await call<{ thread: CommentThread }>("POST", `/pages/${encodeURIComponent(pageId!)}/comments`, { body });
+      return json({ ok: true, threadId: thread.id, commentId: thread.comments.at(-1)?.id });
+    },
+  );
+
+  tool(
+    "resolve_comment",
+    {
+      title: "Resolve a comment",
+      description: "Marks a comment thread as resolved (resolved: false opens it again). Only when your user asks: a resolved thread is hidden from the page. People see that you resolved it.",
+      inputSchema: { threadId: id("thread"), resolved: z.boolean().optional().describe("Default true.") },
+      annotations: { ...write, idempotentHint: true },
+    },
+    async ({ threadId, resolved }) => {
+      const { thread } = await call<{ thread: CommentThread }>("POST", `/comments/threads/${encodeURIComponent(threadId)}/resolve`, { resolved: resolved ?? true });
+      return json({ ok: true, threadId: thread.id, resolved: !!thread.resolvedAt });
+    },
+  );
+
+  tool(
+    "apply_row_template",
+    {
+      title: "Apply a row template to rows",
+      description: "Applies a row template of a database (list_row_templates) to rows of that database that already exist: fills only their empty title, icon, cover and cells, and adds the template's content after theirs. Rows that are locked, that you can't edit or where a value that must stay unique would repeat are skipped; returns how many rows were applied and skipped, and fails when none could be. Automations on changed rows run. Not idempotent: each call adds the content again.",
+      inputSchema: { databaseId: id("database"), templateId: id("row template"), rowIds: z.array(id("row")).min(1).max(100) },
+      annotations: write,
+    },
+    async ({ databaseId, templateId, rowIds }) => json(await call("POST", `/databases/${encodeURIComponent(databaseId)}/rows/apply-template`, { templateId, rowIds })),
+  );
+
+  tool(
     "create_row_template",
     {
       title: "Create a row template",
@@ -907,12 +996,15 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
 
   /** Gives each listed item its place; every item must be listed, so none is left at an unknown one. */
   const reorder = async (databaseId: string, kind: "properties" | "views", ids: string[]) => {
-    const { database } = await call<DatabaseAnswer>("GET", `/databases/${encodeURIComponent(databaseId)}`);
+    // Tabs showing another database are placed with the others.
+    const database = await readTabs(call, databaseId);
     const current = new Set((database[kind] as { id: string }[]).map((x) => x.id));
     if (ids.length !== current.size || new Set(ids).size !== ids.length || ids.some((x) => !current.has(x))) {
       throw new ApiError(`List every one of the database's ${current.size} ${kind} exactly once.`);
     }
-    for (const [position, item] of ids.entries()) await call("PATCH", `/databases/${encodeURIComponent(databaseId)}/${kind}/${encodeURIComponent(item)}`, { position });
+    // The tabs are placed in one request, which also keeps those that are hidden (source in the trash) after the others.
+    if (kind === "views") await call("PUT", `/databases/${encodeURIComponent(databaseId)}/views/order`, { viewIds: ids });
+    else for (const [position, item] of ids.entries()) await call("PATCH", `/databases/${encodeURIComponent(databaseId)}/${kind}/${encodeURIComponent(item)}`, { position });
     return json({ ok: true });
   };
 
@@ -931,7 +1023,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     "reorder_database_views",
     {
       title: "Order database views",
-      description: "Sets the order of a database's own views (tabs): list every view id (list_database_views) once, in the new order. Views of linked database blocks are not concerned.",
+      description: "Sets the order of a database's views (tabs), those showing another database included: list every view id (list_database_views) once, in the new order. Views of linked database blocks are not concerned.",
       inputSchema: { databaseId: id("database"), viewIds: z.array(id("view")).min(1).max(100) },
       annotations: { ...write, idempotentHint: true },
     },
@@ -1128,18 +1220,19 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     "create_database_view",
     {
       title: "Create database view",
-      description: "Creates an ordinary database view, optionally with the settings update_database_view takes (applied right after creation); read before retrying.",
-      inputSchema: { databaseId: id("database"), name: z.string().trim().min(1).max(100), type: z.enum(VIEW_TYPES).default("table"), config: viewSettings.optional() },
+      description: "Creates an ordinary database view, optionally with the settings update_database_view takes (applied right after creation); read before retrying. sourceDatabaseId makes a tab showing the rows of another database of the same space; config then names that database's columns, without filters on specific related rows.",
+      inputSchema: { databaseId: id("database"), name: z.string().trim().min(1).max(100), type: z.enum(VIEW_TYPES).default("table"), config: viewSettings.optional(), sourceDatabaseId: id("other database").optional() },
       annotations: write,
     },
-    async ({ databaseId, name, type, config }) => {
-      const database = await readSchema(call, databaseId);
+    async ({ databaseId, name, type, config, sourceDatabaseId }) => {
+      const database = await readTabs(call, databaseId);
       if (database.views.some(v => v.name.toLowerCase() === name.toLowerCase())) throw new ApiError("A view with this name already exists.");
+      const sourceId = sourceDatabaseId === databaseId ? undefined : sourceDatabaseId;
       if (config) {
-        validateViewSettings(database, config);
+        validateViewSettings(sourceId ? await readSchema(call, sourceId) : database, config);
         if (config.rowLimit != null && !ROW_LIMIT_VIEWS.includes(type)) throw new ApiError("Row limits need a table, list, gallery, board or timeline view.");
       }
-      const { view } = await call<{ view: DatabaseViewInfo }>("POST", "/databases/" + encodeURIComponent(databaseId) + "/views", { name, type });
+      const { view } = await call<{ view: DatabaseViewInfo }>("POST", "/databases/" + encodeURIComponent(databaseId) + "/views", { name, type, ...(sourceId ? { sourceId } : {}) });
       if (!config || !Object.keys(config).length) return json(view);
       const path = "/databases/" + encodeURIComponent(databaseId) + "/views/" + encodeURIComponent(view.id);
       try {
@@ -1149,7 +1242,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
         await call("DELETE", path).catch(() => undefined);
         throw err;
       }
-      return json((await readSchema(call, databaseId)).views.find(v => v.id === view.id));
+      return json((await readTabs(call, databaseId)).views.find(v => v.id === view.id));
     },
   );
 
@@ -1163,19 +1256,19 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
       annotations: write,
     },
     async ({ databaseId, viewId, name, type, config, markImportReviewed }) => {
-      const database = await readSchema(call, databaseId);
+      const database = await readTabs(call, databaseId);
       const view = database.views.find(v => v.id === viewId);
       if (!view) throw new ApiError("View not found in this database.");
       if (name !== undefined && database.views.some(v => v.id !== viewId && v.name.toLowerCase() === name.toLowerCase())) throw new ApiError("A view with this name already exists.");
       if (name === undefined && type === undefined && config === undefined && !markImportReviewed) throw new ApiError("Supply a name, type, configuration or markImportReviewed.");
-      if (config) validateViewSettings(database, config);
+      if (config) validateViewSettings(view.source ? await readSchema(call, view.source.id) : database, config);
       await call("PATCH", "/databases/" + encodeURIComponent(databaseId) + "/views/" + encodeURIComponent(viewId), {
         ...(markImportReviewed ? { markImportReviewed } : {}),
         ...(name !== undefined ? { name } : {}),
         ...(type !== undefined ? { type } : {}),
         ...(config ? { configPatch: config } : {}),
       });
-      return json((await readSchema(call, databaseId)).views.find(v => v.id === viewId));
+      return json((await readTabs(call, databaseId)).views.find(v => v.id === viewId));
     },
   );
 
@@ -1183,16 +1276,17 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     "delete_database_view",
     {
       title: "Delete database view",
-      description: "Permanently deletes one ordinary view of a database; rows, properties and other views are unchanged. Refused for the database's last view. Linked page views are not deleted here.",
+      description: "Permanently deletes one ordinary view of a database, or a tab showing another database; rows, properties and other views are unchanged. Refused for the last view of the database's own rows. Linked page views are not deleted here.",
       inputSchema: { databaseId: id("database"), viewId: id("view") },
       annotations: { ...write, destructiveHint: true },
     },
     async ({ databaseId, viewId }) => {
-      const database = await readSchema(call, databaseId);
-      if (!database.views.some(v => v.id === viewId)) throw new ApiError("View not found in this database.");
-      if (database.views.length === 1) throw new ApiError("A database keeps at least one view: this is its last view.");
+      const database = await readTabs(call, databaseId);
+      const view = database.views.find(v => v.id === viewId);
+      if (!view) throw new ApiError("View not found in this database.");
+      if (!view.source && database.views.filter(v => !v.source).length === 1) throw new ApiError("A database keeps at least one view: this is its last view.");
       await call("DELETE", "/databases/" + encodeURIComponent(databaseId) + "/views/" + encodeURIComponent(viewId));
-      const remaining = (await readSchema(call, databaseId)).views.map(v => ({ id: v.id, name: v.name, type: v.type }));
+      const remaining = (await readTabs(call, databaseId)).views.map(v => ({ id: v.id, name: v.name, type: v.type, ...(v.source ? { sourceDatabaseId: v.source.id } : {}) }));
       return json({ deleted: true, viewId, remainingViews: remaining });
     },
   );
