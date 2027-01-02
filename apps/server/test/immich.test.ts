@@ -109,6 +109,47 @@ describe("immich plugin", () => {
     expect((await boris.get(src)).statusCode).toBe(404);
   });
 
+  it("shows a whole album or library to those who can see the page, page after page", async () => {
+    await connected();
+    const ws = await boris.personalWorkspace();
+    const team = (await boris.post("/api/workspaces", { name: "Maison" })).json().workspace.id;
+    const shared = await boris.createPage(team, "Photos");
+    const own = await boris.createPage(ws, "Private");
+    const pick = (pageId: string, album?: string) => boris.post(`${api}/pick-set`, { pageId, album });
+    expect((await pick(shared, DOG)).statusCode).toBe(404);
+    const { set } = (await pick(shared, ALBUM)).json();
+    const url = (s: typeof set) => `${api}/set/${s.by}/${s.page}/${s.id}/${s.sig}`;
+    const res = (await boris.get(`${url(set)}?page=2`)).json();
+    expect(immich.searches.at(-1)).toMatchObject({ albumIds: [ALBUM], page: 2, type: "IMAGE" });
+    const p = res.photos[0];
+    const src = `${api}/shared/${p.by}/${p.page}/${p.id}/${p.sig}`;
+    expect((await boris.get(src)).statusCode).toBe(200);
+    // A shared link opens the page's photos to those who can see that page only.
+    expect((await new Client(app).get(src)).statusCode).toBe(401);
+    const mine = (await pick(own)).json().set;
+    expect(mine.id).toBe("all");
+    expect((await alice.get(url(mine))).statusCode).toBe(404);
+    expect((await boris.get(url(mine))).statusCode).toBe(200);
+    expect(immich.searches.at(-1)!.albumIds).toBeUndefined();
+
+    // A signature opens its own album, and is no picked photo's.
+    expect((await boris.get(url({ ...set, id: "all" }))).statusCode).toBe(404);
+    expect((await boris.get(`${api}/photo/${p.by}/${p.id}/${p.sig}`)).statusCode).toBe(404);
+
+    // Disconnecting revokes for good what whole albums opened.
+    await boris.delete(`${api}/key`);
+    await boris.post(`${api}/key`, { key: "key-boris" });
+    expect((await boris.get(url(set))).statusCode).toBe(404);
+    expect((await boris.get(src)).statusCode).toBe(404);
+  });
+
+  it("signs as many picked photos as asked", async () => {
+    const ids = Array.from({ length: 150 }, (_, i) => `00000000-0000-4000-8000-${String(1000 + i).padStart(12, "0")}`);
+    for (const id of ids) immich.assets.set(id, { name: "p.jpg", type: "IMAGE" });
+    await connected();
+    expect((await boris.post(`${api}/pick`, { ids })).json().photos.map((p: { id: string }) => p.id)).toEqual(ids);
+  });
+
   it("copies nothing into Nootion", async () => {
     await connected();
     await boris.post(`${api}/pick`, { ids: [CAT] });

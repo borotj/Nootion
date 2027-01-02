@@ -44,9 +44,14 @@ export async function startFakeImmich(picture = JPEG, pictureType = "image/jpeg"
       if (url.pathname === "/api/api-keys/me") return json(200, { name: "Nootion" });
       if (url.pathname === "/api/albums") return json(200, [{ id: ALBUM, albumName: "Pets", assetCount: 2 }]);
       if (url.pathname === "/api/search/metadata") {
-        searches.push(JSON.parse(raw));
+        const search = JSON.parse(raw) as { page?: number; size?: number };
+        searches.push(search);
         const items = [...assets.keys()].filter((id) => assets.get(id)!.type === "IMAGE").map(asset);
-        return json(200, { assets: { items, nextPage: null } });
+        // Paged only when there is more than one page of photos.
+        const size = search.size ?? items.length;
+        if (items.length <= size) return json(200, { assets: { items, nextPage: null } });
+        const page = search.page ?? 1;
+        return json(200, { assets: { items: items.slice((page - 1) * size, page * size), nextPage: page * size < items.length ? String(page + 1) : null } });
       }
       const m = /^\/api\/assets\/([\w-]+)(\/thumbnail)?$/.exec(url.pathname);
       if (!m || !assets.has(m[1]!)) return json(400, { message: "Not found or no asset.read access" });
