@@ -1704,8 +1704,7 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
     const owner = ownerOf(first);
     requireViewEditor(db, user.id, req.params.id, owner);
     if (!first) throw notFound();
-    // Agents don't see the tabs of other data sources (mcp.ts): those keep their order, at the end.
-    const shown = listViews(db, req.params.id, owner, fromMcp(req.headers) ? undefined : canReadAs(db, user.id)).map((v) => v.id);
+    const shown = listViews(db, req.params.id, owner, canReadAs(db, user.id)).map((v) => v.id);
     const given = new Set(input.viewIds);
     if (given.size !== input.viewIds.length || given.size !== shown.length || shown.some((id) => !given.has(id)))
       throw new HttpError(400, "view_order", t("error.viewOrder"));
