@@ -8,7 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Added
 
 - MCP: `list_comments`, `add_comment` and `resolve_comment`; `apply_row_template`; the view tools list, make, set up,
-  order and delete the tabs that show another database (`create_database_view` takes `sourceDatabaseId`).
+  order and delete a database's tabs that show another database (`create_database_view` takes `sourceDatabaseId`).
 - MCP: `whoami`, `duplicate_database_property`, property descriptions and frozen columns; `read_page` gives the editor's JSON (`format: "json"`), the writing tools take it (`content`), `create_page` takes `fullWidth`. A `content` argument that is not the editor's JSON is now refused instead of ignored. Through `content`, blocks the editor could not hold are refused, button webhook addresses are not shown in the JSON a token reads, and a token only adds synced blocks it can read.
 - A database view can be a map (with the Map plugin): pins follow the view's filters, on database pages and linked views, also through the MCP view tools.
 - A button's form can take photos and documents, attached to the row it adds (signed-in people only).

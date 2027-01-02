@@ -10,6 +10,8 @@ import { hasRelationIdentityFilters, viewConfigSchema } from "@nootion/shared";
 import { canReadAs, listProperties, validateIdentityConfig } from "./databases.js";
 import { HttpError } from "./http.js";
 import { limitedButton } from "./button-guard.js";
+import { currentTokenScope } from "./api-tokens.js";
+import { getPageRole } from "./permissions.js";
 
 export interface CopyTarget {
   workspaceId: string;
@@ -42,6 +44,12 @@ export function limitButtons(node: ProseMirrorNode, limit: (config: unknown) => 
     ...(node.type === "buttonBlock" && node.attrs ? { attrs: { ...node.attrs, config: limit(node.attrs.config) } } : {}),
     ...(node.content ? { content: node.content.map((n) => limitButtons(n, limit)) } : {}),
   };
+}
+
+/** A synced block shows its source to whoever reads the page: a copy made with a token keeps only those it can read. */
+function limitSynced(node: ProseMirrorNode, readable: (sourceId: string) => boolean): ProseMirrorNode {
+  if (node.type === "syncedBlock" && typeof node.attrs?.sourceId === "string" && !readable(node.attrs.sourceId)) return { type: "paragraph" };
+  return node.content ? { ...node, content: node.content.map((n) => limitSynced(n, readable)) } : node;
 }
 
 /**
@@ -136,6 +144,10 @@ export async function copyTreeWithProps(
   // Checked on the original ids: the copies of its targets don't exist yet, and are reachable when the originals are.
   // With an API token, a copied button keeps only what the token may write (see button-guard.ts).
   const limit = (config: unknown) => limitedButton(db, target.userId, config) ?? config;
+  const limited = (doc: ProseMirrorNode) => {
+    const buttons = limitButtons(doc, limit);
+    return currentTokenScope() ? limitSynced(buttons, (id) => !!getPageRole(db, target.userId, id)) : buttons;
+  };
 
   const contents = new Map<string, ProseMirrorNode>();
   // Files are copied first (outside the transaction, which can't wait), and kept from the orphan cleaner until their
@@ -148,7 +160,7 @@ export async function copyTreeWithProps(
       checkOriginalIdentity();
       for (const p of sources) {
         const id = ids.get(p.id)!;
-        const content = p.contentJson ? renewBlockIds(remap(limitButtons(p.contentJson as ProseMirrorNode, limit))) : null;
+        const content = p.contentJson ? renewBlockIds(remap(limited(p.contentJson as ProseMirrorNode))) : null;
         if (p.id === sourceId && into) {
           if (content) contents.set(id, content);
           continue;

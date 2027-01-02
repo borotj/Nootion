@@ -85,6 +85,7 @@ describe("comments", () => {
     const reader = await agent(true);
     expect(await reader.call("list_comments", { pageId: page })).toMatchObject({ open: 0 });
     expect(await reader.names()).not.toContain("add_comment");
+    expect(await reader.names()).not.toContain("resolve_comment");
     expect((await boris.get(`/api/pages/${elsewhere}/comments`)).json().threads[0].comments).toHaveLength(1);
   });
 });
@@ -118,7 +119,60 @@ describe("apply_row_template", () => {
   });
 });
 
+describe("apply_row_template with a token", () => {
+  it("copies neither a synced block nor a relation the token can't read, and keeps its version", async () => {
+    const tasks = await database(team, "Tasks");
+    const hidden = await database(personal, "Private");
+    const secret = await hidden.row({ [hidden.title]: "secret" });
+    const link = await tasks.column("Link", "relation", { databaseId: hidden.id });
+    const home = await boris.createPage(personal, "Home");
+    const synced = (await boris.post(`/api/pages/${home}/synced-blocks`, {})).json().id as string;
+    const template = (await boris.post(`/api/databases/${tasks.id}/templates`, { title: "Model" })).json().template.id as string;
+    expect((await boris.patch(`/api/databases/${tasks.id}/rows/${template}`, { values: { [link]: [secret] } })).statusCode).toBe(200);
+    const content = { type: "doc", content: [{ type: "syncedBlock", attrs: { sourceId: synced } }, { type: "paragraph", content: [{ type: "text", text: "Steps" }] }] };
+    expect((await boris.put(`/api/pages/${template}/content`, { content })).statusCode).toBe(200);
+    const row = await tasks.row({ [tasks.title]: "one" });
+
+    const mine = await agent();
+    expect(await mine.call("apply_row_template", { databaseId: tasks.id, templateId: template, rowIds: [row] })).toEqual({ applied: 1, skipped: 0 });
+    const written = JSON.stringify((await boris.get(`/api/pages/${row}/content`)).json().content);
+    expect(written).toContain("Steps");
+    expect(written).not.toContain(synced);
+    const values = (await boris.get(`/api/databases/${tasks.id}/rows/${row}`)).json().row.values as Record<string, unknown>;
+    expect(values[link] ?? []).toEqual([]);
+    expect((await mine.call("list_page_versions", { pageId: row })).versions.some((v: { agent?: string | null }) => v.agent === "Agent")).toBe(true);
+
+    expect((await boris.patch(`/api/pages/${row}`, { locked: true })).statusCode).toBe(200);
+    await mine.refused("apply_row_template", { databaseId: tasks.id, templateId: template, rowIds: [row] });
+    // A person's copy keeps both.
+    const theirs = await tasks.row({ [tasks.title]: "two" });
+    expect((await boris.post(`/api/databases/${tasks.id}/rows/apply-template`, { templateId: template, rowIds: [theirs] })).statusCode).toBe(200);
+    expect(JSON.stringify((await boris.get(`/api/pages/${theirs}/content`)).json().content)).toContain(synced);
+  });
+});
+
 describe("tabs of another database", () => {
+  it("stay out of other tools, follow the source's rights and go last when hidden", async () => {
+    const host = await database(team, "Host");
+    const source = await database(team, "Source");
+    const mine = await agent();
+    const tab = await mine.call("create_database_view", { databaseId: host.id, name: "Others", sourceDatabaseId: source.id });
+    await mine.call("reorder_database_views", { databaseId: host.id, viewIds: [tab.id, host.first.id] });
+    expect((await mine.call("get_database", { databaseId: host.id })).views.map((v: { id: string }) => v.id)).toEqual([host.first.id]);
+
+    expect((await boris.delete(`/api/pages/${source.id}`)).statusCode).toBe(200);
+    const second = await mine.call("create_database_view", { databaseId: host.id, name: "Second" });
+    await mine.call("reorder_database_views", { databaseId: host.id, viewIds: [second.id, host.first.id] });
+    expect((await boris.post(`/api/pages/${source.id}/restore`, {})).statusCode).toBe(200);
+    expect((await views(host.id)).map((v) => v.id)).toEqual([second.id, host.first.id, tab.id]);
+
+    // The source leaves the token's spaces: its tab is no longer there for the token.
+    expect((await boris.post(`/api/pages/${source.id}/move`, { parentId: null, workspaceId: personal })).statusCode).toBe(200);
+    expect((await mine.call("list_database_views", { databaseId: host.id })).map((v: { id: string }) => v.id)).toEqual([second.id, host.first.id]);
+    await mine.refused("update_database_view", { databaseId: host.id, viewId: tab.id, name: "Renamed" });
+    await mine.refused("delete_database_view", { databaseId: host.id, viewId: tab.id });
+  });
+
   it("are made, read, set up, ordered and deleted with the view tools", async () => {
     const host = await database(team, "Host");
     const source = await database(team, "Source");

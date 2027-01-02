@@ -958,7 +958,7 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     "apply_row_template",
     {
       title: "Apply a row template to rows",
-      description: "Applies a row template of a database (list_row_templates) to rows of that database that already exist: fills only their empty cells and adds the template's content after theirs. Rows that are locked, that you can't edit or where a value that must stay unique would repeat are skipped; returns how many rows were applied and skipped. Automations on changed rows run. Not idempotent: each call adds the content again.",
+      description: "Applies a row template of a database (list_row_templates) to rows of that database that already exist: fills only their empty title, icon, cover and cells, and adds the template's content after theirs. Rows that are locked, that you can't edit or where a value that must stay unique would repeat are skipped; returns how many rows were applied and skipped, and fails when none could be. Automations on changed rows run. Not idempotent: each call adds the content again.",
       inputSchema: { databaseId: id("database"), templateId: id("row template"), rowIds: z.array(id("row")).min(1).max(100) },
       annotations: write,
     },
@@ -1002,7 +1002,9 @@ function buildServer(call: Call, scope: TokenScope, transfer: ReturnType<typeof 
     if (ids.length !== current.size || new Set(ids).size !== ids.length || ids.some((x) => !current.has(x))) {
       throw new ApiError(`List every one of the database's ${current.size} ${kind} exactly once.`);
     }
-    for (const [position, item] of ids.entries()) await call("PATCH", `/databases/${encodeURIComponent(databaseId)}/${kind}/${encodeURIComponent(item)}`, { position });
+    // The tabs are placed in one request, which also keeps those that are hidden (source in the trash) after the others.
+    if (kind === "views") await call("PUT", `/databases/${encodeURIComponent(databaseId)}/views/order`, { viewIds: ids });
+    else for (const [position, item] of ids.entries()) await call("PATCH", `/databases/${encodeURIComponent(databaseId)}/${kind}/${encodeURIComponent(item)}`, { position });
     return json({ ok: true });
   };
 

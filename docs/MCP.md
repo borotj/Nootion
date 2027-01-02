@@ -99,7 +99,7 @@ Agents that only know OAuth connect as Claude does above.
 | `list_trash`, `restore_from_trash` | Lists what you can restore in a space, and restores it. |
 | `duplicate_database_row`, `move_database_row` | Copies a row right after it, or changes its place in the manual order. |
 | `list_row_templates`, `create_row_template`, `set_default_row_template` | Lists (read-only) and creates a database's row templates, and chooses the one new rows start from. |
-| `apply_row_template` | Applies a row template to up to 100 rows that exist: empty cells are filled and the template's content is added; returns how many rows were applied and skipped. |
+| `apply_row_template` | Applies a row template to up to 100 rows that exist: empty title, icon, cover and cells are filled and the template's content is added; returns how many rows were applied and skipped, and fails when none could be. |
 | `reorder_database_properties`, `reorder_database_views` | Sets the order of all properties, or of all of a database's views. |
 | `duplicate_database_property` | Copies a column with its settings and values, right after it. |
 | `create_database` | A new database with the columns asked for, `place` included (coordinates, see [maps](#maps)). |
@@ -257,7 +257,7 @@ Reuse exact creation key/settings on retry; matching state is returned without d
 
 ### Copies, moves, trash and templates
 
-`duplicate_page` copies a page or database with its subpages, databases (properties, views, rows, row templates), content and attached files, right after the original, under the same rules as in the app (database rows and the home page are refused). Not copied: database automations, unique constraints, public forms and links, shares, comments, history and recurrence. Each call makes another copy. In copies made with a token (`duplicate_page`, `duplicate_database_row`), buttons keep only the steps and choice sources that the token may write (see [Form buttons](#form-buttons)). `duplicate_database_row` is refused when a two-way relation of the row points into a database the token cannot edit, since the copy would be written there too.
+`duplicate_page` copies a page or database with its subpages, databases (properties, views, rows, row templates), content and attached files, right after the original, under the same rules as in the app (database rows and the home page are refused). Not copied: database automations, unique constraints, public forms and links, shares, comments, history and recurrence. Each call makes another copy. In copies made with a token (`duplicate_page`, `duplicate_database_row`), buttons keep only the steps and choice sources that the token may write (see [Form buttons](#form-buttons)), and a synced block the token can't read is left empty; the same holds for a row template applied by a token. `duplicate_database_row` is refused when a two-way relation of the row points into a database the token cannot edit, since the copy would be written there too.
 
 `move_page` with `workspaceId` moves a page and its subpages to another space, at its root (`parentId: null`) or under one of its pages; the answer gives `moved`, the number of pages moved (0 within a space). It needs full access to the page, the right to organise both spaces, both spaces in the token, and `confirm: true`, because it changes who sees the content: members of the old space lose access unless it is shared with them, members of the new one gain it, and direct shares and public links follow the page. Database rows and synced spaces are refused. `index` places the page among its new siblings.
 
@@ -281,7 +281,8 @@ Features integrated from upstream (tracker issue #215). Delivered with the v6.0.
 - From v6.4.0: adding or removing some relations or people on many rows at once; `update_database_rows` replaces the values.
 - From v6.5.0: upstream's undo, column, view and row copy tools are served by the downstream tools above, and
   `attach_file` by `upload_attachment` with `insertIntoPage` (images, PDF, text and audio only). A tab showing another
-  database is not offered by `get_database`; list it with `list_database_views`.
+  database is not offered by `get_database`; list it with `list_database_views`. Such tabs on a linked database
+  block have no tool yet.
 - From v6.5.0, interface only: tab icons, the filter bar, currency signs, custom shortcuts, folding sidebar sections,
   turning blocks into another kind and phone layouts.
 - From v6.1.0 and v6.2.0: keyboard navigation, fill by dragging, column dragging and the Administration pages are interface only.

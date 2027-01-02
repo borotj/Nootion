@@ -77,6 +77,7 @@ import { guestsAllowed, isGuest } from "../guests.js";
 import { fileGallery, galleryPreviewManifest, selectGalleryPreview } from "../gallery-previews.js";
 import { sendGalleryPreview } from "../attachments.js";
 import { recordAgentVersion } from "../history.js";
+import { currentTokenScope } from "../api-tokens.js";
 import { canReadSynced, inlineSyncedBlocks } from "../synced-blocks.js";
 import { checkContent, markdownOptions, parseMarkdown, checkStructure, fromMcp } from "../markdown-in.js";
 import {
@@ -1282,7 +1283,11 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
     /** The row's cells with the template's in the empty ones; throws when a value that must stay unique would repeat. */
     const filledWith = (current: Record<string, CellValue>, from: Record<string, CellValue>, rowId: string) => {
       const filled: Record<string, CellValue> = {};
-      for (const p of fillable) if (!isEmptyCell(from[p.id]) && isEmptyCell(current[p.id])) filled[p.id] = from[p.id]!;
+      for (const p of fillable) {
+        // A token doesn't link a row to a database it can't read, whatever the template holds.
+        if (p.type === "relation" && currentTokenScope() && !canReadAs(db, user.id)(p.config.databaseId!)) continue;
+        if (!isEmptyCell(from[p.id]) && isEmptyCell(current[p.id])) filled[p.id] = from[p.id]!;
+      }
       assertUnique(db, database.id, rowId, { ...current, ...filled }, Object.keys(filled), visibleRow(user.id, database.id));
       return filled;
     };
@@ -1322,6 +1327,7 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
         for (const p of properties) if (p.type === "relation" && Array.isArray(filled[p.id])) syncTwin(tx, p, rowId, [], filled[p.id] as string[]);
         afterRoleLinks(tx, properties, rowId, filled, current);
       });
+      recordAgentVersion(db, rowId, readContent(app.collab, db, rowId), user.id);
       applied++;
       if (!fromAutomation(req)) {
         const after = rowSnapshot(db, database.id, rowId);
