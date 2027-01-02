@@ -19,6 +19,7 @@ import {
   type OptionColor,
   type RecentPage,
   type ViewContext,
+  ownViews,
 } from "@nootion/shared";
 import { api, useOnline } from "../lib/api";
 import { useFavorites } from "../lib/queries";
@@ -311,7 +312,9 @@ function DatabaseRows({
   const actions = useDatabaseActions(id);
   const me = useSession().user?.id ?? null;
   const data = db.data;
-  const view = viewId == null ? data?.views[0] : data?.views.find(v => v.id === viewId);
+  // A widget reads the database's own rows: tabs showing another data source are not its views.
+  const views = data ? ownViews(data.views) : [];
+  const view = viewId == null ? views[0] : views.find(v => v.id === viewId);
   const missingView = !!data && viewId != null && !view;
   const online = useOnline();
   const ctx: ViewContext | null = useMemo(() => (data ? { ...data, me } : null), [data, me]);
@@ -327,7 +330,7 @@ function DatabaseRows({
   const title = data ? (
     <Link to={`/page/${id}`} className="hover:underline">
       {pageIcon(data.icon) ?? "🗃"} {pageTitle(data.title)}
-      {view && data.views.length > 1 && <span className="font-normal text-neutral-400"> · {view.name}</span>}
+      {view && views.length > 1 && <span className="font-normal text-neutral-400"> · {view.name}</span>}
     </Link>
   ) : (
     t("widget.rows")
@@ -416,12 +419,12 @@ function RowsSettings({
             ))}
           </select>
         </label>
-        {db.data && (db.data.views.length > 1 || (viewId != null && !db.data.views.some(v => v.id === viewId))) && (
+        {db.data && (ownViews(db.data.views).length > 1 || (viewId != null && !ownViews(db.data.views).some(v => v.id === viewId))) && (
           <label className="block">
             <span className="mb-0.5 block text-xs text-neutral-500">{t("widget.view")}</span>
-            <select className={select} value={viewId ?? db.data.views[0]!.id} onChange={(e) => onChange({ viewId: e.target.value })}>
-              {viewId != null && !db.data.views.some(v => v.id === viewId) && <option value={viewId} disabled>{t("widget.view")}: {t("error.notFound")}</option>}
-              {db.data.views.map((v) => (
+            <select className={select} value={viewId ?? ownViews(db.data.views)[0]!.id} onChange={(e) => onChange({ viewId: e.target.value })}>
+              {viewId != null && !ownViews(db.data.views).some(v => v.id === viewId) && <option value={viewId} disabled>{t("widget.view")}: {t("error.notFound")}</option>}
+              {ownViews(db.data.views).map((v) => (
                 <option key={v.id} value={v.id}>
                   {v.name}
                 </option>

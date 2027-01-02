@@ -59,6 +59,14 @@ export const UPSTREAM_EQUIVALENTS: Record<string, string[]> = {
   "0075_button_link_approval": ["7140da63509980904e07fc44c9e0d2ed4132b9540add8e78f19e1c82ad7f499d"],
   // Upstream v6.4.0 0066_full_width_pages.
   "0078_full_width_pages": ["88bbd1d68c1c7f83d5da0f6e727a28b038f3d2f3857558cbf12584260a34f746"],
+  // Upstream v6.5.0 0067_comment_agents.
+  "0079_comment_agents": ["e45108b6c98a8f8a80ff0096cf4c7671bd56b6f89b5e0d993d69d8db9f580ded"],
+  // Upstream v6.5.0 0068_user_shortcuts.
+  "0080_user_shortcuts": ["b6d9deb02835eba225c3d09e9fb397b2d633bc61fa259a06a4882e6c524ed4e8"],
+  // Upstream v6.5.0 0069_default_currency.
+  "0081_default_currency": ["795e1359e1b1f2ad585d10b1b1a83c7f56429d2eb47eaa3bf22cf4ac8dc788cb"],
+  // Upstream v6.5.0 0070_view_data_sources.
+  "0082_view_data_sources": ["5b3e2efe94dabdc4015c561fa387a31234b15025165157f261dadf1ddcd27cf3"],
 };
 
 /**

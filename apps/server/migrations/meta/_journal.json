@@ -540,6 +540,34 @@
       "when": 1798826400001,
       "tag": "0078_full_width_pages",
       "breakpoints": true
+    },
+    {
+      "idx": 77,
+      "version": "6",
+      "when": 1798826400002,
+      "tag": "0079_comment_agents",
+      "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "6",
+      "when": 1798826400003,
+      "tag": "0080_user_shortcuts",
+      "breakpoints": true
+    },
+    {
+      "idx": 79,
+      "version": "6",
+      "when": 1798826400004,
+      "tag": "0081_default_currency",
+      "breakpoints": true
+    },
+    {
+      "idx": 80,
+      "version": "6",
+      "when": 1798826400005,
+      "tag": "0082_view_data_sources",
+      "breakpoints": true
     }
   ]
 }

@@ -61,6 +61,9 @@ function apiCaller(app: FastifyInstance, req: FastifyRequest): Call {
       const message = json.message ?? json.error ?? `HTTP ${res.statusCode}`;
       throw new ApiError(retryAfter ? `${message} Retry after ${retryAfter} s.` : message, res.statusCode, typeof json.error === "string" ? json.error : undefined, retryAfter);
     }
+    // Tabs showing another database's rows are not offered to agents: their settings name that database's columns.
+    const views = (json as { database?: { views?: DatabaseViewInfo[] } }).database?.views;
+    if (views) (json as { database: { views: DatabaseViewInfo[] } }).database.views = views.filter((v) => !v.source);
     return json;
   };
 }

@@ -272,6 +272,11 @@ Features integrated from upstream (tracker issue #215). Delivered with the v6.0.
   because they send page content to a webhook; signed webhooks, since agents don't write webhooks.
 - From v6.3.0: the block tools list and move an indented group as one block; edit its children with the editor's JSON.
 - From v6.4.0: adding or removing some relations or people on many rows at once; `update_database_rows` replaces the values.
+- From v6.5.0, not covered yet: comments; tabs showing another database (agents don't see them, and reordering views
+  leaves them at the end); applying a row template to existing rows; attaching a file in one call. Undo, columns, views
+  and row copies are served by the downstream tools above.
+- From v6.5.0, interface only: tab icons, the filter bar, currency signs, custom shortcuts, folding sidebar sections,
+  turning blocks into another kind and phone layouts.
 - From v6.1.0 and v6.2.0: keyboard navigation, fill by dragging, column dragging and the Administration pages are interface only.
 - Chart title: upstream's `title` attribute is read when `chartTitle` is empty and cleared when the title is edited in the editor; tools only handle `chartTitle`.
 - Per-account choices (properties display by default, naming new pages, the daily-note template): personal settings of the signed-in person, not an agent's to change.

@@ -67,6 +67,7 @@ import {
 } from "../collab.js";
 import { toMarkdown } from "../markdown.js";
 import { fromAutomation, rowSnapshot } from "../automations.js";
+import { rowPageCover } from "../databases.js";
 import { checkContent, checkStructure, fromMcp, markdownOptions, parseMarkdown } from "../markdown-in.js";
 import { assertUnlocked, lockedError } from "../locks.js";
 import { appendDocToPage } from "../attachments.js";
@@ -324,7 +325,12 @@ export const pageRoutes: FastifyPluginAsync = async (app) => {
     requirePageRole(db, user.id, req.params.id, "viewer");
     const snapshot = getSnapshot(db, req.params.id, req.params.versionId);
     if (!snapshot) throw notFound();
-    return { content: snapshot.content, title: snapshot.title };
+    const base = app.config.appUrl;
+    const markdown = toMarkdown(inlineSyncedBlocks(db, snapshot.content as ProseMirrorNode, canReadSynced(db, user.id)), {
+      file: (id) => `${base}/api/attachments/${id}`,
+      page: (id) => `${base}/page/${id}`,
+    });
+    return { content: snapshot.content, title: snapshot.title, markdown, createdAt: snapshot.createdAt.toISOString() };
   });
 
   // Puts an older version back. The current content is saved as a version first, so nothing is lost.
@@ -406,7 +412,7 @@ export const pageRoutes: FastifyPluginAsync = async (app) => {
     // Scripts reading pages with a token don't fill "Recently visited".
     if (!req.tokenScope) recordVisit(db, user.id, page.id);
     const journal = db.select({ id: users.journalPageId }).from(users).where(eq(users.id, user.id)).get()?.id === page.id;
-    return { page: toDetail(page, role, breadcrumb, homePageOf(db, user.id) === page.id, journal) };
+    return { page: toDetail(page, role, breadcrumb, homePageOf(db, user.id) === page.id, journal, rowPageCover(db, page)) };
   });
 
   app.patch<{ Params: { id: string } }>("/:id", async (req) => {
