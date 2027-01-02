@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql, or } from "drizzle-orm";
 import {
   atLeast,
   VIEW_TYPES,
@@ -142,6 +142,10 @@ function sourcesOf(db: DbLike, views: { sourceId: string | null }[], canRead?: C
     .all();
   return new Map(found.filter((p) => canRead(p.id)).map((p) => [p.id, p]));
 }
+
+/** The views whose settings name a database's columns: its own, and the tabs elsewhere that show it. */
+export const viewsShowing = (databaseId: string) =>
+  or(and(eq(databaseViews.databaseId, databaseId), isNull(databaseViews.sourceId)), eq(databaseViews.sourceId, databaseId));
 
 /** A view stored among the tabs of a database, with the other data source it shows, if any. */
 export function getViewRow(db: DbLike, databaseId: string, viewId: string) {

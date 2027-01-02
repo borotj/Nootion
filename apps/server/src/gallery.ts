@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { eq, inArray } from "drizzle-orm";
+import { eq, inArray, and, isNull } from "drizzle-orm";
 import * as Y from "yjs";
 import {
   atLeast,
@@ -82,13 +82,13 @@ export async function templateToFile(
   const views = db
     .select()
     .from(databaseViews)
-    .where(inArray(databaseViews.databaseId, databases.length ? databases : ["-"]))
+    .where(and(inArray(databaseViews.databaseId, databases.length ? databases : ["-"]), isNull(databaseViews.sourceId)))
     .all()
     .concat(
       db
         .select()
         .from(databaseViews)
-        .where(inArray(databaseViews.ownerPageId, [...keptIds]))
+        .where(and(inArray(databaseViews.ownerPageId, [...keptIds]), isNull(databaseViews.sourceId)))
         .all(),
     )
     // Views of the database itself, or of a linked view showing a database of the page, in a page of the template.

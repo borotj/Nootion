@@ -533,8 +533,10 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
     const user = requireUser(req);
     const { id, viewId } = req.params;
     requireDatabase(db, user.id, id, "viewer");
-    const view = db.select().from(databaseViews).where(and(eq(databaseViews.databaseId, id), eq(databaseViews.id, viewId))).get();
+    // Also a tab of another database that shows this one: its reader must be able to read that database too.
+    const view = db.select().from(databaseViews).where(eq(databaseViews.id, viewId)).get();
     const info = view && findView(db, id, viewId);
+    if (view?.sourceId) requireDatabase(db, user.id, view.databaseId, "viewer");
     const mode = info ? bodyPreviewOf(info) : null;
     if (!view || !info || !mode) throw notFound();
     const owner = ownerOf(view);
@@ -1275,10 +1277,27 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
     const fillable = properties.filter((p) => !COMPUTED_TYPES.includes(p.type) && p.config.role !== "children");
     let applied = 0;
     let skipped = 0;
+    let conflict: unknown;
+    const templateCells = (db.select({ props: pages.props }).from(pages).where(eq(pages.id, template.id)).get()?.props ?? {}) as Record<string, CellValue>;
+    /** The row's cells with the template's in the empty ones; throws when a value that must stay unique would repeat. */
+    const filledWith = (current: Record<string, CellValue>, from: Record<string, CellValue>, rowId: string) => {
+      const filled: Record<string, CellValue> = {};
+      for (const p of fillable) if (!isEmptyCell(from[p.id]) && isEmptyCell(current[p.id])) filled[p.id] = from[p.id]!;
+      assertUnique(db, database.id, rowId, { ...current, ...filled }, Object.keys(filled), visibleRow(user.id, database.id));
+      return filled;
+    };
     for (const rowId of [...new Set(input.rowIds)]) {
       const role = getPageRole(db, user.id, rowId);
       const row = db.select().from(pages).where(eq(pages.id, rowId)).get();
       if (!row || row.kind !== "row" || row.parentId !== database.id || row.template || row.deletedAt || !atLeast(role, "editor") || row.locked) {
+        skipped++;
+        continue;
+      }
+      // Checked before anything is copied into the row.
+      try {
+        filledWith((row.props ?? {}) as Record<string, CellValue>, templateCells, rowId);
+      } catch (error) {
+        conflict = error;
         skipped++;
         continue;
       }
@@ -1294,12 +1313,7 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
       );
       db.transaction((tx) => {
         const current = { ...((tx.select({ props: pages.props }).from(pages).where(eq(pages.id, rowId)).get()?.props ?? {}) as Record<string, CellValue>) };
-        const filled: Record<string, CellValue> = {};
-        for (const p of fillable) {
-          const value = fromTemplate[p.id] as CellValue | undefined;
-          if (isEmptyCell(value) || !isEmptyCell(current[p.id])) continue;
-          filled[p.id] = value!;
-        }
+        const filled = filledWith(current, fromTemplate as Record<string, CellValue>, rowId);
         dropUnreachableTwins(user.id, properties, filled);
         tx.update(pages)
           .set({ props: { ...current, ...filled }, updatedAt: new Date(), updatedBy: user.id })
@@ -1314,6 +1328,7 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
         if (before && after) await app.automations.rowChanged({ databaseId: database.id, rowId, before, after });
       }
     }
+    if (!applied && conflict) throw conflict;
     if (!applied && skipped) throw new HttpError(403, "cannot_apply_template", t("error.templateRowsReadOnly"));
     return { applied, skipped };
   });

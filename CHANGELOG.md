@@ -28,7 +28,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Synchronized with upstream v6.5.0. Four migrations renumbered after the downstream ones (data folders of upstream
   v6.5.0 upgrade). Unlike the upstream notes below: the MCP tools keep their downstream names and contracts, and
   upstream's new tools (comments, attaching a file, undo, columns and views) are not in this build; agents don't see
-  the tabs that show another database; such a tab takes no filter on specific related rows.
+  the tabs that show another database; such a tab takes no filter on specific related rows and shows no file previews in
+  a gallery. Applying a row template keeps values unique. On phones the cover in the side panel goes with the panel: a
+  row opens as its page.
 - Synchronized with upstream v6.4.0 (includes v6.3.0 and v6.3.1). Two migrations renumbered after the downstream ones
   (data folders of upstream v6.3.x and v6.4.0 upgrade). Unlike the upstream notes below: a public button link is never
   approved at startup, and saving a button approves its steps only when the link already ran with your rights and was

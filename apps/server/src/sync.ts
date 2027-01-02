@@ -22,7 +22,8 @@ import type { CoverCredit, PropertiesDisplay } from "@nootion/shared";
  * Changes applied from a peer are recorded with its id as `origin`, so they aren't sent back to it.
  */
 import { randomBytes } from "node:crypto";
-import { hasRelationIdentityFilters } from "@nootion/shared";
+import { hasRelationIdentityFilters, atLeast } from "@nootion/shared";
+import { getPageRole } from "./permissions.js";
 import { identitySyncUnavailable, validateIdentitySyncView } from "./relation-identity-sync.js";
 import * as Y from "yjs";
 import { and, eq, gt, inArray, sql } from "drizzle-orm";
@@ -764,7 +765,9 @@ export async function applyChanges(
             // A view of another data source needs that database, in this space too.
             const source =
               c.entity === "view" && col.sourceId
-                ? tx.select({ ws: pages.workspaceId }).from(pages).where(eq(pages.id, col.sourceId)).get()?.ws === workspaceId
+                ? tx.select({ ws: pages.workspaceId }).from(pages).where(eq(pages.id, col.sourceId)).get()?.ws === workspaceId &&
+                  // Whoever pushes it can open that database themselves.
+                  (!opts.pusher || atLeast(getPageRole(db, opts.pusher, col.sourceId), "viewer"))
                   ? { sourceId: col.sourceId }
                   : null
                 : {};

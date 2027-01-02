@@ -1141,7 +1141,8 @@ export function TableView({
               menuProp.type === "title" || !actions || !structure || data.views.length < 2
                 ? undefined
                 : () => {
-                    for (const v of data.views) {
+                    // Tabs of another database name other columns: theirs are left alone.
+                    for (const v of data.views.filter((v) => v.source?.id === view?.source?.id)) {
                       const cols = orderedColumns(data.properties, v.config.columns);
                       if (cols.some((c) => c.prop.id === menuProp.id && !c.col.hidden)) {
                         actions.updateView.mutate({ viewId: v.id, config: { columns: cols.map((c) => (c.prop.id === menuProp.id ? { ...c.col, hidden: true } : c.col)) } });
