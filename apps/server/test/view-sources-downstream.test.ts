@@ -1,7 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
-import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { DatabaseData, DatabaseViewInfo } from "@nootion/shared";
 import { Client, makeApp, setupAdmin } from "./helpers.js";
 
@@ -73,21 +71,4 @@ describe("tabs of another database", () => {
     expect(identity.json().error).toBe("view_source");
   });
 
-  it("are not offered to agents, which can still reorder the other views", async () => {
-    const host = await database("Host");
-    const source = await database("Source");
-    const other = await tab(host.id, source.id);
-    const board = (await boris.post(`/api/databases/${host.id}/views`, { name: "Second", type: "list" })).json().view as DatabaseViewInfo;
-    const base = await app.listen({ port: 0, host: "127.0.0.1" });
-    const token = (await boris.post("/api/tokens", { name: "Agent", workspaceIds: [ws], readOnly: false, expiresInDays: null })).json().token as string;
-    const client = new McpClient({ name: "test", version: "1.0.0" });
-    await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${token}` } } }));
-    const call = async (name: string, args: Record<string, unknown>) => (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: { text: string }[] };
-    const listed = await call("list_database_views", { databaseId: host.id });
-    expect(listed.content[0]!.text).not.toContain(other.id);
-    const ordered = await call("reorder_database_views", { databaseId: host.id, viewIds: [board.id, host.first.id] });
-    expect(ordered.isError ?? false, ordered.content[0]!.text).toBe(false);
-    expect((await views(host.id)).map((v) => v.id)).toEqual([board.id, host.first.id, other.id]);
-    await client.close();
-  });
 });

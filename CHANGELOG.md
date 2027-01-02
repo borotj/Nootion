@@ -7,6 +7,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- MCP: `list_comments`, `add_comment` and `resolve_comment`; `apply_row_template`; the view tools list, make, set up,
+  order and delete a database's tabs that show another database (`create_database_view` takes `sourceDatabaseId`).
 - MCP: `whoami`, `duplicate_database_property`, property descriptions and frozen columns; `read_page` gives the editor's JSON (`format: "json"`), the writing tools take it (`content`), `create_page` takes `fullWidth`. A `content` argument that is not the editor's JSON is now refused instead of ignored. Through `content`, blocks the editor could not hold are refused, button webhook addresses are not shown in the JSON a token reads, and a token only adds synced blocks it can read.
 - A database view can be a map (with the Map plugin): pins follow the view's filters, on database pages and linked views, also through the MCP view tools.
 - A button's form can take photos and documents, attached to the row it adds (signed-in people only).
@@ -26,9 +28,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - A button written with an API token may only reach what the token reaches, without webhooks, links to open, formulas or calculations.
 - Attached files that nothing shows any more are now deleted for good after 7 days, as upstream does; `UNUSED_FILES_DAYS` changes the delay or turns this off. Files already unused start their delay at the first start with this change. `delete_attachment` now refuses a file shown anywhere, not only in a page's cover, content or file cells.
 - Synchronized with upstream v6.5.0. Four migrations renumbered after the downstream ones (data folders of upstream
-  v6.5.0 upgrade). Unlike the upstream notes below: the MCP tools keep their downstream names and contracts, and
-  upstream's new tools (comments, attaching a file, undo, columns and views) are not in this build; agents don't see
-  the tabs that show another database; such a tab takes no filter on specific related rows and shows no file previews in
+  v6.5.0 upgrade). Unlike the upstream notes below: the MCP tools keep their downstream names and contracts
+  (upstream's undo, column, view and file tools are not registered); such a tab takes no filter on specific related rows and shows no file previews in
   a gallery. Applying a row template keeps values unique. On phones the cover in the side panel goes with the panel: a
   row opens as its page.
 - Synchronized with upstream v6.4.0 (includes v6.3.0 and v6.3.1). Two migrations renumbered after the downstream ones
