@@ -47,7 +47,8 @@ import { PropertyIcon } from "./icons";
 import { Popover } from "./Popover";
 import { newOption } from "./OptionPicker";
 import { calcFormatProp, calcShort, formatCalc } from "./format";
-import { useActiveView, useDatabase, useDatabaseActions, useRememberedSearch, useViewSlice } from "./hooks";
+import { IdentityOperatorsContext } from "./Filters";
+import { useActiveView, useDatabase, useDatabaseActions, useRememberedSearch, useSourceDatabase, useViewSlice } from "./hooks";
 import { ViewBar } from "./ViewBar";
 import { BoardView } from "./BoardView";
 import { RowCards } from "./RowCards";
@@ -104,6 +105,8 @@ interface ViewProps {
   compact?: boolean;
   rowHref: (row: DatabaseRow) => string;
   fileUrl?: (id: string) => string;
+  /** On a public page: the link, which also serves the databases that tabs of other data sources show. */
+  publicToken?: string;
 }
 
 /** A database with its view tabs: the chosen view filters, sorts and groups the rows, as a table or a board. */
@@ -111,10 +114,51 @@ export function DatabaseViews(props: ViewProps) {
   const { data, actions } = props;
   const [view, select] = useActiveView(data.id, data.views, data.linked?.blockId);
   const editable = !!actions && (data.role === "editor" || data.role === "full");
+  // A linked view's views are its page's: the page's editors may change them, whatever the database's lock.
+  const viewsEditable = data.linked ? !!actions && data.linked.canEditViews : editable && !data.locked;
+  // A tab of another data source: that database's rows and columns, under these tabs.
+  if (view?.source) return <SourceViews {...props} key={view.source.id} view={view} select={select} viewsEditable={viewsEditable} source={view.source.id} />;
+  return <ViewBody {...props} view={view} select={select} viewsEditable={viewsEditable} />;
+}
+
+type BodyProps = ViewProps & { view: DatabaseViewInfo | undefined; select: (viewId: string) => void; viewsEditable: boolean };
+
+/**
+ * The rows of another database in a tab of this one. Its rows and columns are changed as in that database (with its
+ * rights), the tabs as this database's.
+ */
+function SourceViews({ source, ...props }: BodyProps & { source: string }) {
+  const { data: host, actions: hostActions, view } = props;
+  const db = useSourceDatabase(source, props.publicToken);
+  const sourceActions = useDatabaseActions(source);
+  const data = useMemo(() => db.data && { ...db.data, views: host.views, linked: host.linked }, [db.data, host.views, host.linked]);
+  // The tabs (added, changed, moved, deleted) stay this database's.
+  const actions = useMemo(
+    () =>
+      hostActions && {
+        ...sourceActions,
+        updateView: hostActions.updateView,
+        createView: hostActions.createView,
+        reorderViews: hostActions.reorderViews,
+        deleteView: hostActions.deleteView,
+      },
+    [hostActions, sourceActions],
+  );
+  if (db.isLoading) return <SkeletonLines count={5} className="py-4" />;
+  if (!data) return <div className="py-4 text-sm text-neutral-500">{t("viewSource.unavailable")}</div>;
+  // "Is this row" relation filters are for a database's own views: the server refuses them on these tabs.
+  return (
+    <IdentityOperatorsContext.Provider value={false}>
+      <ViewBody {...props} data={data} actions={actions} view={view} host={host} />
+    </IdentityOperatorsContext.Provider>
+  );
+}
+
+function ViewBody(props: BodyProps & { host?: DatabaseData }) {
+  const { data, actions, view, select, viewsEditable, host } = props;
+  const editable = !!actions && (data.role === "editor" || data.role === "full");
   // A locked database keeps its columns and views: its rows can still be filled in.
   const structure = editable && !data.locked;
-  // A linked view's views are its page's: the page's editors may change them, whatever the database's lock.
-  const viewsEditable = data.linked ? !!actions && data.linked.canEditViews : structure;
   const me = useSession().user?.id ?? null;
   const ctx: ViewContext = useMemo(() => ({ ...data, me }), [data, me]);
   const online = useOnline();
@@ -159,6 +203,7 @@ export function DatabaseViews(props: ViewProps) {
       {view && (
         <ViewBar
           data={data}
+          host={host}
           view={view}
           onSelect={select}
           actions={actions}
@@ -970,7 +1015,7 @@ export function TableView({
                   title={tip}
                   className={`flex w-full items-center gap-1.5 py-1.5 text-left enabled:hover:bg-neutral-100 dark:enabled:hover:bg-neutral-800 ${compact ? "justify-center px-0" : "px-2"}`}
                 >
-                  <PropertyIcon type={c.prop.type} size={14} />
+                  <PropertyIcon type={c.prop.type} currency={c.prop.config.currency} size={14} />
                   {!compact && (
                     <span className="truncate" title={description ? undefined : c.prop.name}>
                       {c.prop.name}
@@ -1096,7 +1141,8 @@ export function TableView({
               menuProp.type === "title" || !actions || !structure || data.views.length < 2
                 ? undefined
                 : () => {
-                    for (const v of data.views) {
+                    // Tabs of another database name other columns: theirs are left alone.
+                    for (const v of data.views.filter((v) => v.source?.id === view?.source?.id)) {
                       const cols = orderedColumns(data.properties, v.config.columns);
                       if (cols.some((c) => c.prop.id === menuProp.id && !c.col.hidden)) {
                         actions.updateView.mutate({ viewId: v.id, config: { columns: cols.map((c) => (c.prop.id === menuProp.id ? { ...c.col, hidden: true } : c.col)) } });
@@ -1185,7 +1231,7 @@ export function TableView({
               }}
               className="flex w-full items-center gap-2 rounded px-2 py-1.5 enabled:hover:bg-neutral-100 dark:enabled:hover:bg-neutral-800"
             >
-              <PropertyIcon type={c.prop.type} size={14} />{" "}
+              <PropertyIcon type={c.prop.type} currency={c.prop.config.currency} size={14} />{" "}
               <span className="truncate" title={c.prop.name}>
                 {c.prop.name}
               </span>

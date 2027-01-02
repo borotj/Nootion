@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useMatch, useNavigate, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, LogOut, Plus, Settings, Share2, Trash2, Users, User, Download, Search, Star, X, RefreshCw, FileUp, ChevronUp, ChevronDown, ArrowLeftRight } from "lucide-react";
+import { AlertTriangle, LogOut, Plus, Settings, Share2, Trash2, Users, User, Download, Search, Star, X, RefreshCw, FileUp, ChevronUp, ChevronDown, ChevronRight, ArrowLeftRight } from "lucide-react";
 import { createPortal } from "react-dom";
 import { switchServerAction } from "../lib/nativeApp";
 import { FileImportDialog } from "./FileImport";
@@ -32,6 +32,7 @@ import { SidebarShortcuts } from "./SidebarShortcuts";
 import { journalShortcutLabel, useDailyNotes, useJournalShortcut, useOpenDailyNote } from "./Journal";
 import { PeekProvider, RowPeek } from "./RowPeek";
 import { useIsTouch } from "../lib/mobile";
+import { setCustomShortcuts, shortcutText } from "../lib/shortcuts";
 import { clearOfflineData } from "../lib/offline";
 import { SyncStatus } from "./SyncStatus";
 import { markNewPage } from "../lib/newPage";
@@ -51,6 +52,8 @@ export function AppShell() {
   const workspaces = useWorkspaces();
   // Loaded ahead: page editors wait for the plugins' blocks before opening.
   usePlugins();
+  // The account's shortcuts, read by the keyboard handlers when a key is pressed.
+  setCustomShortcuts(user?.shortcuts);
   useLiveEvents(!!user);
   useTabsSync(user?.id);
   const [creatingWorkspace, setCreatingWorkspace] = useState(false);
@@ -132,9 +135,9 @@ export function AppShell() {
         className="mx-2 mb-1 flex items-center gap-2 rounded-md px-2 py-1.5 text-sm text-neutral-600 hover:bg-neutral-200/50 dark:text-neutral-400 dark:hover:bg-neutral-800/60"
       >
         <Search size={16} /> {t("search.button")}
-        {!touch && (
+        {!touch && shortcutText("search") && (
           <kbd className="ml-auto rounded border border-neutral-300 px-1 font-sans text-[10px] text-neutral-400 dark:border-neutral-700">
-            {/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K"}
+            {shortcutText("search")}
           </kbd>
         )}
       </button>
@@ -144,7 +147,7 @@ export function AppShell() {
         onCapture={() => setCapturing(true)}
         onDailyNote={dailyNotes ? () => void openDailyNote() : undefined}
         dailyNoteHint={
-          !touch && (
+          !touch && journalShortcutLabel() && (
             <kbd className="ml-auto rounded border border-neutral-300 px-1 font-sans text-[10px] text-neutral-400 dark:border-neutral-700">
               {journalShortcutLabel()}
             </kbd>
@@ -266,13 +269,76 @@ export function AppShell() {
   );
 }
 
-function SectionHeader({ icon, label, children }: { icon: React.ReactNode; label: string; children?: React.ReactNode }) {
+const FOLDED_KEY = "nootion:sidebar-folded";
+
+function readFolded(): Set<string> {
+  try {
+    const ids: unknown = JSON.parse(localStorage.getItem(FOLDED_KEY) ?? "[]");
+    return new Set(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+/** Whether a sidebar section (favorites, a space, shared pages) is folded, kept on this device. */
+function useSectionFold(section: string): [boolean, () => void] {
+  const [folded, setFolded] = useState(() => readFolded().has(section));
+  const toggle = useCallback(() => {
+    const all = readFolded();
+    const next = !all.has(section);
+    if (next) all.add(section);
+    else all.delete(section);
+    try {
+      if (all.size) localStorage.setItem(FOLDED_KEY, JSON.stringify([...all].slice(-200)));
+      else localStorage.removeItem(FOLDED_KEY);
+    } catch {
+      // Storage full or blocked: folded for this visit only.
+    }
+    setFolded(next);
+  }, [section]);
+  return [folded, toggle];
+}
+
+function SectionHeader({
+  icon,
+  label,
+  fold,
+  children,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  /** Makes the name a button that folds or unfolds the section. */
+  fold?: [boolean, () => void];
+  children?: React.ReactNode;
+}) {
+  const title = (
+    <>
+      {icon}
+      <span className="truncate">{label}</span>
+    </>
+  );
+  const labelClass = "flex min-w-0 items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-neutral-500";
   return (
     <div className="group flex items-center justify-between px-2 pb-1">
-      <span className="flex min-w-0 items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-neutral-500">
-        {icon}
-        <span className="truncate">{label}</span>
-      </span>
+      {fold ? (
+        <button
+          type="button"
+          onClick={fold[1]}
+          aria-expanded={!fold[0]}
+          title={t(fold[0] ? "sidebar.unfoldSection" : "sidebar.foldSection", { name: label })}
+          className={`${labelClass} -ml-1 rounded px-1 hover:bg-neutral-200/50 hover:text-neutral-700 dark:hover:bg-neutral-800/60 dark:hover:text-neutral-300`}
+          data-section-fold
+        >
+          {title}
+          <ChevronRight
+            size={12}
+            className={`shrink-0 transition-transform ${fold[0] ? "" : "rotate-90"} ${fold[0] ? "" : "opacity-0 group-hover:opacity-100 touch:opacity-100"}`}
+            aria-hidden
+          />
+        </button>
+      ) : (
+        <span className={labelClass}>{title}</span>
+      )}
       <span className="flex items-center gap-0.5">{children}</span>
     </div>
   );
@@ -287,6 +353,7 @@ function WorkspaceSection({ workspace }: { workspace: WorkspaceSummary }) {
   const [dropping, setDropping] = useState(false);
   const [pending, setPending] = useState<PendingSpaceMove | null>(null);
   const [importing, setImporting] = useState(false);
+  const fold = useSectionFold(`space:${workspace.id}`);
 
   async function onDrop(e: React.DragEvent) {
     e.preventDefault();
@@ -326,7 +393,7 @@ function WorkspaceSection({ workspace }: { workspace: WorkspaceSummary }) {
         onDragLeave={() => setDropping(false)}
         onDrop={onDrop}
       >
-        <SectionHeader icon={workspace.kind === "personal" ? <User size={12} /> : <Users size={12} />} label={workspaceName(workspace)}>
+        <SectionHeader icon={workspace.kind === "personal" ? <User size={12} /> : <Users size={12} />} label={workspaceName(workspace)} fold={fold}>
           {workspace.kind === "shared" && (
             <Link to={`/workspace/${workspace.id}`} className={iconBtn} title={t("workspace.settings")}>
               <Settings size={13} />
@@ -349,7 +416,7 @@ function WorkspaceSection({ workspace }: { workspace: WorkspaceSummary }) {
       </div>
       {pending && <PendingSpaceMoveDialog move={pending} onClose={() => setPending(null)} />}
       {importing && createPortal(<FileImportDialog workspaceId={workspace.id} onClose={() => setImporting(false)} />, document.body)}
-      {pages.data && <PageTree nodes={buildTree(pages.data)} all={pages.data} workspaceId={workspace.id} editable={canEdit} />}
+      {pages.data && !fold[0] && <PageTree nodes={buildTree(pages.data)} all={pages.data} workspaceId={workspace.id} editable={canEdit} />}
     </div>
   );
 }
@@ -361,6 +428,7 @@ function FavoritesSection() {
   const [drop, setDrop] = useState<{ id: string; after: boolean } | null>(null);
   // Not dragged on touch screens, where a tap that moves a little would start a drag instead of opening the page.
   const touch = useIsTouch();
+  const fold = useSectionFold("favorites");
   const pages = favorites.data ?? [];
   if (!pages.length) return null;
 
@@ -414,8 +482,8 @@ function FavoritesSection() {
 
   return (
     <div>
-      <SectionHeader icon={<Star size={12} />} label={t("favorites.title")} />
-      {pages.map((page, index) => {
+      <SectionHeader icon={<Star size={12} />} label={t("favorites.title")} fold={fold} />
+      {!fold[0] && pages.map((page, index) => {
         const line = drop?.id === page.id ? (drop.after ? "shadow-[inset_0_-2px_0_0] shadow-blue-500" : "shadow-[inset_0_2px_0_0] shadow-blue-500") : "";
         return (
           <div
@@ -492,11 +560,12 @@ function FavoritesSection() {
 
 function SharedSection() {
   const shared = useSharedPages();
+  const fold = useSectionFold("shared");
   if (!shared.data?.length) return null;
   return (
     <div>
-      <SectionHeader icon={<Share2 size={12} />} label={t("sidebar.shared")} />
-      <PageTree nodes={buildTree(shared.data)} all={shared.data} workspaceId="" editable={false} />
+      <SectionHeader icon={<Share2 size={12} />} label={t("sidebar.shared")} fold={fold} />
+      {!fold[0] && <PageTree nodes={buildTree(shared.data)} all={shared.data} workspaceId="" editable={false} />}
     </div>
   );
 }

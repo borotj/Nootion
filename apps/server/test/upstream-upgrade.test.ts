@@ -179,6 +179,39 @@ it("runs the two v6.0.0 migrations once on a fork database from before them", ()
   expect(recorded(db.$client)).toEqual(before);
 });
 
+/** What v6.5.0 added, with upstream's names and dates. */
+const V65 = [
+  { tag: "0067_comment_agents", when: 1798570361720, fork: "0079_comment_agents" },
+  { tag: "0068_user_shortcuts", when: 1798799877653, fork: "0080_user_shortcuts" },
+  { tag: "0069_default_currency", when: 1798800570709, fork: "0081_default_currency" },
+  { tag: "0070_view_data_sources", when: 1798802718832, fork: "0082_view_data_sources" },
+];
+
+it("upgrades a database created by upstream v6.5.0 without running its migrations again", () => {
+  const upstream = [
+    { tag: "0064_search_nested_blocks", when: 1798112767607, fork: "0077_search_nested_blocks" },
+    { tag: "0065_public_form_config_hash", when: 1798112767608, fork: "0075_button_link_approval" },
+    { tag: "0066_full_width_pages", when: 1798406793315, fork: "0078_full_width_pages" },
+    ...V65,
+  ];
+  const forks = new Set(upstream.map((m) => m.fork));
+  const older = entries.filter((e) => (Number(e.tag.slice(0, 4)) <= 50 || e.tag in UPSTREAM_EQUIVALENTS) && !forks.has(e.tag));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "upstream-v65-migrations-"));
+  dirs.push(dir);
+  fs.cpSync(migrations, dir, { recursive: true });
+  for (const m of upstream) fs.copyFileSync(path.join(migrations, `${m.fork}.sql`), path.join(dir, `${m.tag}.sql`));
+  const added = upstream.map((m, i) => ({ idx: 100 + i, version: "6", when: m.when, tag: m.tag, breakpoints: true }));
+  fs.writeFileSync(path.join(dir, "meta/_journal.json"), JSON.stringify({ ...journal, entries: [...older, ...added] }));
+
+  const db = open();
+  migrate(db, { migrationsFolder: dir });
+  applyMigrations(db, migrations);
+  const fresh = open();
+  applyMigrations(fresh, migrations);
+  expect(tables(db.$client)).toEqual(tables(fresh.$client));
+  expect(db.$client.prepare("SELECT count(*) AS n FROM __drizzle_migrations").get()).toEqual({ n: entries.length });
+});
+
 it("upgrades a database created by upstream v6.4.0 without running its three migrations again", () => {
   // Upstream's names and dates for what this fork renumbered, or already had (the public form fingerprint).
   const v64 = [
@@ -186,7 +219,8 @@ it("upgrades a database created by upstream v6.4.0 without running its three mig
     { tag: "0065_public_form_config_hash", when: 1798112767608, fork: "0075_button_link_approval" },
     { tag: "0066_full_width_pages", when: 1798406793315, fork: "0078_full_width_pages" },
   ];
-  const forks = new Set(v64.map((m) => m.fork));
+  // Neither what v6.4.0 added, nor what came after it.
+  const forks = new Set([...v64.map((m) => m.fork), ...V65.map((m) => m.fork)]);
   const older = entries.filter((e) => (Number(e.tag.slice(0, 4)) <= 50 || e.tag in UPSTREAM_EQUIVALENTS) && !forks.has(e.tag));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "upstream-v64-migrations-"));
   dirs.push(dir);

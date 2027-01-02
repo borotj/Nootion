@@ -19,7 +19,7 @@ const sliceRequests = new Map<string, { view: string | null; shown?: number; all
 const blockOf = (id: string, owner: ViewOwner) => `${id}|${owner.pageId}|${owner.blockId}`;
 const sliceRequestOf = (id: string, owner: ViewOwner) => {
   let request = sliceRequests.get(blockOf(id, owner));
-  if (!request) sliceRequests.set(blockOf(id, owner), (request = { view: pickedView(id, owner.blockId) }));
+  if (!request) sliceRequests.set(blockOf(id, owner), (request = { view: rememberedViewId(id, owner.blockId) }));
   return request;
 };
 const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -95,6 +95,20 @@ export function useDatabase(id: string, owner?: ViewOwner | null) {
     // Picks up changes made by other people.
     refetchInterval: () => (document.visibilityState === "visible" ? 5000 : false),
   });
+}
+
+/**
+ * The database that a tab of another data source shows: as the signed-in user sees it (the same copy as everywhere
+ * else, which its mutations update), or through a public link.
+ */
+export function useSourceDatabase(id: string, token?: string | null) {
+  const signedIn = useDatabase(token ? "" : id);
+  const published = useQuery({
+    queryKey: ["public", token, "database", id, null],
+    queryFn: async () => (await api<{ database: DatabaseData }>(`/public/${token}/databases/${id}`)).database,
+    enabled: !!token,
+  });
+  return token ? published : signedIn;
 }
 
 /** Databases the user can link to with a relation. */
@@ -249,10 +263,16 @@ export function useDatabaseActions(id: string, owner?: ViewOwner | null) {
   const updateProperty = useMutation({
     mutationFn: ({ propId, ...body }: { propId: string; name?: string; type?: PropertyType; config?: PropertyConfig; position?: number }) =>
       api<{ property: DatabaseProperty }>(`/databases/${id}/properties/${propId}`, { method: "PATCH", body }),
-    onMutate: ({ propId, name, config }) =>
-      patch((d) => ({ ...d, properties: d.properties.map((p) => (p.id === propId ? { ...p, ...(name ? { name } : {}), ...(config ? { config } : {}) } : p)) })),
+    onMutate: ({ propId, name, type, config }) => {
+      const before = qc.getQueryData<DatabaseData>(key)?.properties.find((p) => p.id === propId);
+      patch((d) => ({ ...d, properties: d.properties.map((p) => (p.id === propId ? { ...p, ...(name ? { name } : {}), ...(config ? { config } : {}) } : p)) }));
+      // The cover column gives the row pages their covers (see PropertyConfig.cover).
+      const wasCover = !!before?.config.cover;
+      return { coverChanged: wasCover !== !!(config ?? before?.config)?.cover || (wasCover && !!type && type !== "file") || (wasCover && !!name) };
+    },
     // Type changes convert values on the server: reload everything.
-    onSettled: refresh,
+    onSettled: (_res, _err, _vars, context) =>
+      Promise.all([refresh(), ...(context?.coverChanged ? [qc.invalidateQueries({ queryKey: ["page"] }), qc.invalidateQueries({ queryKey: ["database-row"] })] : [])]),
     onError: (err) => alert(err instanceof Error ? err.message : String(err)),
   });
 
@@ -283,12 +303,29 @@ export function useDatabaseActions(id: string, owner?: ViewOwner | null) {
   });
 
   const createView = useMutation({
-    mutationFn: (body: { name: string; type: ViewType; duplicateOf?: string }) => api<{ view: DatabaseViewInfo }>(`/databases/${id}/views`, { method: "POST", body: owner ? { ...body, owner } : body }),
-    onSuccess: ({ view }) => {
+    /** `sourceId`: a view of another database; `newSource`: of a new database made next to this one. */
+    mutationFn: (body: { name: string; type: ViewType; duplicateOf?: string; sourceId?: string; newSource?: { title: string } }) =>
+      api<{ view: DatabaseViewInfo }>(`/databases/${id}/views`, { method: "POST", body: owner ? { ...body, owner } : body }),
+    onSuccess: ({ view }, body) => {
       if (hasRelationIdentityFilters(view.config)) return refresh();
-      patch(d => ({ ...d, views: [...d.views, view] }));
+      patch((d) => ({ ...d, views: [...d.views, view] }));
+      if (body.newSource) void Promise.all([qc.invalidateQueries({ queryKey: ["databases"] }), qc.invalidateQueries({ queryKey: ["pages"] })]);
     },
     onError: (err) => alert(err instanceof Error ? err.message : String(err)),
+  });
+
+  /** Puts the view tabs in this order (all of them). */
+  const reorderViews = useMutation({
+    mutationFn: (viewIds: string[]) => api(`/databases/${id}/views/order`, { method: "PUT", body: { viewIds } }),
+    onMutate: (viewIds) =>
+      patch((d) => ({
+        ...d,
+        views: viewIds.map((vid) => d.views.find((v) => v.id === vid)).filter((v): v is DatabaseViewInfo => !!v).map((v, position) => ({ ...v, position })),
+      })),
+    onError: (err) => {
+      alert(err instanceof Error ? err.message : String(err));
+      return refresh();
+    },
   });
 
   const deleteView = useMutation({
@@ -304,22 +341,25 @@ export function useDatabaseActions(id: string, owner?: ViewOwner | null) {
     onError: (err) => alert(err instanceof Error ? err.message : String(err)),
   });
 
-  return { setStructure, updateCell, updateRows, addRow, insertRow, duplicateRow, moveRow, setRowIcon, deleteRows, addProperty, duplicateProperty, updateProperty, deleteProperty, updateView, createView, deleteView, refresh };
+  return { setStructure, updateCell, updateRows, addRow, insertRow, duplicateRow, moveRow, setRowIcon, deleteRows, addProperty, duplicateProperty, updateProperty, deleteProperty, updateView, createView, reorderViews, deleteView, refresh };
 }
 
 const VIEW_KEY = "nootion-view-";
-const pickedView = (databaseId: string, linkId?: string) => {
+const viewKey = (databaseId: string, linkId?: string) => VIEW_KEY + databaseId + (linkId ? `-${linkId}` : "");
+
+/** The view last picked for a database (or a linked view of it) in this browser, if any. */
+export function rememberedViewId(databaseId: string, linkId?: string): string | null {
   try {
-    return localStorage.getItem(VIEW_KEY + databaseId + (linkId ? `-${linkId}` : ""));
+    return localStorage.getItem(viewKey(databaseId, linkId));
   } catch {
     return null;
   }
-};
+}
 
 /** The view shown for a database, remembered per browser. */
 export function useActiveView(databaseId: string, views: DatabaseViewInfo[], linkId?: string) {
-  const storageKey = VIEW_KEY + databaseId + (linkId ? `-${linkId}` : "");
-  const [picked, setPicked] = useState<string | null>(() => pickedView(databaseId, linkId));
+  const storageKey = viewKey(databaseId, linkId);
+  const [picked, setPicked] = useState<string | null>(() => rememberedViewId(databaseId, linkId));
   const view = initialDatabaseView(views, picked);
   const select = (viewId: string) => {
     setPicked(viewId);

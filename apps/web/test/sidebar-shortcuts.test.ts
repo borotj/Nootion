@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { shortcutsFolded, shortcutsStyleOf, SHORTCUTS_FOLDED_KEY } from "../src/lib/shortcuts";
+import { shortcutsFolded, shortcutsStyleOf, SHORTCUTS_FOLDED_KEY } from "../src/lib/sidebarShortcuts";
 
 describe("sidebar shortcuts", () => {
   it("default to icons on phones and to the list elsewhere", () => {

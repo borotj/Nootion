@@ -59,6 +59,7 @@ const column = z.object({
   syncClock: ms,
   ownerPageId: id.nullable().optional(),
   ownerBlockId: id.nullable().optional(),
+  sourceId: id.nullable().optional(),
 });
 const attachment = z.object({
   id,
@@ -77,6 +78,7 @@ const thread = z.object({
   quote: z.string().max(10_000),
   resolvedAt: ms.nullable(),
   resolvedBy: id.nullable(),
+  resolvedAgent: z.string().max(200).nullable().optional(),
   createdAt: ms,
   syncClock: ms,
 });
@@ -85,6 +87,7 @@ const comment = z.object({
   threadId: id,
   authorId: id,
   body: z.string().min(1).max(10_000),
+  agent: z.string().max(200).nullable().optional(),
   editedAt: ms.nullable(),
   createdAt: ms,
   syncClock: ms,

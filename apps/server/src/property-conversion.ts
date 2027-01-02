@@ -4,7 +4,7 @@ import { FILTER_OPERATORS_BY_KIND, normalizeOptions, t, type CellValue, type Dat
 import { databaseProperties, databaseViews, pages, propertySnapshots } from "./db/schema.js";
 import type { Db } from "./db/index.js";
 import { HttpError } from "./http.js";
-import { listProperties, listRowPages, parseNumber, valueToText } from "./databases.js";
+import { listProperties, listRowPages, parseNumber, valueToText, viewsShowing } from "./databases.js";
 import { propertyDependents, type PropertyDependent } from "./property-guard.js";
 import { assertNotConstrained, assertStillUnique } from "./unique-constraints.js";
 
@@ -203,7 +203,7 @@ const leavesOf = (node: FilterJson | null | undefined): FilterJson[] => (!node ?
 
 export function viewReferences(db: Db, databaseId: string, propertyId: string): ViewReference[] {
   const out: ViewReference[] = [];
-  for (const v of db.select().from(databaseViews).where(eq(databaseViews.databaseId, databaseId)).all()) {
+  for (const v of db.select().from(databaseViews).where(viewsShowing(databaseId)).all()) {
     const c = v.config as Json;
     const uses: ViewReference["uses"] = [];
     const filters = [...((c.filters as FilterJson[]) ?? []), ...((c.simpleFilters as FilterJson[]) ?? []), ...leavesOf(c.filterGroup as FilterJson)];
@@ -213,7 +213,7 @@ export function viewReferences(db: Db, databaseId: string, propertyId: string): 
     const rules = (c.formatRules as { condition: FilterJson; target: unknown }[]) ?? [];
     if (rules.some((r) => leavesOf(r.condition).some((f) => f.propertyId === propertyId) || (r.target as { cell?: string })?.cell === propertyId)) uses.push("formatRule");
     if (c.calculations && Object.hasOwn(c.calculations as object, propertyId)) uses.push("calculation");
-    if (uses.length) out.push({ viewId: v.id, name: v.name, uses });
+    if (uses.length) out.push({ viewId: v.id, name: v.sourceId ? "Tab in another database" : v.name, uses });
   }
   return out;
 }
@@ -469,7 +469,7 @@ export function mergeOptions(db: Db, databaseId: string, propertyId: string, fro
     tx.update(databaseProperties).set({ config: { ...prop.config, options: normalizeOptions(prop.type, options.filter((o) => !gone.has(o.id))) } }).where(eq(databaseProperties.id, prop.id)).run();
     // Conditions that named a merged option now name the target.
     const edit = (leaf: FilterJson): FilterJson => (leaf.propertyId === prop.id && typeof leaf.value === "string" && gone.has(leaf.value) ? { ...leaf, value: into } : leaf);
-    for (const view of tx.select().from(databaseViews).where(eq(databaseViews.databaseId, databaseId)).all()) {
+    for (const view of tx.select().from(databaseViews).where(viewsShowing(databaseId)).all()) {
       const { config, changed } = rewriteViewConditions(view.config, edit);
       const groups = Array.isArray(config.collapsedGroups) ? [...new Set((config.collapsedGroups as string[]).map((g) => (view.config.groupBy === prop.id && gone.has(g) ? into : g)))] : null;
       const next = groups && JSON.stringify(groups) !== JSON.stringify(config.collapsedGroups) ? { ...config, collapsedGroups: groups } : config;

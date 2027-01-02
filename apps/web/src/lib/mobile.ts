@@ -1,4 +1,4 @@
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 function useMedia(query: string): boolean {
   const media = window.matchMedia(query);
@@ -57,3 +57,21 @@ export function useKeepEditorUnfocused(capture = false) {
  * touch screen, where the keyboard would pop up over the list the menu is for.
  */
 export const focusOnOpen = () => !!window.matchMedia?.("(hover: hover)").matches;
+
+/** Distance between the bottom of the window and the top of the on-screen keyboard. */
+export function useKeyboardInset() {
+  const [inset, setInset] = useState(0);
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const update = () => setInset(Math.max(0, window.innerHeight - vv.height - vv.offsetTop));
+    update();
+    vv.addEventListener("resize", update);
+    vv.addEventListener("scroll", update);
+    return () => {
+      vv.removeEventListener("resize", update);
+      vv.removeEventListener("scroll", update);
+    };
+  }, []);
+  return inset;
+}

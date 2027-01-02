@@ -313,9 +313,9 @@ export async function runButton(app: FastifyInstance, runner: Runner, ctx: Butto
       if (name in vars) continue;
       const parsed = parseCalcVariable(name);
       if (!parsed) throw new HttpError(400, "bad_calculation", t("button.calcBad", { name }));
-      const view = db.select({ databaseId: databaseViews.databaseId }).from(databaseViews).where(eq(databaseViews.id, parsed.viewId)).get();
+      const view = db.select({ databaseId: databaseViews.databaseId, sourceId: databaseViews.sourceId }).from(databaseViews).where(eq(databaseViews.id, parsed.viewId)).get();
       if (!view) throw new HttpError(404, "not_found", t("button.calcMissing", { name }));
-      const { calc } = await call<{ calc: CalcResult | null }>("POST", `/databases/${view.databaseId}/query`, {
+      const { calc } = await call<{ calc: CalcResult | null }>("POST", `/databases/${view.sourceId ?? view.databaseId}/query`, {
         viewId: parsed.viewId,
         calc: { propertyId: parsed.propertyId, fn: parsed.fn },
       });

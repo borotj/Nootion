@@ -1,59 +1,39 @@
-import { useCallback, useState } from "react";
-import { useIsMobile } from "./mobile";
+import { useEffect, useRef } from "react";
+import { matchesShortcut, resolveShortcuts, shortcutLabel, type ShortcutId } from "@nootion/shared";
 
-/** How the sidebar's shortcuts (Home, Notifications, Tasks…) are shown: a list of labelled rows, or one row of icons. */
-export type ShortcutsStyle = "list" | "icons";
+export const isMac = () => /Mac|iPhone|iPad/.test(navigator.platform);
 
-export const SHORTCUTS_STYLE_KEY = "nootion-sidebar-shortcuts";
-export const SHORTCUTS_FOLDED_KEY = "nootion-sidebar-shortcuts-folded";
+/** The shortcuts in use, the account's (My account › Shortcuts) or the defaults, read when a key is pressed. */
+let current = resolveShortcuts(null);
+/** Set while a shortcut is being typed in the settings, so that it doesn't run. */
+let recording = false;
 
-type Store = Pick<Storage, "getItem">;
-
-/** The saved choice; without one, icons on phones (where height is scarce) and the list elsewhere. */
-export function shortcutsStyleOf(saved: string | null, mobile: boolean): ShortcutsStyle {
-  return saved === "list" || saved === "icons" ? saved : mobile ? "icons" : "list";
+export function setCustomShortcuts(custom: Partial<Record<ShortcutId, string>> | null | undefined) {
+  current = resolveShortcuts(custom);
 }
 
-function read(store: Store, key: string): string | null {
-  try {
-    return store.getItem(key);
-  } catch {
-    return null;
-  }
+export function setRecordingShortcut(on: boolean) {
+  recording = on;
 }
 
-export const shortcutsFolded = (store: Store) => read(store, SHORTCUTS_FOLDED_KEY) === "1";
+export const currentShortcut = (id: ShortcutId) => current[id];
 
-function useStored<T>(read: () => T, key: string, encode: (v: T) => string): [T, (v: T) => void] {
-  const [value, setValue] = useState(read);
-  const set = useCallback(
-    (v: T) => {
-      setValue(v);
-      try {
-        localStorage.setItem(key, encode(v));
-      } catch {
-        // Private browsing: not remembered.
-      }
-    },
-    [key, encode],
-  );
-  return [value, set];
-}
+/** How the shortcut of an action shows ("Ctrl K", "⌘K"), or "" when it has none. */
+export const shortcutText = (id: ShortcutId) => shortcutLabel(current[id], isMac());
 
-const encodeBool = (v: boolean) => (v ? "1" : "0");
-
-/** The shortcuts' style, remembered on this device. */
-export function useShortcutsStyle(): [ShortcutsStyle, (s: ShortcutsStyle) => void] {
-  const mobile = useIsMobile();
-  const [saved, setSaved] = useStored<string | null>(
-    () => read(localStorage, SHORTCUTS_STYLE_KEY),
-    SHORTCUTS_STYLE_KEY,
-    (v) => v ?? "",
-  );
-  return [shortcutsStyleOf(saved, mobile), setSaved];
-}
-
-/** Whether the shortcuts are folded away, remembered on this device. */
-export function useShortcutsFolded(): [boolean, (f: boolean) => void] {
-  return useStored(() => shortcutsFolded(localStorage), SHORTCUTS_FOLDED_KEY, encodeBool);
+/** Runs `run` when the action's shortcut is pressed, anywhere in the app. */
+export function useShortcut(id: ShortcutId, run: () => void) {
+  const latest = useRef(run);
+  useEffect(() => {
+    latest.current = run;
+  }, [run]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (recording || e.repeat || !current[id] || !matchesShortcut(current[id], e, isMac())) return;
+      e.preventDefault();
+      latest.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [id]);
 }

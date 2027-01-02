@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Database, Monitor, Moon, Plug, Settings, ShieldCheck, Sun, User } from "lucide-react";
 import {
   AVATAR_MAX_BYTES,
+  CURRENCIES,
   EMAIL_KINDS,
   intlLocale,
   t,
@@ -41,10 +42,11 @@ import { SectionCard } from "../components/SectionNav";
 import { askConfirm } from "../lib/confirm";
 import { PagePropertiesChoice } from "../components/PagePropertiesChoice";
 import { useNameNewPages } from "../lib/newPage";
+import { ShortcutSettings } from "../components/ShortcutSettings";
 
 /** The page's categories, each one a tab. `sections` are the anchors (#import…) that open it. */
 const TABS = [
-  { id: "profile", icon: User, label: () => t("account.tab.profile"), sections: ["profile", "address", "language", "appearance", "themes", "email"] },
+  { id: "profile", icon: User, label: () => t("account.tab.profile"), sections: ["profile", "address", "language", "appearance", "themes", "shortcuts", "email"] },
   { id: "security", icon: ShieldCheck, label: () => t("account.tab.security"), sections: ["password", "passkeys", "two-factor"] },
   { id: "access", icon: Plug, label: () => t("account.tab.access"), sections: ["services", "mcp", "api"] },
   { id: "data", icon: Database, label: () => t("account.tab.data"), sections: ["import", "demo", "diagnostics", "delete"] },
@@ -141,6 +143,9 @@ export function AccountPage() {
             <ThemeSection />
             <Section title={t("themes.title")} id="themes">
               <ColorThemes />
+            </Section>
+            <Section title={t("shortcuts.title")} id="shortcuts">
+              <ShortcutSettings />
             </Section>
             <EmailPrefsSection />
           </>,
@@ -655,8 +660,40 @@ function LanguageSection({ user }: { user: PublicUser }) {
       <div className="max-w-xs">
         <LanguageSelect value={user.locale} onChange={change} />
       </div>
+      {user.role !== "guest" && <DefaultCurrency user={user} />}
       <ErrorText error={error} />
     </Section>
+  );
+}
+
+/** The currency the currency columns this person creates start in. */
+function DefaultCurrency({ user }: { user: PublicUser }) {
+  const { refresh } = useSession();
+  const [error, setError] = useState<unknown>(null);
+  const names = new Intl.DisplayNames(intlLocale(user.locale), { type: "currency" });
+  const change = async (defaultCurrency: string) => {
+    setError(null);
+    try {
+      await api("/auth/me", { method: "PATCH", body: { defaultCurrency } });
+      await refresh();
+    } catch (err) {
+      setError(err);
+    }
+  };
+  const list: readonly string[] = (CURRENCIES as readonly string[]).includes(user.defaultCurrency) ? CURRENCIES : [user.defaultCurrency, ...CURRENCIES];
+  return (
+    <label className="mt-4 block max-w-xs" data-default-currency-setting>
+      <span className="mb-1 block text-sm font-medium text-neutral-700 dark:text-neutral-300">{t("account.defaultCurrency")}</span>
+      <Select value={user.defaultCurrency} onChange={(e) => void change(e.target.value)} className="w-full py-2">
+        {list.map((c) => (
+          <option key={c} value={c}>
+            {c} · {names.of(c)}
+          </option>
+        ))}
+      </Select>
+      <span className="mt-1 block text-xs text-neutral-500">{t("account.defaultCurrencyHelp")}</span>
+      <ErrorText error={error} />
+    </label>
   );
 }
 

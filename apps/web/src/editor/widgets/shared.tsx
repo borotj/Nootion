@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Settings2 } from "lucide-react";
-import { allViewFilters, applyViewOrUnavailable, hasRelationIdentityFilters, intlLocale, isComputedVisualProperty, t, type MetricPeriod, type ViewContext } from "@nootion/shared";
+import { allViewFilters, applyViewOrUnavailable, hasRelationIdentityFilters, ownViews, intlLocale, isComputedVisualProperty, t, type MetricPeriod, type ViewContext } from "@nootion/shared";
 import { useConnectivityGeneration, useOnline } from "../../lib/api";
 import { useOfflineQueue } from "../../lib/offline";
 import { useIsMutating, useQueryClient } from "@tanstack/react-query";
@@ -69,11 +69,11 @@ export function DatabaseFields({
           ))}
         </select>
       </Field>
-      {databaseId && db.data && (db.data.views.length > 1 || (viewId != null && !db.data.views.some(v => v.id === viewId))) && (
+      {databaseId && db.data && (ownViews(db.data.views).length > 1 || (viewId != null && !ownViews(db.data.views).some(v => v.id === viewId))) && (
         <Field label={t("widget.view")}>
-          <select className={field} value={viewId ?? db.data.views[0]!.id} onChange={(e) => onChange({ viewId: e.target.value })}>
-            {viewId != null && !db.data.views.some(v => v.id === viewId) && <option value={viewId} disabled>{t("widget.view")}: {t("error.notFound")}</option>}
-            {db.data.views.map((v) => (
+          <select className={field} value={viewId ?? ownViews(db.data.views)[0]!.id} onChange={(e) => onChange({ viewId: e.target.value })}>
+            {viewId != null && !ownViews(db.data.views).some(v => v.id === viewId) && <option value={viewId} disabled>{t("widget.view")}: {t("error.notFound")}</option>}
+            {ownViews(db.data.views).map((v) => (
               <option key={v.id} value={v.id}>
                 {v.name}
               </option>
@@ -90,7 +90,9 @@ export function useViewRows(databaseId: string | null, viewId: string | null) {
   const db = useDatabase(databaseId ?? "");
   const me = useSession().user?.id ?? null;
   const data = databaseId ? db.data : undefined;
-  const view = viewId == null ? data?.views[0] : data?.views.find(v => v.id === viewId);
+  // A widget reads the database's own rows: tabs showing another data source are not its views.
+  const views = data ? ownViews(data.views) : [];
+  const view = viewId == null ? views[0] : views.find(v => v.id === viewId);
   const missingView = !!data && viewId != null && !view;
   const online = useOnline();
   const connectivityGeneration = useConnectivityGeneration();

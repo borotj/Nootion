@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Copy, CornerDownRight, ExternalLink, Link2, Maximize2, SmilePlus, Star, Trash2 } from "lucide-react";
+import { Copy, CornerDownRight, ExternalLink, LayoutTemplate, Link2, Maximize2, SmilePlus, Star, Trash2 } from "lucide-react";
 import { intlLocale, subItemProps, t, type DatabaseData, type DatabaseRow } from "@nootion/shared";
 import { addSubItem } from "./subItems";
 import { api } from "../lib/api";
@@ -13,6 +13,7 @@ import type { useDatabaseActions } from "./hooks";
 import { useOpenRow } from "../components/RowPeek";
 import { askConfirm } from "../lib/confirm";
 import { focusOnOpen } from "../lib/mobile";
+import { ApplyRowTemplateMenu } from "./RowTemplates";
 
 type Actions = ReturnType<typeof useDatabaseActions>;
 
@@ -32,7 +33,7 @@ interface Entry {
 
 /**
  * The menu of a database row, as in Notion: on a right click on the row, or a click on its ⋮⋮ handle.
- * With several selected rows, it acts on all of them (duplicate, trash).
+ * With several selected rows, it acts on all of them (apply a template, duplicate, trash).
  */
 export function RowMenu({
   data,
@@ -59,6 +60,7 @@ export function RowMenu({
   const favorites = useFavorites();
   const [query, setQuery] = useState("");
   const [picking, setPicking] = useState(false);
+  const [templating, setTemplating] = useState(false);
   const element = useMemo(() => toElement(anchor), [anchor]);
   const search = useRef<HTMLInputElement>(null);
   const row = rows.length === 1 ? rows[0] : null;
@@ -105,9 +107,15 @@ export function RowMenu({
   if (editable && row && subItemProps(data.properties)) {
     entries.push({ key: "subItem", section: "", icon: <CornerDownRight size={15} />, label: t("subItems.add"), run: close(() => addSubItem(data, actions, row)) });
   }
+  // Applying a template starts the rows' section when there are several.
+  const rowsSection = row ? undefined : t("rowMenu.rows", { count: rows.length });
+  const withTemplates = editable && data.templates.length > 0;
+  if (withTemplates) {
+    entries.push({ key: "template", section: row ? "" : rowsSection, icon: <LayoutTemplate size={15} />, label: t("template.apply"), run: () => setTemplating(true) });
+  }
   if (editable) {
     entries.push(
-      { key: "duplicate", section: row ? undefined : t("rowMenu.rows", { count: rows.length }), icon: <Copy size={15} />, label: t("page.duplicate"), shortcut: `${MOD}D`, run: close(duplicate) },
+      { key: "duplicate", section: withTemplates ? undefined : rowsSection, icon: <Copy size={15} />, label: t("page.duplicate"), shortcut: `${MOD}D`, run: close(duplicate) },
       { key: "trash", icon: <Trash2 size={15} />, label: t("page.trash"), shortcut: t("rowMenu.del"), danger: true, run: close(trash) },
     );
   }
@@ -120,7 +128,7 @@ export function RowMenu({
   // The shortcuts work while the menu is open, as in Notion.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (picking) return;
+      if (picking || templating) return;
       const byKey = (k: string) => entries.find((x) => x.key === k);
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d" && byKey("duplicate")) {
         e.preventDefault();
@@ -133,6 +141,10 @@ export function RowMenu({
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   });
+
+  if (templating) {
+    return <ApplyRowTemplateMenu data={data} rowIds={rows.map((r) => r.id)} anchor={element} onClose={onClose} onDone={onDone} />;
+  }
 
   if (picking && row) {
     return (

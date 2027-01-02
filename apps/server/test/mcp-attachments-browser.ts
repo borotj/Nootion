@@ -484,7 +484,8 @@ try {
   await reload();
   await visible(changed);
   await cdp("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
-  await visible("(() => { const p = document.querySelector('[data-row-peek]'); const c = p && p.querySelector('[data-cover]'); return innerWidth === 390 && !!c && c.getBoundingClientRect().width > 380 && c.getBoundingClientRect().right <= innerWidth; })()");
+  // On a phone the row opens as its page instead of in the panel, with the cover across the screen.
+  await visible("(() => { const c = document.querySelector('[data-cover]'); return innerWidth === 390 && location.pathname === '/page/" + low.id + "' && !document.querySelector('[data-row-peek]') && !!c && c.getBoundingClientRect().width > 380 && c.getBoundingClientRect().right <= innerWidth; })()");
   await cdp("Emulation.clearDeviceMetricsOverride");
   await navigate(base + "/page/" + database.id + "?peek=" + row.id);
   await visible("!!document.querySelector('[data-row-peek] .nootion-content') && !document.querySelector('[data-row-peek] [data-cover]')");
