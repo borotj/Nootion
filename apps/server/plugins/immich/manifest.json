@@ -1,10 +1,10 @@
 {
   "id": "immich",
   "name": "Immich",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": {
-    "en": "Show photos of your Immich library in pages, without copying them. Each person connects with their own API key. Command \"/immich\". Photos don't show on public pages.",
-    "fr": "Affichez des photos de votre photothèque Immich dans les pages, sans les copier. Chacun se connecte avec sa propre clé d'API. Commande « /immich ». Les photos ne s'affichent pas sur les pages publiques."
+    "en": "Show photos of your Immich library in pages, without copying them. Each person connects with their own API key. Command \"/photos\"; the key is typed once in My account. Photos don't show on public pages.",
+    "fr": "Affichez des photos de votre photothèque Immich dans les pages, sans les copier. Chacun se connecte avec sa propre clé d'API. Commande « /photos » ; la clé se saisit une fois dans Mon compte. Les photos ne s'affichent pas sur les pages publiques."
   },
   "author": "Nootion",
   "server": "server.js",
@@ -12,10 +12,11 @@
   "blocks": [
     {
       "id": "photos",
-      "title": { "en": "Immich photos", "fr": "Photos Immich" },
+      "title": "Photos",
       "description": { "en": "Photos of your Immich library", "fr": "Des photos de votre photothèque Immich" },
       "icon": "🖼️",
-      "keywords": { "en": "immich photo picture gallery album", "fr": "immich photo image galerie album" }
+      "keywords": { "en": "immich photo picture image gallery album", "fr": "immich photo image galerie album" },
+      "defaultData": { "open": true }
     }
   ],
   "settings": [

@@ -147,6 +147,8 @@ export interface ClientPluginApi {
   locale: Locale;
   /** Adds a place to pick files from. */
   registerFileSource: (source: PluginFileSource) => void;
+  /** Draws the form that connects the user's account, under its line in "My account › Connected services". */
+  registerAccountForm: (form: React.ComponentType<{ onConnected: () => void }>) => void;
   /** Pieces of the app's interface, so that plugins look like the rest of Nootion. */
   ui: {
     /** A dialog box: { title, onClose, wide, children }. */
@@ -178,6 +180,7 @@ const loaded = new Map<string, Promise<void>>();
 const formulaStubs = new Map<string, () => void>();
 const enabled = new Set<string>();
 const sources = new Map<string, PluginFileSource>();
+const accountForms = new Map<string, React.ComponentType<{ onConnected: () => void }>>();
 const viewRenderers = new Map<string, DatabaseViewRenderer & { pluginId: string }>();
 const cells = new Map<string, React.ComponentType<PluginPropertyCellProps>>();
 const selectionMenuList = new Map<string, PluginSelectionMenu>();
@@ -212,6 +215,9 @@ async function pluginFetch(pluginId: string, path: string, init: { method?: stri
   }
   return res;
 }
+
+/** The form that connects an account of a plugin, when it is on and draws one. */
+export const accountForm = (pluginId: string) => (enabled.has(pluginId) ? accountForms.get(pluginId) : undefined);
 
 /** Places to pick files from, of enabled plugins. */
 export const fileSources = () => [...sources.entries()].filter(([id]) => enabled.has(id)).map(([, s]) => s);
@@ -252,6 +258,7 @@ async function loadClient(p: ClientPluginInfo) {
     registerPropertyType: (typeId, spec) => {
       cells.set(`${p.id}.${typeId}`, spec.Cell);
     },
+    registerAccountForm: (form) => void accountForms.set(p.id, form),
     registerFileSource: (source) => {
       sources.set(p.id, source);
     },

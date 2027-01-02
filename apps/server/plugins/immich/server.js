@@ -80,7 +80,8 @@ export function activate(nootion) {
     const { assets } = await json(key, "/search/metadata", { type: "IMAGE", size: 1 });
     await json(key, "/albums");
     if (assets.items[0]) await picture(key, assets.items[0].id, "thumbnail");
-    nootion.userSecrets.set(user.id, { key, url: address });
+    // A new "grant" at each connection: what whole albums opened before a disconnection stays closed.
+    nootion.userSecrets.set(user.id, { key, url: address, grant: randomBytes(12).toString("hex") });
     return status(user.id);
   });
 
@@ -94,39 +95,86 @@ export function activate(nootion) {
     return { albums: albums.map((a) => ({ id: a.id, name: a.albumName, count: a.assetCount })) };
   });
 
-  nootion.route("GET", "/photos", async ({ user, query }) => {
-    const key = requireKey(user.id);
-    const search = { type: "IMAGE", order: "desc", size: PAGE_SIZE, page: Math.max(1, Math.trunc(Number(query.page)) || 1) };
-    if (query.album) search.albumIds = [id(query.album)];
-    if (/^\d{4}-\d{2}-\d{2}$/.test(query.before ?? "")) search.takenBefore = `${query.before}T23:59:59.999Z`;
+  /** One page of photos, newest first: of an album, or of the whole library. */
+  async function listPhotos(key, { album, before, page }) {
+    const search = { type: "IMAGE", order: "desc", size: PAGE_SIZE, page: Math.max(1, Math.trunc(Number(page)) || 1) };
+    if (album) search.albumIds = [id(album)];
+    if (/^\d{4}-\d{2}-\d{2}$/.test(before ?? "")) search.takenBefore = `${before}T23:59:59.999Z`;
     const { assets } = await json(key, "/search/metadata", search);
     return { photos: assets.items.map(photo), nextPage: assets.nextPage ? Number(assets.nextPage) : null };
+  }
+
+  nootion.route("GET", "/photos", ({ user, query }) => listPhotos(requireKey(user.id), query));
+
+  /** The key of who signed `value`, when the signature holds and their account may still use it. */
+  async function signerKey(userId, value, signature) {
+    const missing = () => fail(404, "immich_missing", "Photo not found in Immich.", "Photo introuvable dans Immich.");
+    const expected = Buffer.from(sign(userId, value));
+    const given = Buffer.from(signature);
+    const key = expected.length === given.length && timingSafeEqual(expected, given) ? keyOf(userId) : null;
+    if (!key) throw missing();
+    // Refused for a deactivated account (and a guest while guests are turned off): their key is no longer used.
+    await nootion.request(userId, "GET", "/auth/me").catch(() => {
+      throw missing();
+    });
+    return key;
+  }
+
+  // A whole album, or the whole library ("all"): the page names it, and reads it a page at a time. As it opens much
+  // more than picked photos, its signatures hold the page (only who can see it may use them) and the connection.
+  const grantOf = (userId) => nootion.userSecrets.get(userId)?.grant;
+  const setValue = (userId, pageId, set) => `set:${pageId}:${set}:${grantOf(userId)}`;
+  const sharedValue = (userId, pageId, assetId) => `shared:${pageId}:${assetId}:${grantOf(userId)}`;
+  function requireReader(user, pageId) {
+    if (!nootion.pages.role(user.id, pageId)) throw fail(404, "immich_missing", "Photo not found in Immich.", "Photo introuvable dans Immich.");
+  }
+
+  nootion.route("POST", "/pick-set", async ({ user, body }) => {
+    const key = requireKey(user.id);
+    const pageId = id(body?.pageId);
+    requireReader(user, pageId);
+    let set = "all";
+    if (body?.album) {
+      set = id(body.album);
+      if (!(await json(key, "/albums")).some((a) => a.id === set)) throw fail(404, "immich_missing", "Album not found.", "Album introuvable.");
+    }
+    return { set: { id: set, by: user.id, page: pageId, sig: sign(user.id, setValue(user.id, pageId, set)) } };
+  });
+
+  nootion.route("GET", "/set/:userId/:pageId/:set/:sig", async ({ user, params, query }) => {
+    requireReader(user, params.pageId);
+    const key = await signerKey(params.userId, setValue(params.userId, params.pageId, params.set), params.sig);
+    const { photos, nextPage } = await listPhotos(key, { album: params.set === "all" ? null : params.set, page: query.page });
+    const shared = (p) => ({ ...p, by: params.userId, page: params.pageId, sig: sign(params.userId, sharedValue(params.userId, params.pageId, p.id)) });
+    return { photos: photos.map(shared), nextPage };
+  });
+
+  nootion.route("GET", "/shared/:userId/:pageId/:assetId/:sig", async ({ user, params, query }) => {
+    requireReader(user, params.pageId);
+    const key = await signerKey(params.userId, sharedValue(params.userId, params.pageId, params.assetId), params.sig);
+    return picture(key, params.assetId, query.size === "thumbnail" ? "thumbnail" : "preview");
   });
 
   nootion.route("GET", "/thumb/:assetId", ({ user, params }) => picture(requireKey(user.id), id(params.assetId), "thumbnail"));
 
   nootion.route("POST", "/pick", async ({ user, body }) => {
     const key = requireKey(user.id);
-    const ids = Array.isArray(body?.ids) ? body.ids.slice(0, PAGE_SIZE).map(id) : [];
+    const ids = Array.isArray(body?.ids) ? body.ids.map(id) : [];
     const photos = [];
-    for (const assetId of ids) {
-      const asset = await json(key, `/assets/${assetId}`);
-      if (asset.type !== "IMAGE") throw fail(400, "immich_not_a_photo", "Only photos can be added.", "Seules les photos peuvent être ajoutées.");
-      photos.push({ ...photo(asset), by: user.id, sig: sign(user.id, asset.id) });
+    // A few at a time, so that a large choice neither takes forever nor floods Immich.
+    for (let i = 0; i < ids.length; i += 6) {
+      const assets = await Promise.all(ids.slice(i, i + 6).map((assetId) => json(key, `/assets/${assetId}`)));
+      for (const asset of assets) {
+        if (asset.type !== "IMAGE") throw fail(400, "immich_not_a_photo", "Only photos can be added.", "Seules les photos peuvent être ajoutées.");
+        photos.push({ ...photo(asset), by: user.id, sig: sign(user.id, asset.id) });
+      }
     }
     return { photos };
   });
 
   // For anyone signed in who has the signature, which the page holds.
   nootion.route("GET", "/photo/:userId/:assetId/:sig", async ({ params, query }) => {
-    const expected = Buffer.from(sign(params.userId, params.assetId));
-    const given = Buffer.from(params.sig);
-    const key = expected.length === given.length && timingSafeEqual(expected, given) ? keyOf(params.userId) : null;
-    if (!key) throw fail(404, "immich_missing", "Photo not found in Immich.", "Photo introuvable dans Immich.");
-    // Refused for a deactivated account (and a guest while guests are turned off): their key is no longer used.
-    await nootion.request(params.userId, "GET", "/auth/me").catch(() => {
-      throw fail(404, "immich_missing", "Photo not found in Immich.", "Photo introuvable dans Immich.");
-    });
+    const key = await signerKey(params.userId, params.assetId, params.sig);
     return picture(key, params.assetId, query.size === "thumbnail" ? "thumbnail" : "preview");
   });
 

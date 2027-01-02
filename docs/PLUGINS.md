@@ -254,6 +254,15 @@ The component handles clicks and typing itself (stop the click's propagation if 
 is off, its columns stay and their cells show and edit the plain text. The **Ratings** plugin that ships with Nootion
 is a small example: [`apps/server/plugins/rating`](../apps/server/plugins/rating).
 
+### Connecting the user's account
+
+`connectedAccount` (server) lists the account in **My account › Connected services**. To connect it from there,
+the browser code registers a form, drawn under the line while there is no account; call `onConnected` when done:
+
+```js
+nootion.registerAccountForm(({ onConnected }) => h(MyConnectForm, { onConnected }));
+```
+
 ### Other places to pick files from
 
 A plugin can offer files from somewhere else (a cloud drive…). They are offered as a `/` command, as

@@ -4,7 +4,11 @@ const TEXTS = {
   en: {
     title: "Immich photos",
     choose: "Choose photos in Immich",
+    retry: "Try again",
     change: "Change photos",
+    wholeAlbum: "Whole album",
+    everything: "All my photos",
+    exposes: "Everyone who sees this page will see all of them, future ones included.",
     caption: "Caption",
     keyIntro: "Paste your Immich API key (Account settings › API keys), with the permissions asset.read, asset.view and album.read only.",
     key: "API key",
@@ -13,7 +17,6 @@ const TEXTS = {
     notConfigured: "The administrator hasn't set the Immich address yet, in Administration › Plugins.",
     allPhotos: "All photos",
     until: "Until",
-    more: "Load more",
     empty: "No photo.",
     loading: "Loading…",
     insert: "Insert",
@@ -25,7 +28,11 @@ const TEXTS = {
   fr: {
     title: "Photos Immich",
     choose: "Choisir des photos dans Immich",
+    retry: "Réessayer",
     change: "Changer les photos",
+    wholeAlbum: "Tout l'album",
+    everything: "Toutes mes photos",
+    exposes: "Toute personne qui voit cette page les verra toutes, futures comprises.",
     caption: "Légende",
     keyIntro: "Collez votre clé d'API Immich (Paramètres du compte › Clés d'API), avec les seules permissions asset.read, asset.view et album.read.",
     key: "Clé d'API",
@@ -34,7 +41,6 @@ const TEXTS = {
     notConfigured: "L'administrateur n'a pas encore indiqué l'adresse d'Immich, dans Administration › Plugins.",
     allPhotos: "Toutes les photos",
     until: "Jusqu'au",
-    more: "Afficher plus",
     empty: "Aucune photo.",
     loading: "Chargement…",
     insert: "Insérer",
@@ -46,12 +52,17 @@ const TEXTS = {
 };
 
 const CSS = `
-.im-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px; max-height: 50vh; overflow-y: auto; }
-.im-pick { position: relative; aspect-ratio: 1; padding: 0; border: 2px solid transparent; border-radius: 6px; overflow: hidden; background: rgba(128,128,128,.12); cursor: pointer; }
+.im-scroll { max-height: 50vh; overflow-y: auto; }
+.im-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px; }
+.im-pick { position: relative; display: block; padding: 0; border: 2px solid transparent; border-radius: 6px; overflow: hidden; background: rgba(128,128,128,.12); cursor: pointer; }
 .im-pick[aria-pressed="true"] { border-color: #3b82f6; }
-.im-pick img { width: 100%; height: 100%; object-fit: cover; }
+.im-pick[aria-pressed="true"]::after { content: "✓"; position: absolute; top: 4px; right: 4px; width: 20px; height: 20px; border-radius: 50%; background: #3b82f6; color: #fff; font-size: 13px; line-height: 20px; text-align: center; }
+.im-pick img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; }
 .im-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; font-size: 13px; }
 .im-input { box-sizing: border-box; border: 1px solid rgba(128,128,128,.4); border-radius: 6px; padding: 6px 10px; font-size: 14px; background: transparent; color: inherit; max-width: 100%; }
+.im-set { max-height: 70vh; overflow-y: auto; }
+.im-more { height: 1px; }
+.im-note { font-size: 12px; opacity: .65; margin-top: 8px; }
 .im-photos { display: grid; gap: 6px; grid-template-columns: repeat(auto-fill, minmax(min(220px, 45%), 1fr)); }
 .im-photos.im-one { grid-template-columns: 1fr; }
 .im-photos img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 6px; aspect-ratio: 4 / 3; }
@@ -61,7 +72,10 @@ const CSS = `
 .im-error { color: #dc2626; font-size: 13px; margin-top: 8px; }
 `;
 
-const srcOf = (p, size) => `/api/plugins/immich/photo/${encodeURIComponent(p.by)}/${encodeURIComponent(p.id)}/${encodeURIComponent(p.sig)}?size=${size}`;
+// A photo of a whole album or library ("page") is opened through its page; a picked one by its own signature.
+const srcOf = (p, size) =>
+  `/api/plugins/immich/${p.page ? "shared" : "photo"}/${[p.by, p.page, p.id, p.sig].filter(Boolean).map(encodeURIComponent).join("/")}?size=${size}`;
+const setUrl = (set, page) => `/set/${[set.by, set.page, set.id, set.sig].map(encodeURIComponent).join("/")}?page=${page}`;
 
 export function activate(nootion) {
   const { React } = nootion;
@@ -106,7 +120,20 @@ export function activate(nootion) {
     );
   }
 
-  function Picker({ close }) {
+  /** Calls `onShow` each time the end of a list scrolls into sight. */
+  function More({ onShow }) {
+    const ref = useRef(null);
+    const call = useRef(onShow);
+    call.current = onShow;
+    useEffect(() => {
+      const seen = new IntersectionObserver((entries) => entries[0].isIntersecting && call.current(), { rootMargin: "200px" });
+      seen.observe(ref.current);
+      return () => seen.disconnect();
+    }, []);
+    return h("div", { ref, className: "im-more" });
+  }
+
+  function Picker({ pageId, close }) {
     const [status, setStatus] = useState(null);
     const [albums, setAlbums] = useState([]);
     const [album, setAlbum] = useState("");
@@ -145,14 +172,26 @@ export function activate(nootion) {
       return () => (stale = true);
     }, [status?.connected, album, before, page, attempt]);
 
-    // One block takes 60 photos at most (what the server signs at once).
-    const toggle = (id) => setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : s.length < 60 ? [...s, id] : s));
+    const toggle = (id) => setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
     const filter = (set) => (e) => (set(e.target.value), setPage(1));
 
     async function insert() {
       setBusy(true);
       try {
-        close((await nootion.api("/pick", { method: "POST", body: { ids: selected } })).photos);
+        close(await nootion.api("/pick", { method: "POST", body: { ids: selected } }));
+      } catch (e) {
+        setError(message(e));
+        setBusy(false);
+      }
+    }
+
+    /** The whole album chosen above, or the whole library, with its newest photo for the Markdown export. */
+    async function insertSet() {
+      setBusy(true);
+      try {
+        const { set } = await nootion.api("/pick-set", { method: "POST", body: { pageId, album } });
+        const { photos } = await nootion.api(setUrl(set, 1));
+        close({ set, cover: photos[0], name: albums.find((a) => a.id === album)?.name ?? T.everything });
       } catch (e) {
         setError(message(e));
         setBusy(false);
@@ -192,18 +231,39 @@ export function activate(nootion) {
         ),
         h(
           "div",
-          { className: "im-grid" },
-          ...list.photos.map((p) =>
-            h(
-              "button",
-              { key: p.id, type: "button", className: "im-pick", "aria-pressed": selected.includes(p.id), title: p.name, onClick: () => toggle(p.id) },
-              h("img", { src: `/api/plugins/immich/thumb/${p.id}`, loading: "lazy", alt: p.name }),
+          { className: "im-scroll" },
+          h(
+            "div",
+            { className: "im-grid" },
+            ...list.photos.map((p) =>
+              h(
+                "button",
+                { key: p.id, type: "button", className: "im-pick", "aria-pressed": selected.includes(p.id), title: p.name, onClick: () => toggle(p.id) },
+                h("img", { src: `/api/plugins/immich/thumb/${p.id}`, loading: "lazy", alt: p.name }),
+              ),
             ),
           ),
+          // After a failure, only on demand: the end being in sight would ask again without stopping.
+          list.nextPage && !list.loading && !error && h(More, { key: `${list.nextPage}-${attempt}`, onShow: () => (page === list.nextPage ? setAttempt(attempt + 1) : setPage(list.nextPage)) }),
         ),
         list.loading ? h("p", null, T.loading) : list.photos.length === 0 && !error && h("p", null, T.empty),
-        list.nextPage && h(Button, { type: "button", variant: "ghost", onClick: () => (page === list.nextPage ? setAttempt(attempt + 1) : setPage(list.nextPage)) }, T.more),
-        error && h("div", { className: "im-error" }, error),
+        // A date narrows what is shown, not what a whole album holds: not offered together.
+        !before &&
+          h(
+            "div",
+            { className: "im-note" },
+            h(Button, { type: "button", variant: "ghost", disabled: busy, onClick: insertSet }, album ? T.wholeAlbum : T.everything),
+            " ",
+            T.exposes,
+          ),
+        error &&
+          h(
+            "div",
+            { className: "im-error" },
+            error,
+            " ",
+            h(Button, { type: "button", variant: "ghost", onClick: () => setAttempt(attempt + 1) }, T.retry),
+          ),
       );
 
     return h(
@@ -231,8 +291,40 @@ export function activate(nootion) {
     );
   }
 
+  /** A whole album or library, read as it is scrolled: what is added to it in Immich shows too. */
+  function SetGrid({ set, missing }) {
+    const [list, setList] = useState({ photos: [], nextPage: 1, loading: false, failed: false });
+    const busy = useRef(false);
+    const load = async () => {
+      if (busy.current || !list.nextPage) return;
+      busy.current = true;
+      try {
+        const r = await nootion.api(setUrl(set, list.nextPage));
+        setList((l) => ({ photos: [...l.photos, ...r.photos.filter((p) => !l.photos.some((o) => o.id === p.id))], nextPage: r.nextPage, failed: false }));
+      } catch {
+        setList((l) => ({ ...l, failed: true }));
+      }
+      busy.current = false;
+    };
+    return h(
+      "div",
+      { className: "im-set" },
+      h("div", { className: "im-photos" }, ...list.photos.map((p) => h(Photo, { key: p.id, photo: p, missing }))),
+      list.failed &&
+        h(
+          "div",
+          { className: "im-missing" },
+          missing,
+          " ",
+          h(Button, { type: "button", variant: "ghost", onClick: () => setList((l) => ({ ...l, failed: false })) }, T.retry),
+        ),
+      list.nextPage && !list.failed && h(More, { key: list.nextPage, onShow: load }),
+    );
+  }
+
   function Photos({ data, setData, editable, pageId }) {
     const photos = Array.isArray(data.photos) ? data.photos : [];
+    const set = data.set ?? null;
     // No page id: a public page, where the relay refuses visitors, or a version in the page history.
     const missing = pageId ? T.unavailable : T.signedIn;
     // The picker stays open a while: a caption typed meanwhile by someone else is kept.
@@ -240,24 +332,33 @@ export function activate(nootion) {
     latest.current = data;
 
     const choose = async () => {
-      const picked = await showDialog((close) => h(Picker, { close }));
-      if (!picked?.length) return;
-      save(picked, latest.current.caption ?? "");
+      const picked = await showDialog((close) => h(Picker, { pageId, close }));
+      const caption = latest.current.caption ?? "";
+      if (picked?.set) save({ set: picked.set, name: picked.name, cover: picked.cover }, caption);
+      else if (picked?.photos?.length) save({ photos: picked.photos }, caption);
     };
     // "url" and "title" are what the Markdown export keeps of a plugin block.
-    const save = (list, caption) =>
-      setData({
-        photos: list,
-        caption,
-        url: window.location.origin + srcOf(list[0], "preview"),
-        title: caption || (list.length > 1 ? T.photos.replace("{n}", list.length) : list[0].name),
-      });
+    const save = (content, caption) => {
+      const first = content.cover ?? content.photos?.[0];
+      const name = content.name ?? (content.photos.length > 1 ? T.photos.replace("{n}", content.photos.length) : first.name);
+      setData({ ...content, caption, url: first ? window.location.origin + srcOf(first, "preview") : undefined, title: caption || name });
+    };
+    // Just inserted from the menu: the picker opens at once.
+    useEffect(() => {
+      if (!data.open || !editable || !pageId) return;
+      setData({});
+      void choose();
+    }, []);
 
-    if (!photos.length) return editable ? h("button", { type: "button", className: "im-choose", onClick: choose }, "🖼️ ", T.choose) : null;
+    if (!photos.length && !set) return editable ? h("button", { type: "button", className: "im-choose", onClick: choose }, "🖼️ ", T.choose) : null;
     return h(
       "figure",
       { style: { margin: 0 } },
-      h("div", { className: `im-photos${photos.length === 1 ? " im-one" : ""}` }, ...photos.map((p) => h(Photo, { key: p.sig, photo: p, missing }))),
+      set && pageId
+        ? h(SetGrid, { key: set.sig, set, missing })
+        : set
+          ? h("div", { className: "im-missing" }, missing)
+          : h("div", { className: `im-photos${photos.length === 1 ? " im-one" : ""}` }, ...photos.map((p) => h(Photo, { key: p.sig, photo: p, missing }))),
       editable
         ? h("input", {
             className: "im-input",
@@ -265,7 +366,7 @@ export function activate(nootion) {
             placeholder: T.caption,
             "aria-label": T.caption,
             value: data.caption ?? "",
-            onChange: (e) => save(photos, e.target.value),
+            onChange: (e) => save({ ...(set ? { set, name: data.name, cover: data.cover } : { photos }) }, e.target.value),
           })
         : data.caption && h("figcaption", { style: { textAlign: "center", fontSize: 14, opacity: 0.7 } }, data.caption),
       editable && h(Button, { type: "button", variant: "ghost", className: "nootion-hover-only", onClick: choose }, T.change),
@@ -273,4 +374,6 @@ export function activate(nootion) {
   }
 
   nootion.registerBlock("photos", Photos);
+  // The key is typed once, in "My account › Connected services".
+  nootion.registerAccountForm(Connect);
 }
